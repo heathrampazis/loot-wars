@@ -53,6 +53,28 @@ enum MomentArt {
     static let hitEdge = vignette(UIColor(red: 1, green: 0.16, blue: 0.2, alpha: 1),
                                   inner: 0.35, strength: 0.9)
 
+    /// A soft dark pool, darkest in the middle and gone well before its edge -
+    /// something for words to sit over without a card (Nov 2026).
+    static let softPool: SKTexture = {
+        let side: CGFloat = 128
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let centre = CGPoint(x: side / 2, y: side / 2)
+            let colours = [UIColor(white: 0, alpha: 0.55).cgColor,
+                           UIColor(white: 0, alpha: 0.32).cgColor,
+                           UIColor(white: 0, alpha: 0).cgColor] as CFArray
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                            colors: colours, locations: [0, 0.55, 1]) else { return }
+            context.cgContext.drawRadialGradient(gradient, startCenter: centre, startRadius: 0,
+                                                 endCenter: centre, endRadius: side / 2, options: [])
+        }
+        let texture = SKTexture(image: image)
+        texture.filteringMode = .linear
+        return texture
+    }()
+
     /// Shows a texture only towards the edges, fading in smoothly from the
     /// middle - so the blurred map shows round the border and the sharp one
     /// in the middle. For the replay's blur.

@@ -180,6 +180,17 @@ final class World {
     /// Where a team's flag stands: the middle of its base.
     func flagPosition(of team: TeamID) -> Vec2? { claims[team]?.centreTile.center }
 
+    /// Puts every member of a team on their last life, if they are not
+    /// already counting lives - see FlagSystem (no base by Flag.placeBy) and
+    /// captureFlag.
+    func loseRespawns(_ team: TeamID) {
+        for id in actors.keys.sorted(by: { $0.raw < $1.raw }) where actors[id]?.team == team {
+            if actors[id]?.livesLeft == nil {
+                actors[id]?.livesLeft = GameConfig.Lives.perPlayer
+            }
+        }
+    }
+
     /// Takes a team's flag. From now on their next death is their last.
     /// Called once, by FlagSystem.
     func captureFlag(of team: TeamID, by capturer: ActorID) {
@@ -1838,6 +1849,16 @@ final class World {
             record(.sealed(team, chests: furnish(team)))
             // The first seal raises the flag - see FlagState.placed.
             placeFlag(for: team)
+
+            // A base built late, after Flag.placeBy took the respawns away
+            // (Nov 2026): with its flag still standing, they come back. Not
+            // if that flag was taken while it stood in the open.
+            if hasFlag(team) {
+                for id in actors.keys.sorted(by: { $0.raw < $1.raw })
+                where actors[id]?.team == team && actors[id]?.isOut == false {
+                    actors[id]?.livesLeft = nil
+                }
+            }
 
             // Paid to whoever is standing in it, which for a bot's base is the bot
             // that built it and for yours is you.

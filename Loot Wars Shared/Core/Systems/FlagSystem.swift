@@ -16,6 +16,21 @@ enum FlagSystem {
     static func update(_ world: World, dt: Double) {
         guard !world.flags.isEmpty else { return }
 
+        // No base, no respawns - from the very first second (Nov 2026).
+        // Heath: "if the player never builds a base they can respawn
+        // infinitely. it should not be forgiving, if the player doesnt build a
+        // base with a flag theyre out if they get eliminated" - and then, of a
+        // first version that only took effect at Flag.placeBy, "there should
+        // be no respawns instantly when the game begins, it shouldnt have a
+        // grace period". So every team without a sealed base is on its last
+        // life, exactly as if its flag had been taken; sealing the base gives
+        // the respawns back - see World.recordSealIfNeeded. Bots answer to the
+        // same rule, which is one more reason they build first thing.
+        for team in world.flags.keys.sorted(by: { $0.raw < $1.raw })
+        where !world.isKnockedOut(team) && !world.baseBuilt(team) {
+            world.loseRespawns(team)
+        }
+
         // Any base not sealed by now gets its flag anyway - see Flag.placeBy.
         if world.elapsed >= GameConfig.Flag.placeBy {
             for team in world.flags.keys.sorted(by: { $0.raw < $1.raw })

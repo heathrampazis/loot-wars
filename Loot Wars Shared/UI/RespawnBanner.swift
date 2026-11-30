@@ -7,50 +7,94 @@
 //  Without it, dying is just your sprite vanishing with no explanation - the one
 //  moment in the game where the player most needs telling what is happening.
 //
+//  A small dark card again (Nov 2026), after a spell without one. Heath:
+//  "there should just be a card around the YOUR OUT or respawning etc to just
+//  be a bit more readable". Smoked and see-through with a hairline edge, so
+//  it still sits in the darkened scene rather than on top of it, holding a
+//  small RESPAWNING and a big number in the countdown's lettering.
+//
 
 import SpriteKit
+import UIKit
 
 final class RespawnBanner: SKNode {
 
-    private let panel = SKShapeNode(path: CGPath(
-        roundedRect: CGRect(x: -120, y: -34, width: 240, height: 68),
-        cornerWidth: 16, cornerHeight: 16, transform: nil))
+    /// A soft dark pool behind the card, with no edge.
+    private let shade = SKSpriteNode(texture: RespawnBanner.pool)
 
-    private let title = GameLabel(fontNamed: "AvenirNext-Bold")
-    private let countdown = GameLabel(fontNamed: "AvenirNext-Bold")
+    /// The card itself: smoked, see-through, a hairline edge.
+    private let plate = SKShapeNode(path: CGPath(
+        roundedRect: CGRect(x: -112, y: -42, width: 224, height: 92),
+        cornerWidth: 22, cornerHeight: 22, transform: nil))
+
+    private let title = SKLabelNode()
+    /// The big number (or place), rebuilt when it changes - see CountdownNode.
+    private let numberHolder = SKNode()
 
     override init() {
         super.init()
         zPosition = 1200
         isHidden = true
 
-        // A plain plate a touch darker than the rest of the HUD. Glass was
-        // tried here and is off - see GlassBackdrop.respawn.
-        panel.fillColor = GlassBackdrop.respawn ? RenderPalette.shopPanel : RenderPalette.respawnPanel
-        panel.strokeColor = .clear
-        if GlassBackdrop.respawn, let path = panel.path {
-            panel.addChild(GlassNode(path: path, always: true))
-        }
-        addChild(panel)
+        shade.size = CGSize(width: 340, height: 150)
+        shade.alpha = 0.6
+        addChild(shade)
 
-        title.text = "RESPAWNING"
-        title.fontSize = 15
-        title.fontColor = .white
-        title.alpha = 0.75
+        plate.fillColor = SKColor(red: 0.04, green: 0.03, blue: 0.08, alpha: 0.66)
+        plate.strokeColor = SKColor(white: 1, alpha: 0.12)
+        plate.lineWidth = 1.5
+        plate.zPosition = 0.5
+        addChild(plate)
+
         title.verticalAlignmentMode = .center
-        title.position = CGPoint(x: 0, y: 17)
+        title.horizontalAlignmentMode = .center
+        title.position = CGPoint(x: 0, y: 24)
+        title.zPosition = 1
         addChild(title)
 
-        countdown.fontSize = 30
-        countdown.fontColor = .white
-        countdown.verticalAlignmentMode = .center
-        countdown.position = CGPoint(x: 0, y: -13)
-        addChild(countdown)
+        numberHolder.position = CGPoint(x: 0, y: -14)
+        numberHolder.zPosition = 1
+        addChild(numberHolder)
     }
 
     required init?(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    private var titleText: String?
+
+    private func setTitle(_ text: String) {
+        guard text != titleText else { return }
+        titleText = text
+        title.attributedText = MenuButtonNode.text(text, size: 15, weight: .heavy,
+                                                   colour: SKColor(white: 1, alpha: 0.8))
+    }
+
+    private func setNumber(_ text: String) {
+        numberHolder.removeAllChildren()
+        numberHolder.addChild(CountdownNode.outlined(text, size: 44, fill: .white))
+    }
+
+    /// Dark in the middle, gone well before its edge.
+    private static let pool: SKTexture = {
+        let side: CGFloat = 128
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let centre = CGPoint(x: side / 2, y: side / 2)
+            let colours = [UIColor(white: 0, alpha: 0.55).cgColor,
+                           UIColor(white: 0, alpha: 0.3).cgColor,
+                           UIColor(white: 0, alpha: 0).cgColor] as CFArray
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                            colors: colours, locations: [0, 0.5, 1]) else { return }
+            context.cgContext.drawRadialGradient(gradient, startCenter: centre, startRadius: 0,
+                                                 endCenter: centre, endRadius: side / 2, options: [])
+        }
+        let texture = SKTexture(image: image)
+        texture.filteringMode = .linear
+        return texture
+    }()
 
     /// Whether it is meant to be up, so it eases in and out once each way
     /// rather than snapping (Nov 2026). Heath: "the respawn / game over
@@ -69,20 +113,24 @@ final class RespawnBanner: SKNode {
         // Out of lives: no countdown, just where you finished. Final already -
         // everyone still in is ahead of you, everyone out before you is behind.
         if player.isOut {
-            title.text = "YOU'RE OUT"
+            setTitle("YOU'RE OUT")
             let place = world.standings.firstIndex { $0.team == player.team } ?? 0
-            countdown.text = ResultsNode.ordinal(place + 1)
+            let text = ResultsNode.ordinal(place + 1)
+            if text != lastNumber {
+                setNumber(text)
+                lastNumber = text
+            }
             return
         }
 
         // Coming back for the last time. Said here, while there is time to
         // read it, rather than once you are back and busy.
-        title.text = player.onLastLife ? "NO FLAG: LAST LIFE" : "RESPAWNING"
+        setTitle(player.onLastLife ? "LAST LIFE" : "RESPAWNING")
         let number = "\(max(1, Int(remaining.rounded(.up))))"
-        countdown.text = number
         // Each second ticking over gets a small pop.
         if number != lastNumber {
-            if lastNumber != nil { Motion.punch(countdown, by: 0.22, rest: 1) }
+            setNumber(number)
+            if lastNumber != nil { Motion.punch(numberHolder, by: 0.22, rest: 1) }
             lastNumber = number
         }
     }
