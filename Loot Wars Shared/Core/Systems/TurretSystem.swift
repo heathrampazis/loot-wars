@@ -44,6 +44,9 @@ enum TurretSystem {
         // Two to a base - see GameConfig.Base.maxTurrets.
         guard world.turretCount(ownedBy: actor.team) < GameConfig.Base.maxTurrets else { return false }
 
+        // Not until the base has been built (Nov 2026) - see ChestSystem.canPlace.
+        guard world.baseBuilt(actor.team) else { return false }
+
         guard let claim = world.claim(for: actor.team),
               claim.contains(GridPoint(containing: actor.feet)) else { return false }
 
@@ -54,7 +57,7 @@ enum TurretSystem {
             guard ground.contains(tile),
                   tile != claim.centreTile,
                   world.map[tile] == .floor,
-                  !world.structureOccupies(tile),
+                  !world.furnitureOccupies(tile),   // spike traps too (Nov 2026)
                   !world.treeTiles.contains(tile) else { return false }
         }
 

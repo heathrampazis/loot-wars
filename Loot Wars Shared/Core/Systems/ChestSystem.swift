@@ -47,7 +47,16 @@ enum ChestSystem {
         // Two to a base - see GameConfig.Base.maxChests.
         guard world.chestCount(ownedBy: actor.team) < GameConfig.Base.maxChests else { return false }
 
-        // No requirement that the wall be shut, and that is a deliberate reversal.
+        // Not until the base has been built - its wall shut once (Nov 2026).
+        // Heath: "Everything should only be placeable as well once a base has
+        // been built." Once it has, an open wall later is still your call, as
+        // below.
+        guard world.baseBuilt(actor.team) else { return false }
+
+        // Never on a spike trap (Nov 2026): a trap is base furniture too.
+        guard !world.spikeCovers(point) else { return false }
+
+        // Shut NOW is not required, and that is a deliberate reversal.
         //
         // It was a hard rule here for one commit, to stop anybody strolling into a
         // half-built base and helping themselves. But the thing that actually stops
