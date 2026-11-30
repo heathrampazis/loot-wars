@@ -27,6 +27,15 @@ enum AIBrain {
 
         state.goalAge += dt
         state.lootCooldown = max(0, state.lootCooldown - dt)
+
+        // Side to side, not round and round (Nov 2026): the strafe switches
+        // every half second to a second, so a fighting bot dodges back and
+        // forth instead of orbiting its target - see AI.strafeFlipEvery.
+        state.strafeTimer -= dt
+        if state.strafeTimer <= 0 {
+            state.strafeDirection *= -1
+            state.strafeTimer = Double.random(in: GameConfig.AI.strafeFlipEvery, using: &world.rng)
+        }
         state.buildUrgeTimer = max(0, state.buildUrgeTimer - dt)
         // Faster while somebody else is running away with the match - see
         // GameConfig.AI.leaderRush. Both the urges that point at the leader.
@@ -77,6 +86,15 @@ enum AIBrain {
                                                 using: &world.rng)
         }
 
+        // A supply drop has just landed (Nov 2026): every bot looks up at once,
+        // rather than each noticing on its own decision clock up to three
+        // seconds later. Heath: bots should "chase supply drops".
+        if world.supplyDrops.contains(where: {
+            $0.lockTimer > GameConfig.SupplyDrop.unlockTime - GameConfig.AI.dropNoticeWindow
+        }) {
+            state.decisionTimer = min(state.decisionTimer, 0.05)
+        }
+
         // Danger runs on its own, much faster clock. Waiting up to three seconds for
         // the ordinary decision timer to notice somebody shooting at you is most of
         // the reason fights never started.
@@ -118,6 +136,18 @@ enum AIBrain {
         // Last, and over the top of everything above: a bot that is not moving is a
         // bot that has to stop doing whatever it is doing.
         shoveOffIfStuck(&state, actor: actor, dt: dt, in: world)
+
+        // Wedged so firmly that backing out has failed twice running: lifted
+        // out to the nearest spot it fits (Nov 2026). Heath: bots were
+        // "getting stuck in objects and wont snap out of it".
+        if state.snapPending {
+            state.snapPending = false
+            state.stuckStrikes = 0
+            if let spot = freeSpot(near: actor, in: world) {
+                actor.position = spot
+                state.lastPosition = spot
+            }
+        }
 
         // Turn towards the desired heading rather than snapping to it.
         state.heading = turn(state.heading,
@@ -333,7 +363,8 @@ enum AIBrain {
             //
             // Giving up costs it a fresh urge, so it does not simply re-pick the
             // same quarry on the next tick and walk the same empty line again.
-            if state.goalAge > GameConfig.AI.huntPatience {
+            // Not in the endgame, where the hunt knows where they are.
+            if state.goalAge > GameConfig.AI.huntPatience, !world.inEndgame {
                 state.huntUrgeTimer = Double.random(in: GameConfig.AI.huntUrgeInterval,
                                                     using: &world.rng)
                     * world.difficulty.urgeScale
@@ -436,9 +467,14 @@ enum AIBrain {
         if wanted != state.goal {
             // Only a NEW fight costs a reaction - a bot already shooting at someone
             // does not freeze up again every time it re-picks the same target.
-            if wanted.isCombat, !state.goal.isCombat {
+            // Nor does coming back from a grab it made mid-fight.
+            let fromAGrab = state.grabbedMidFight
+            if wanted.isCombat, !state.goal.isCombat, !fromAGrab {
                 state.reactionTimer = reactionDelay(for: actor, in: world)
             }
+            var grabbing = false
+            if case .collect = wanted { grabbing = state.goal.isCombat || fromAGrab }
+            state.grabbedMidFight = grabbing
             state.goal = wanted
             state.goalAge = 0
         }
@@ -474,10 +510,17 @@ enum AIBrain {
         // is most of why a bot on its last legs looks like it is loitering.
         if case .fight(let id) = state.goal {
             let healthLeft = Double(actor.health) / Double(actor.maxHealth)
-            if healthLeft < retreatLine(for: actor, against: world.actors[id], state: state) {
+            if healthLeft < retreatLine(for: actor, against: world.actors[id], state: state, in: world) {
                 state.goal = .retreat(from: id)
                 state.goalAge = 0
             }
+            return
+        }
+
+        // A grab at its feet is finished first - see itemAtItsFeet. It is a
+        // second's walk, and the gun keeps firing on the way.
+        if case .collect(let id) = state.goal, let item = world.groundItems[id],
+           (item.position - actor.position).length <= GameConfig.AI.fightGrabReach + 1 {
             return
         }
 
@@ -559,7 +602,7 @@ enum AIBrain {
 
         let healthLeft = Double(actor.health) / Double(actor.maxHealth)
 
-        if healthLeft < retreatLine(for: actor, against: enemy, state: state) {
+        if healthLeft < retreatLine(for: actor, against: enemy, state: state, in: world) {
             state.goal = .retreat(from: enemy.id)
         } else {
             // Spotting somebody is no longer a reason to drop everything. It has to
@@ -571,7 +614,12 @@ enum AIBrain {
         }
 
         state.goalAge = 0
-        state.reactionTimer = reactionDelay(for: actor, in: world)
+        // Straight back from a grab it made mid-fight: it never took its eyes
+        // off them - see AIState.grabbedMidFight.
+        if !state.grabbedMidFight {
+            state.reactionTimer = reactionDelay(for: actor, in: world)
+        }
+        state.grabbedMidFight = false
     }
 
     /// Priority order: staying alive, then fighting, then loot, then roaming.
@@ -622,6 +670,17 @@ enum AIBrain {
             committed = true
         }
 
+        // Something worth having right at its feet, mid-fight or not (Nov 2026):
+        // a better helmet or blaster, a perk, fireworks, or healing while hurt.
+        // A step or two sideways is worth it even under fire - the gun keeps
+        // shooting on the way (see shotToTake) - and walking past a Blaster 5
+        // lying between you and the bot you are trading shots with is what gives
+        // a bot away. Not while committed to a raid.
+        if !committed, state.lootCooldown <= 0,
+           let item = itemAtItsFeet(for: actor, in: world) {
+            return .collect(item.id)
+        }
+
         if state.fightCooldown <= 0, let enemy = nearestVisibleEnemy(to: actor, in: world) {
             let healthLeft = Double(actor.health) / Double(actor.maxHealth)
 
@@ -634,7 +693,7 @@ enum AIBrain {
             // whoever is there; you do not pick who to flee from.
             // Earlier against somebody much better kitted - see retreatLine.
             let bailAt = committed ? GameConfig.AI.raidBailAt
-                : retreatLine(for: actor, against: enemy, state: state)
+                : retreatLine(for: actor, against: enemy, state: state, in: world)
             if healthLeft < bailAt {
                 return .retreat(from: enemy.id)
             }
@@ -724,8 +783,34 @@ enum AIBrain {
         // going for supply drops too, it feels like sometimes these are
         // basically free, they should feel contested". A raid already under
         // way is finished first (just above).
-        if let drop = supplyWorthContesting(for: actor, in: world) {
+        let drop = supplyWorthContesting(for: actor, in: world)
+
+        // Loot on the grass worth the detour (Nov 2026, bot looting). Above the
+        // endgame push, new raids and hunts, which is the whole fix: collecting
+        // lived at the very bottom of this list, so a bot walked past a bomb two
+        // tiles off its route, and in the endgame - where the push answers every
+        // time - it picked up nothing at all, not even what fell out of the bot
+        // it had just beaten. Under the supply drop's claim only when the drop
+        // is open; a locked one leaves time for what is right beside the route.
+        if state.lootCooldown <= 0,
+           let item = itemWorthGrabbing(for: actor, in: world, onTheWayTo: drop) {
+            return .collect(item.id)
+        }
+
+        if let drop {
             return .loot(drop.id)
+        }
+
+        // A machine or turret in the bag (Nov 2026): home to stand it up, ahead
+        // of new raids, hunts and the endgame push. Bots' defences used to
+        // appear in their bases out of nowhere; now they are handed over and
+        // put down by hand - see World.addBotDefences. A short errand, and the
+        // stash rule further down sits under the endgame push, which answers
+        // almost every time late on, so without this a turret handed over late
+        // would ride round in the bag for the rest of the match.
+        if state.stashCooldown <= 0, carriesDefence(actor),
+           let spot = chestSpotWanted(for: actor, in: world) {
+            return .stash(spot)
         }
         // Somebody else's raid nearby: a base standing open with its flag up.
         // Get in on it - take the flag yourself, and fight whoever is there
@@ -734,6 +819,12 @@ enum AIBrain {
         if !world.isOpening, let joined = thirdParty(for: actor, in: world) {
             return joined
         }
+        // The endgame (Nov 2026): playing to win - flags that still stand get
+        // raided, and everybody left gets hunted down. See endgamePush.
+        if let push = endgamePush(for: actor, in: world) {
+            return push
+        }
+
         // And a new raid whenever the urge is up.
         if state.raidUrgeTimer <= 0, !world.isOpening, fitForRisk(actor),
            world.matchProgress >= world.difficulty.raidsFrom,
@@ -817,24 +908,9 @@ enum AIBrain {
             return .hunt(quarry.id)
         }
 
-        // Gear on the grass that beats what it is holding.
-        //
-        // High in the list, and it belongs here for the reason the raid urge does:
-        // the problem was never that a bot did not WANT the better blaster, it was
-        // that collecting sits at the bottom of this list behind building, raiding
-        // and errands, so by the time the question came round it had committed to
-        // something else and the drop had expired. Gear decides fights, a fight
-        // decides a chunk of the scoreboard, and a rung lying eight tiles away is
-        // the cheapest one anybody will ever get.
-        //
-        // Only a genuine upgrade - Actor.wantsFromGround is the same test that
-        // decides whether walking over it would pick it up, so a bot can never set
-        // off for something it would then decline - and only within arm's reach of
-        // its own route. Below fighting, because a blaster is no use to a corpse.
-        if state.lootCooldown <= 0,
-           let upgrade = upgradeWorthTheDetour(for: actor, in: world) {
-            return .collect(upgrade.id)
-        }
+        // Gear on the grass that beats what it is holding used to be asked for
+        // here. It moved up the list in Nov 2026 - see itemWorthGrabbing, under
+        // the supply drop.
 
         // The raid urge, and this is the highest anything voluntary sits.
         //
@@ -1037,47 +1113,106 @@ enum AIBrain {
         return .wander
     }
 
-    /// A rung of gear, or a power-up, lying close enough to be worth the detour.
+    // MARK: - Ground items (Nov 2026)
+    //
+    // Heath: "enemies need to be a bit smarter with like ground items like they
+    // should try pick them up". Two questions, at two places in chooseGoal: what
+    // is at its feet worth a step even mid-fight (itemAtItsFeet, above fighting),
+    // and what is worth a short detour from any errand short of a raid
+    // (itemWorthGrabbing, under the supply drop). Both ask Actor.wants, the same
+    // test the pickup code uses, so a bot never sets off for something it would
+    // then decline. Both walk the items in id order, so a seed replays the same.
+
+    /// A better helmet or blaster, a perk, fireworks, or healing while hurt,
+    /// within AI.fightGrabReach.
+    private static func itemAtItsFeet(for actor: Actor, in world: World) -> GroundItem? {
+        let hurt = Double(actor.health) / Double(max(1, actor.maxHealth))
+            < GameConfig.AI.fightGrabHurtAt
+        var best: GroundItem?
+        var shortest = GameConfig.AI.fightGrabReach
+
+        for id in world.groundItems.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let item = world.groundItems[id], actor.wants(item.pickup),
+                  case .item(let type) = item.pickup else { continue }
+            let prized = groundWorth(item.pickup, for: actor, healingShort: false)
+                >= GameConfig.AI.prizedWorth
+            guard prized || (hurt && type.isHealing) else { continue }
+            let distance = (item.position - actor.position).length
+            guard distance < shortest else { continue }
+            shortest = distance
+            best = item
+        }
+
+        return best
+    }
+
+    /// The thing on the ground most worth a detour right now, or nil.
     ///
-    /// Deliberately narrower than nearestItem: healing and tokens are not worth
-    /// interrupting a build or a raid for, and they already have their own places
-    /// in the list - the emergency supply check above and the general collect below.
-    /// This is only for the things that change what happens the next time somebody
-    /// shoots at this bot.
-    private static func upgradeWorthTheDetour(for actor: Actor,
-                                              in world: World) -> GroundItem? {
-        // A genuine upgrade, which this did not check.
-        //
-        // The filter was "is it a helmet, a blaster or a perk" - any tier, any
-        // rung - while the comment above claimed it only ever answered with an
-        // upgrade. A bot in a Cosmic would set off across fourteen tiles for a
-        // Common, and this branch sits above the build urge, so it fired on nearly
-        // every decision and building never got its turn.
-        //
-        // Harmless once, and then two things made it the reason bases stopped
-        // going up. Death started stripping ALL gear, so every kill scatters a
-        // helmet and a blaster at up to four-in-five odds and the map is now
-        // carpeted in the stuff; and spares became worth picking up, so the bot
-        // that walked over the Common took it as well. Between them there was
-        // always some gear within range, and a bot with a base to build spent the
-        // opening two minutes shopping.
-        let candidate = nearestItem(to: actor, in: world, include: { pickup in
-            guard case .item(let type) = pickup else { return false }
+    /// Anything wanted within AI.grabReach. Further out, how far depends on what
+    /// it is - see groundWorth: prized things reach AI.upgradeSearchRange, useful
+    /// ones AI.usefulItemReach. Ranked by worth over distance, so a Blaster 5 six
+    /// tiles away beats a token at its feet, and skipped when it would vanish
+    /// before the bot got there.
+    ///
+    /// - Parameter drop: the supply drop the bot is about to set off for. An open
+    ///   one is a race and nothing is worth stopping for. A locked one leaves time
+    ///   for what is right beside the route, and no more.
+    private static func itemWorthGrabbing(for actor: Actor, in world: World,
+                                          onTheWayTo drop: Lootbox?) -> GroundItem? {
+        if let drop, !drop.isLocked { return nil }
 
-            switch type {
-            case .helmet(let tier):  return tier > actor.helmet
-            case .blaster(let tier): return tier > actor.blaster
-            // Always worth the walk: one perk is one perk whatever you are wearing.
-            case .perk:              return true
-            case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .chest, .arcade, .turret: return false
+        let short = actor.inventory.totalHealing(of: actor.maxHealth)
+            < GameConfig.AI.comfortableHealingStock
+        let pace = GameConfig.Player.moveSpeed * actor.speedMultiplier
+        var best: GroundItem?
+        var bestScore = 0.0
+
+        for id in world.groundItems.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let item = world.groundItems[id], actor.wants(item.pickup) else { continue }
+            let distance = (item.position - actor.position).length
+            let worth = groundWorth(item.pickup, for: actor, healingShort: short)
+
+            var reach = GameConfig.AI.grabReach
+            if drop == nil {
+                if worth >= GameConfig.AI.prizedWorth {
+                    reach = max(reach, GameConfig.AI.upgradeSearchRange)
+                } else if worth >= GameConfig.AI.usefulWorth {
+                    reach = max(reach, GameConfig.AI.usefulItemReach)
+                }
             }
-        })
+            guard distance <= reach, item.timeRemaining * pace > distance else { continue }
 
-        guard let candidate,
-              (candidate.position - actor.position).length
-                  <= GameConfig.AI.upgradeSearchRange else { return nil }
+            let score = worth / (distance + GameConfig.AI.grabDistanceBias)
+            guard score > bestScore else { continue }
+            bestScore = score
+            best = item
+        }
 
-        return candidate
+        return best
+    }
+
+    /// What something on the grass is worth to this bot, roughly in the order a
+    /// good player would pick things up. Prized (AI.prizedWorth and up): a rung
+    /// of gear, a perk, fireworks. Useful (AI.usefulWorth and up): anything
+    /// thrown, and healing while it is short.
+    private static func groundWorth(_ pickup: Pickup, for actor: Actor,
+                                    healingShort: Bool) -> Double {
+        switch pickup {
+        case .token(let amount):
+            return 1 + Double(amount) / 5
+        case .item(let type):
+            switch type {
+            case .helmet(let tier):  return tier > actor.helmet ? 10 : 1
+            case .blaster(let tier): return tier > actor.blaster ? 10 : 1
+            case .perk:              return 8
+            case .fireworks:         return 8
+            case .bomb:              return 6
+            case .medkit:            return healingShort ? 7 : 3
+            case .bandage:           return healingShort ? 5 : 2
+            case .popper, .foam, .stink, .spikes: return 4
+            case .turret, .chest, .arcade: return 3
+            }
+        }
     }
 
     /// The nearest thing on the ground this bot would actually pick up.
@@ -1206,6 +1341,68 @@ enum AIBrain {
 
         return best ?? bountyWorthHunting(for: actor, in: world)
             ?? nearbyWorthHunting(for: actor, in: world)
+    }
+
+    /// THE ENDGAME (Nov 2026). Once the field is down to the last few, or the
+    /// match is running late (World.inEndgame), a bot stops minding its own
+    /// business and plays to win. Heath: enemies "should be smarter about
+    /// winning the game... targeting players that still have their flag end
+    /// game, going harder at PvP when a player doesn't have their flag
+    /// anymore... they should be coming at you... Should need to protect the
+    /// base at the end if you still have your flag".
+    ///
+    /// First, any base whose flag still stands - that team keeps respawning
+    /// until it falls, so it is the thing standing between this bot and the
+    /// win. Bombs on the wall if it is shut, straight for the flag if it is
+    /// open. Any distance up to AI.endgameFlagRaidReach, and the player's base
+    /// counts for more, so a player who still has a flag has to defend it.
+    ///
+    /// Otherwise it hunts. The nearest enemy, with the player and anybody
+    /// whose flag is already gone counting as nearer than they are - so the
+    /// last players are come for rather than waited for, and somebody on their
+    /// last life gets finished. No more than AI.endgameGang on one person.
+    private static func endgamePush(for actor: Actor, in world: World) -> AIGoal? {
+        guard world.inEndgame, !world.isOpening else { return nil }
+        let health = Double(actor.health) / Double(max(1, actor.maxHealth))
+        guard health >= GameConfig.AI.endgameFightFitAt else { return nil }
+        let you = world.localPlayer?.team
+        let hasBomb = actor.inventory.count(of: .bomb) > 0
+            || actor.inventory.count(of: .fireworks) > 0
+
+        var raid: (goal: AIGoal, score: Double)?
+        for (team, claim) in world.claims.sorted(by: { $0.key.raw < $1.key.raw })
+        where team != actor.team && world.raidable(team) && world.hasFlag(team)
+            && !world.isKnockedOut(team) {
+            let distance = (claim.centreTile.center - actor.position).length
+            var score = GameConfig.AI.endgameFlagRaidReach - distance
+            if team == you { score += GameConfig.AI.endgamePlayerBaseBonus }
+            guard score > 0, score > (raid?.score ?? 0) else { continue }
+
+            let goal: AIGoal?
+            if world.baseIsBreached(team) {
+                goal = raiders(on: team, except: actor.id, in: world) >= GameConfig.AI.maxRaidersPerBase
+                    ? nil : .capture(team)
+            } else if hasBomb, let wall = breachTile(into: team, for: actor, in: world),
+                      canBreach(wall, actor: actor, in: world) {
+                goal = .raid(wall)
+            } else {
+                goal = nil
+            }
+            if let goal { raid = (goal, score) }
+        }
+        if let raid { return raid.goal }
+
+        var quarry: (actor: Actor, felt: Double)?
+        for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let other = world.actors[id], other.isAlive, other.team != actor.team else { continue }
+            var felt = (other.position - actor.position).length
+            if world.flagLost(other.team) { felt *= GameConfig.AI.endgameFlaglessPull }
+            if other.team == you { felt *= GameConfig.AI.endgamePlayerPull }
+            let crowd = gang(on: other, except: actor.id, in: world)
+            guard crowd.fighting + crowd.coming < GameConfig.AI.endgameGang else { continue }
+            if felt < (quarry?.felt ?? .greatestFiniteMagnitude) { quarry = (other, felt) }
+        }
+        return quarry.map { AIGoal.hunt($0.actor.id) }
     }
 
     /// Anybody close by who is a fair fight (Nov 2026): the nearest enemy
@@ -1876,7 +2073,12 @@ enum AIBrain {
     /// against somebody much better kitted: a fight you are losing on gear is
     /// one to leave early.
     private static func retreatLine(for actor: Actor, against enemy: Actor?,
-                                    state: AIState) -> Double {
+                                    state: AIState, in world: World) -> Double {
+        // The endgame (Nov 2026): it fights on much longer - running home to
+        // heal is how the last few never meet.
+        if world.inEndgame {
+            return min(GameConfig.AI.retreatHealthFraction * state.caution, GameConfig.AI.endgameRetreatAt)
+        }
         var usual = GameConfig.AI.retreatHealthFraction * state.caution
         // One life left: break off at half, not at a third. Losing the fight
         // now loses the match.
@@ -1917,6 +2119,15 @@ enum AIBrain {
         // In its base. Whatever they came for, they are not getting it.
         if world.claim(for: actor.team)?
             .contains(GridPoint(containing: enemy.feet)) == true { return true }
+
+        // The endgame (Nov 2026): anybody whose flag is gone is one kill from
+        // out, and gets taken on by anybody fit enough - heals or none, gear or
+        // none. Heath: "going harder at PvP when a player doesn't have their
+        // flag anymore".
+        if world.inEndgame, world.flagLost(enemy.team),
+           Double(actor.health) / Double(max(1, actor.maxHealth)) >= GameConfig.AI.endgameFightFitAt {
+            return true
+        }
 
         // Everything below is a fight this bot would be CHOOSING, and it does
         // not choose one hurt or empty-handed - see GameConfig.AI.fightFitAt.
@@ -2195,7 +2406,16 @@ enum AIBrain {
             steer(&state, actor: actor, to: world.lootboxes[id]?.position)
 
         case .collect(let id):
-            steer(&state, actor: actor, to: world.groundItems[id]?.position)
+            // Picked up, or gone: straight on to the next thing (Nov 2026, bot
+            // looting). A pile somebody dropped is swept up, not taken one item
+            // per decision clock with a wander in between.
+            guard let item = world.groundItems[id] else {
+                state.goal = .wander
+                state.goalAge = 0
+                state.decisionTimer = 0
+                return
+            }
+            steer(&state, actor: actor, to: item.position)
 
         case .farm(let id):
             steer(&state, actor: actor,
@@ -2383,6 +2603,12 @@ enum AIBrain {
                hasLineOfSight(from: actor.position, to: quarry.position, in: world) {
                 state.huntMark = quarry.position
             }
+            // In the endgame the last few always know roughly where each other
+            // are, so they close in rather than wandering past (Nov 2026) - the
+            // player should not have to search the map for the last bot.
+            if world.inEndgame {
+                state.huntMark = quarry.position
+            }
 
             // No mark yet means it has never laid eyes on them, so it walks at
             // their base instead. That is the one place somebody turns up sooner or
@@ -2491,6 +2717,10 @@ enum AIBrain {
         guard let enemy = world.actors[id], enemy.isAlive,
               (enemy.position - actor.position).length
                 <= fightRanges(for: actor, in: world).disengage else {
+            // Beaten them: re-decide now rather than up to three seconds from
+            // now (Nov 2026, bot looting), so the winner turns straight to what
+            // fell out of them - see itemWorthGrabbing.
+            if world.actors[id]?.isAlive != true { state.decisionTimer = 0 }
             state.goal = .wander
             state.goalAge = 0
             return
@@ -2525,7 +2755,17 @@ enum AIBrain {
         // closing ends up in the enemy's face - which is every circling, nose-to-
         // nose fight we have been chasing. Strafing keeps the blaster on target
         // while making the bot hard to hit, which is simply what good players do.
-        state.desiredHeading = Vec2(x: -direct.y, y: direct.x) * state.strafeDirection
+        //
+        // Side to side now rather than round (Nov 2026): the strafe flips every
+        // second or so (AI.strafeFlipEvery), and it leans in or out to hold the
+        // middle of the fighting range, so the bot dodges about one spot
+        // instead of orbiting its target - Heath, "enemies are circling often".
+        let middle = (ranges.minimum + ranges.preferred) / 2
+        let band = max(0.5, (ranges.preferred - ranges.minimum) / 2)
+        let lean = max(-1, min(1, (gap - middle) / band)) * GameConfig.AI.strafeRangeLean
+        let sideways = Vec2(x: -direct.y, y: direct.x) * state.strafeDirection
+        let blended = sideways + direct * lean
+        state.desiredHeading = blended.length > 0.01 ? blended.normalized() : sideways
     }
 
     // MARK: - Building
@@ -2835,6 +3075,11 @@ enum AIBrain {
         guard (tile.center - actor.position).length <= GameConfig.Build.reach else { return nil }
         guard ChestSystem.canPlace(at: tile, by: actor, in: world) else { return nil }
         return tile
+    }
+
+    /// Whether this bot has a machine or a turret in its bag.
+    private static func carriesDefence(_ actor: Actor) -> Bool {
+        carriedArcade(of: actor) != nil || actor.inventory.firstSlot(holding: .turret) != nil
     }
 
     /// Which size of machine this bot is carrying, if any.
@@ -3684,9 +3929,12 @@ enum AIBrain {
         // enough to matter gets shot at, and the raid goes on - the bot keeps
         // walking to the flag or the chest, only the gun turns. See
         // AI.raidShootRange.
+        // Picking something up too (Nov 2026, bot looting): a bot that steps
+        // out of a fight for the blaster at its feet keeps shooting while it
+        // goes - see itemAtItsFeet.
         let raiding: Bool
         switch state.goal {
-        case .capture, .raid, .robChest, .wreck, .silence: raiding = true
+        case .capture, .raid, .robChest, .wreck, .silence, .collect: raiding = true
         default: raiding = false
         }
         let defender = raiding ? nearestFoe(of: actor, within: GameConfig.AI.raidShootRange,
@@ -3921,6 +4169,32 @@ enum AIBrain {
         let moved = state.lastPosition.map { (actor.position - $0).length } ?? 0
         state.lastPosition = actor.position
 
+        // Going round in circles (Nov 2026): plenty of walking, nowhere got.
+        // Not for the goals that circle on purpose - fighting, standing on a
+        // flag, pacing at home, waiting at a drop, defending.
+        if circlesOnPurpose(state.goal, in: world) {
+            state.orbitClock = 0
+            state.orbitPath = 0
+            state.orbitFrom = actor.position
+        } else {
+            if state.orbitFrom == nil { state.orbitFrom = actor.position }
+            state.orbitClock += dt
+            state.orbitPath += moved
+            if state.orbitClock >= GameConfig.AI.orbitWindow {
+                let net = state.orbitFrom.map { (actor.position - $0).length } ?? 0
+                let circling = state.orbitPath >= GameConfig.AI.orbitPath && net < GameConfig.AI.orbitNet
+                state.orbitClock = 0
+                state.orbitPath = 0
+                state.orbitFrom = actor.position
+                if circling {
+                    // Round the other side this time, and a fresh decision.
+                    state.turnPreference *= -1
+                    backOff(&state)
+                    return
+                }
+            }
+        }
+
         state.stuckFor += dt
         state.stuckDistance += moved
 
@@ -3930,15 +4204,88 @@ enum AIBrain {
         state.stuckFor = 0
         state.stuckDistance = 0
 
-        guard wentNowhere else { return }
+        guard wentNowhere else {
+            state.stuckStrikes = 0
+            return
+        }
 
+        // Stuck again straight after backing out: it is wedged, and gets lifted
+        // out (see think). Each strike also tries the other way round.
+        state.stuckStrikes += 1
+        state.turnPreference *= -1
+        if state.stuckStrikes >= GameConfig.AI.snapAfterStrikes {
+            state.snapPending = true
+        }
+        backOff(&state)
+    }
+
+    /// Turns most of the way round, holds it long enough to get clear, and
+    /// drops the goal - backing out of a corner and aiming straight back into
+    /// it is the same bot stuck twice.
+    private static func backOff(_ state: inout AIState) {
         state.shoveFor = GameConfig.AI.shoveDuration
         state.shoveHeading = Vec2.fromAngle(state.heading.angle
                                             + .pi * 0.8 * state.turnPreference)
-
         state.goal = .wander
         state.goalAge = 0
         state.decisionTimer = GameConfig.AI.shoveDuration
+    }
+
+    /// The goals whose walking is meant to go round in small circles.
+    private static func circlesOnPurpose(_ goal: AIGoal, in world: World) -> Bool {
+        switch goal {
+        case .fight, .retreat, .capture, .mend, .defend, .wander, .raid:
+            // Raiding dodges about at the wall while it throws.
+            return true
+        case .loot(let id):
+            // Waiting at a supply drop circles it on purpose.
+            return world.lootboxes[id]?.supply == true
+        case .collect, .build, .farm, .stash, .rearm, .hunt,
+             .robChest, .wreck, .silence:
+            return false
+        }
+    }
+
+    /// The nearest place this actor fits, within AI.snapReach tiles, reached
+    /// without crossing a wall - so a lift out of a wedge never puts anybody
+    /// through a base wall. Nil when there is nowhere.
+    private static func freeSpot(near actor: Actor, in world: World) -> Vec2? {
+        let size = Vec2(x: GameConfig.Player.halfWidth * 2, y: GameConfig.Player.halfDepth * 2)
+
+        func fits(_ centre: Vec2) -> Bool {
+            let box = Box(centre: centre, size: size)
+            let lowCol = Int(floor(box.lower.x)), highCol = Int(floor(box.upper.x))
+            let lowRow = Int(floor(box.lower.y)), highRow = Int(floor(box.upper.y))
+            for col in lowCol...highCol {
+                for row in lowRow...highRow {
+                    let tile = GridPoint(col: col, row: row)
+                    guard world.map.contains(tile),
+                          !world.map.blocksMovement(at: tile, for: actor.team) else { return false }
+                }
+            }
+            let corners = [centre, box.lower, box.upper,
+                           Vec2(x: box.lower.x, y: box.upper.y), Vec2(x: box.upper.x, y: box.lower.y)]
+            guard !corners.contains(where: { world.isInTree($0) }) else { return false }
+            return !world.structureIntersects(box)
+        }
+
+        func clearLine(to end: Vec2) -> Bool {
+            let span = end - actor.position
+            let steps = max(1, Int((span.length / 0.25).rounded(.up)))
+            for step in 1...steps {
+                let point = actor.position + span * (Double(step) / Double(steps))
+                if world.map.blocksMovement(at: GridPoint(containing: point), for: actor.team) { return false }
+            }
+            return true
+        }
+
+        for reach in GameConfig.AI.snapReach {
+            for index in 0..<12 {
+                let spot = actor.position + Vec2.fromAngle(Double(index) / 12 * 2 * .pi) * reach
+                if fits(spot), clearLine(to: spot) { return spot }
+            }
+        }
+        return nil
     }
 
     /// A soft nudge back towards the middle when a bot gets close to the map edge.

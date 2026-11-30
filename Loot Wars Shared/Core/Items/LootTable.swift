@@ -265,6 +265,7 @@ enum LootTable {
                      healBoost: Double = 1,
                      gearBoost: Double = 1,
                      rungUpChance: Double = 0,
+                     capRungUp: Bool = false,
                      using rng: inout SeededRandom) -> Pickup {
         let rolled = plain(bombShare: bombShare, at: progress, rare: rare,
                            unlocks: unlocks, perkBoost: perkBoost,
@@ -275,9 +276,12 @@ enum LootTable {
         // keep pace with the player (Nov 2026, see AI.crateRungUpChance). The
         // draw is only made when there is a chance, so a player's crate rolls
         // exactly as it always has.
+        // The player's late catch-up (Nov 2026) asks for it capped, so it
+        // never reaches past Loot.rareGearCap - see Loot.lateGearFrom.
         if rungUpChance > 0, case .item(let type) = rolled, type.isGear,
            Double.random(in: 0..<1, using: &rng) < rungUpChance {
-            return oneRungUp(rolled, unlocks: unlocks)
+            return capRungUp ? cappedRungUp(rolled, unlocks: unlocks)
+                             : oneRungUp(rolled, unlocks: unlocks)
         }
         return rolled
     }

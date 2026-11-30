@@ -205,6 +205,25 @@ struct AIState {
     var shoveFor: Double = 0
     var shoveHeading: Vec2 = Vec2(x: 1, y: 0)
 
+    /// Stuck windows in a row; enough of them and the bot is lifted out - see
+    /// AI.snapAfterStrikes (Nov 2026).
+    var stuckStrikes = 0
+    var snapPending = false
+
+    /// The circling watch (Nov 2026): where this window began and how far
+    /// the bot has walked since - see AI.orbitWindow.
+    var orbitClock: Double = 0
+    var orbitFrom: Vec2?
+    var orbitPath: Double = 0
+
+    /// Counts down to the next strafe switch - see AI.strafeFlipEvery.
+    var strafeTimer: Double = 0
+
+    /// Stepped out of a fight to grab something at its feet (Nov 2026) - see
+    /// AIBrain.itemAtItsFeet. Going back to the fight then costs no reaction
+    /// delay: it never stopped looking at them.
+    var grabbedMidFight = false
+
     /// A small fixed error added to this bot's aim, re-rolled whenever it changes
     /// its mind. Perfect aim is what makes bots unbeatable and unfun.
     var aimNoise: Double = 0

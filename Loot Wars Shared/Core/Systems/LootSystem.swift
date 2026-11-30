@@ -68,9 +68,18 @@ enum LootSystem {
                 // little less often, bots a good deal more often and sometimes a
                 // rung better, so they keep pace. Not on Easy.
                 let balanced = world.difficulty != .easy
-                let gearBoost = !balanced ? 1
-                    : (byBot ? GameConfig.AI.crateGearBoost : GameConfig.Loot.playerGearShare)
-                let rungUp = balanced && byBot ? GameConfig.AI.crateRungUpChance : 0
+                // And late on, yours catch up (Nov 2026) - see Loot.lateGearFrom.
+                let late = GameConfig.Loot.lateGear(at: world.matchProgress)
+                let playerShare = balanced
+                    ? GameConfig.Loot.playerGearShare
+                        + (GameConfig.Loot.lateGearShare - GameConfig.Loot.playerGearShare) * late
+                    : max(1, GameConfig.Loot.lateGearShare * late)
+                let gearBoost = byBot ? (balanced ? GameConfig.AI.crateGearBoost : 1) : playerShare
+                let behind = !byBot && late > 0 && world.kitBehindBots(id)
+                let rungUp = byBot
+                    ? (balanced ? GameConfig.AI.crateRungUpChance : 0)
+                    : late * GameConfig.Loot.lateRungUpChance
+                        + (behind ? GameConfig.Loot.behindRungUpBonus : 0)
                 let pickup = LootTable.roll(bombShare: world.bombShare,
                                             at: world.matchProgress,
                                             rare: rare,
@@ -81,6 +90,7 @@ enum LootSystem {
                                             healBoost: byBot ? 1 : world.difficulty.crateHealBoost,
                                             gearBoost: gearBoost,
                                             rungUpChance: rungUp,
+                                            capRungUp: !byBot,
                                             using: &world.rng)
                 world.spawnGroundItem(pickup, at: box.position)
 
