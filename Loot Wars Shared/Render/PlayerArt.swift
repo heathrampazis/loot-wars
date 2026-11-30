@@ -353,6 +353,23 @@ final class PlayerFigure {
         eyeLine.run(.sequence([show, .wait(forDuration: 0.55), hide]), withKey: "cheer")
     }
 
+    /// The win (Nov 2026): happy eyes that STAY shut, for the victory dance -
+    /// see ActorRenderer.celebrate. No blinking; nothing opens them again.
+    func beam() {
+        eyeLine.removeAction(forKey: "blink")
+        eyeLine.removeAction(forKey: "cheer")
+        eyeLine.yScale = 1
+        for white in whites { white.isHidden = true }
+        for pupil in pupils { pupil.isHidden = true }
+        for happy in happies {
+            happy.isHidden = false
+            happy.removeAllActions()
+            happy.setScale(0.6)
+            happy.run(.sequence([.scale(to: 1.2, duration: 0.1),
+                                 .scale(to: 1, duration: 0.14)]))
+        }
+    }
+
     /// A blink every few seconds, at its own random pace, so a crowd of figures
     /// never blinks together.
     private func startBlinking() {
