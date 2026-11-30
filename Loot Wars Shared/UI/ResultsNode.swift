@@ -312,7 +312,9 @@ final class ResultsNode: SKNode {
 
     // MARK: - Showing
 
-    func show(with world: World, award: Progress.Award? = nil) {
+    /// - Parameter fanfare: false when the win already had its fanfare, on the
+    ///   victory dance before this came up - see GameScene.beginVictory.
+    func show(with world: World, award: Progress.Award? = nil, fanfare: Bool = true) {
         guard isHidden else { return }
         isHidden = false
         pressed = false
@@ -363,7 +365,7 @@ final class ResultsNode: SKNode {
         if podium, let place {
             trophy.setScale(0)
             // First place gets its fanfare on the trophy's pop.
-            if place == 0 {
+            if place == 0, fanfare {
                 run(.sequence([.wait(forDuration: 0.28),
                                .run { SoundPlayer.shared.play(.victory) }]))
             }

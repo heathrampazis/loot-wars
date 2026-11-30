@@ -651,11 +651,29 @@ final class MenuScene: SKScene {
             nameInput.resignFirstResponder()
             button.release { [weak self] in
                 guard let self else { return }
-                self.run(.sequence([
-                    .wait(forDuration: 0.12),
+                // Play goes too, and the screen dips to black BEFORE the match
+                // is built (Nov 2026). Heath: "there is a weird lag delay with
+                // the play button showing for a brief second before the game
+                // begins". Building the map and the renderers is a stall on the
+                // main thread, and it used to happen with Play sprung back up
+                // on its own, so the button sat frozen on screen until the fade
+                // began. Now the stall happens under the cover, and GameScene
+                // fades in from the same black - see GameScene.introCover.
+                Motion.exit(button)
+                let cover = SKSpriteNode(color: .black,
+                                         size: CGSize(width: self.size.width * 3,
+                                                      height: self.size.height * 3))
+                cover.position = CGPoint(x: self.frame.midX, y: self.frame.midY)
+                cover.zPosition = 10_000
+                cover.alpha = 0
+                self.addChild(cover)
+                cover.run(.sequence([
+                    Motion.eased(.fadeIn(withDuration: 0.22), Motion.cubicIn),
+                    // One more frame, so the black is actually on screen before
+                    // the stall begins.
+                    .wait(forDuration: 0.03),
                     .run { [weak self] in
-                        self?.view?.presentScene(GameScene.newGameScene(),
-                                                 transition: .fade(withDuration: 0.3))
+                        self?.view?.presentScene(GameScene.newGameScene())
                     }
                 ]))
             }

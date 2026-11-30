@@ -1080,6 +1080,98 @@ final class ActorRenderer {
         }
     }
 
+    /// The winner's victory dance (Nov 2026). Heath: "I want to have the
+    /// player emote when they win and then commence to the victory screen
+    /// more seamlessly." A crouch, a leap and a burst of gold and
+    /// pink stars at the top of it, a squashy landing, then a happy side-to-
+    /// side bounce that keeps going behind the results card. No spin. Happy eyes the
+    /// whole time. On the figure, like the charge, so nothing per-frame fights
+    /// it - and the match is frozen by then, so no hit can interrupt it.
+    func celebrate(_ id: ActorID) {
+        guard let nodes = nodesByActor[id] else { return }
+        let tile = GridGeometry.length(ofTiles: 1)
+        nodes.parts?.beam()
+
+        let figure = nodes.figure
+        figure.removeAllActions()
+        figure.position = .zero
+        figure.setScale(1)
+        figure.zRotation = 0
+
+        let crouch = Motion.eased(.scaleX(to: 1.18, y: 0.8, duration: 0.14), Motion.cubicOut)
+        // Straight up, stretched tall. (A spin through the width was here and
+        // went: Heath, "i didnt like the flip".)
+        let leap = SKAction.group([
+            Motion.eased(.moveTo(y: tile * 1.1, duration: 0.3), Motion.cubicOut),
+            .sequence([.scaleX(to: 0.86, y: 1.18, duration: 0.14),
+                       Motion.eased(.scaleX(to: 1, y: 1.04, duration: 0.18), Motion.cubicOut)])
+        ])
+        let fall = Motion.eased(.moveTo(y: 0, duration: 0.24), Motion.cubicIn)
+        let land = Motion.eased(.scaleX(to: 1.22, y: 0.78, duration: 0.07), Motion.cubicOut)
+        let settle = Motion.eased(.scaleX(to: 1, y: 1, duration: 0.3)) { Motion.backOut($0, overshoot: 3) }
+
+        // The happy bounce: a little hop to each side. Upright the whole time -
+        // no lean, no turn (Nov 2026): Heath, "the player still seems to spin",
+        // and a figure rocking 9 degrees each way while it squashed read as a
+        // turn. It moves sideways instead.
+        let step = tile * 0.22
+        func hop(_ side: CGFloat) -> SKAction {
+            .group([
+                .sequence([
+                    .group([Motion.eased(.moveTo(y: tile * 0.32, duration: 0.17), Motion.cubicOut),
+                            .scaleX(to: 0.94, y: 1.08, duration: 0.17)]),
+                    .group([Motion.eased(.moveTo(y: 0, duration: 0.15), Motion.cubicIn),
+                            .scaleX(to: 1.08, y: 0.93, duration: 0.15)]),
+                    .scaleX(to: 1, y: 1, duration: 0.06)
+                ]),
+                Motion.eased(.moveTo(x: step * side, duration: 0.32), Motion.inOut)
+            ])
+        }
+
+        figure.run(.sequence([
+            crouch,
+            .group([leap, .sequence([.wait(forDuration: 0.26),
+                                     .run { [weak self] in self?.starBurst(nodes, tile: tile) }])]),
+            fall, land, settle,
+            .wait(forDuration: 0.08),
+            .repeatForever(.sequence([hop(1), hop(-1)]))
+        ]), withKey: "react")
+    }
+
+    /// Gold, pink and white stars flung out from over the head at the top of
+    /// the victory leap.
+    private func starBurst(_ nodes: ActorNodes, tile: CGFloat) {
+        let centre = CGPoint(x: 0, y: tile * 1.5)
+        let colours: [SKColor] = [RenderPalette.colour(of: .cosmic),
+                                  SKColor(red: 1, green: 0.48, blue: 0.85, alpha: 1),
+                                  .white,
+                                  RenderPalette.colour(of: .mythical)]
+        let count = 14
+        for index in 0..<count {
+            let star = SKSpriteNode(texture: ImpactArt.star)
+            let side = tile * (0.22 + 0.08 * CGFloat(index % 3))
+            star.size = CGSize(width: side, height: side)
+            star.color = colours[index % colours.count]
+            star.colorBlendFactor = 1
+            star.alpha = 0
+            star.position = centre
+            star.zPosition = 9
+            star.setScale(0.3)
+            nodes.root.addChild(star)
+            let angle = CGFloat(index) / CGFloat(count) * 2 * .pi
+            let reach = tile * (1.0 + 0.3 * CGFloat(index % 3))
+            star.run(.sequence([
+                .group([.fadeIn(withDuration: 0.05),
+                        Motion.pop(to: 1, duration: 0.26, overshoot: 2),
+                        Motion.eased(.moveBy(x: cos(angle) * reach, y: sin(angle) * reach, duration: 0.6),
+                                     Motion.cubicOut),
+                        .rotate(byAngle: 1.6, duration: 0.7),
+                        .sequence([.wait(forDuration: 0.45), Motion.eased(.fadeOut(withDuration: 0.3), Motion.cubicIn)])]),
+                .removeFromParent()
+            ]))
+        }
+    }
+
     private func healed(_ nodes: ActorNodes, share: Double) {
         let slight = share < 0.15
 

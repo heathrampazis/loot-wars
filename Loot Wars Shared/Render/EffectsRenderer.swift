@@ -834,6 +834,49 @@ final class EffectsRenderer {
         }
     }
 
+    /// The win (Nov 2026): two confetti pops at the winner and a shower of
+    /// confetti raining down over the whole screen around them, for the couple
+    /// of seconds before the results card comes up. See GameScene.beginVictory.
+    func victory(at position: Vec2) {
+        let origin = GridGeometry.point(for: position)
+        let tile = GridGeometry.length(ofTiles: 1)
+
+        confetti(at: position)
+        node.run(.sequence([.wait(forDuration: 0.3),
+                            .run { [weak self] in self?.confetti(at: position) }]))
+
+        for index in 0..<110 {
+            let side = tile * CGFloat.random(in: 0.14...0.24)
+            let bit = SKSpriteNode(color: RenderPalette.confetti.randomElement() ?? .white,
+                                   size: CGSize(width: side, height: side * 0.55))
+            bit.zPosition = 30
+            bit.alpha = 0
+            bit.position = CGPoint(x: origin.x + tile * CGFloat.random(in: -9...9),
+                                   y: origin.y + tile * CGFloat.random(in: 6...8))
+            bit.zRotation = CGFloat.random(in: 0...(2 * .pi))
+            node.addChild(bit)
+
+            let drop = tile * CGFloat.random(in: 12...15)
+            let time = Double.random(in: 2.2...3.2)
+            let sway = tile * CGFloat.random(in: 0.4...0.9)
+            let swing = SKAction.sequence([
+                Motion.eased(.moveBy(x: sway, y: 0, duration: 0.45), Motion.inOut),
+                Motion.eased(.moveBy(x: -sway, y: 0, duration: 0.45), Motion.inOut)
+            ])
+            bit.run(.sequence([
+                .wait(forDuration: Double(index) * 0.016),
+                .group([
+                    .fadeIn(withDuration: 0.1),
+                    .moveBy(x: 0, y: -drop, duration: time),
+                    .repeat(swing, count: Int(time / 0.9) + 1),
+                    .rotate(byAngle: CGFloat.random(in: -9...9), duration: time),
+                    .sequence([.wait(forDuration: time - 0.4), .fadeOut(withDuration: 0.4)])
+                ]),
+                .removeFromParent()
+            ]))
+        }
+    }
+
     /// Fireworks going off (Nov 2026). An explosion first and a firework
     /// show on top of it: a huge flat-art blast where it hit (the bomb's look,
     /// bigger, in the rocket's lilac), two shockwave rings racing out, hot

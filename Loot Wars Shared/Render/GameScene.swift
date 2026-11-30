@@ -253,6 +253,10 @@ final class GameScene: SKScene {
     private var nextNudge: TimeInterval = 0
     private let results = ResultsNode()
 
+    /// The confetti cannons over the win (Nov 2026). The VICTORY! ribbon that
+    /// went with them was removed - see VictoryConfettiNode.
+    private let victoryConfetti = VictoryConfettiNode()
+
     /// The pause button by the timer, the menu it opens, and whether the match
     /// is stopped. Paused, the world does not step, its animations hold, and
     /// only the menu answers a tap.
@@ -273,7 +277,7 @@ final class GameScene: SKScene {
 
     private func updateClock() {
         // No clock since flags (Nov 2026) - see Match.timed.
-        guard GameConfig.Match.timed, world != nil, !world.isOver else { return }
+        guard GameConfig.Match.timed, world != nil, !matchDone else { return }
         let left = world.timeRemaining
         guard left > 0 else { return }
         if left > GameScene.tickFrom {
@@ -521,6 +525,24 @@ final class GameScene: SKScene {
     private let tapSlop: CGFloat = 24
     #endif
 
+    // MARK: - Coming in (Nov 2026)
+
+    /// Black over everything for the first few frames, then faded away. The
+    /// menu (and Play Again) dip to black before building this scene, so the
+    /// match comes up out of the same black - and the first frames, which are
+    /// the slowest while textures load, happen under it rather than on screen.
+    private var introCover: SKSpriteNode?
+    private var introFrames = 0
+
+    private func liftIntroCover() {
+        guard let cover = introCover else { return }
+        introFrames += 1
+        guard introFrames >= 3 else { return }
+        introCover = nil
+        cover.run(.sequence([Motion.eased(.fadeOut(withDuration: 0.4), Motion.cubicOut),
+                             .removeFromParent()]))
+    }
+
     // MARK: - Fixed timestep
 
     private var lastUpdateTime: TimeInterval = 0
@@ -682,6 +704,11 @@ final class GameScene: SKScene {
         camera = cameraController.node
         addChild(cameraController.node)
         cameraController.node.addChild(hud)
+
+        let cover = SKSpriteNode(color: .black, size: CGSize(width: 6000, height: 6000))
+        cover.zPosition = 10_000
+        cameraController.node.addChild(cover)
+        introCover = cover
         hud.addChild(moveStick)
         hud.addChild(aimStick)
         hud.addChild(openButton)
@@ -707,6 +734,7 @@ final class GameScene: SKScene {
         hud.addChild(rebuildTimer)
         hud.addChild(baseCompass)
         hud.addChild(results)
+        hud.addChild(victoryConfetti)
         hud.addChild(pauseButton)
         hud.addChild(pauseMenu)
         hud.addChild(hotbar)
@@ -767,7 +795,7 @@ final class GameScene: SKScene {
 
     /// Stops the match and shows the pause menu. Not once it is over.
     private func pauseMatch() {
-        guard world != nil, !matchPaused, !world.isOver, results.isHidden else { return }
+        guard world != nil, !matchPaused, !matchDone, results.isHidden else { return }
         matchPaused = true
 
         // Let go of everything held, so nothing is still firing or walking when
@@ -1102,6 +1130,7 @@ final class GameScene: SKScene {
 
     override func update(_ currentTime: TimeInterval) {
         guard world != nil else { return }
+        liftIntroCover()
 
         // Paused: nothing moves, and the clock is held so that resuming does not
         // try to catch up on the time spent in the menu.
@@ -1124,14 +1153,29 @@ final class GameScene: SKScene {
         // HERE rather than inside Core. Whether the world should advance is a
         // question about the app - a networked host would answer it somewhere else
         // again - so nothing in a system has to know a match can end.
-        while accumulator >= GameConfig.fixedTimeStep, !world.isOver {
-            world.step(commands: gatherCommands(), dt: GameConfig.fixedTimeStep)
-            accumulator -= GameConfig.fixedTimeStep
+        // You have won (Nov 2026): the match freezes on the moment, you dance,
+        // and the results come up over it - see beginVictory. Before, the world
+        // ran on for Lives.outLinger seconds with your controls still live, so a
+        // win ended in a few aimless seconds of running about.
+        if victoryAt == nil, results.isHidden, youHaveWon {
+            beginVictory(at: currentTime)
         }
 
-        if world.isOver {
+        if let start = victoryAt {
             accumulator = 0
-            endMatch()
+            if currentTime - start >= GameScene.victoryHold {
+                endMatch()
+            }
+        } else {
+            while accumulator >= GameConfig.fixedTimeStep, !world.isOver {
+                world.step(commands: gatherCommands(), dt: GameConfig.fixedTimeStep)
+                accumulator -= GameConfig.fixedTimeStep
+            }
+
+            if world.isOver {
+                accumulator = 0
+                endMatch()
+            }
         }
 
         #if os(iOS) || os(tvOS)
@@ -1237,7 +1281,7 @@ final class GameScene: SKScene {
 
         // A bounty landing on you is worth one line: you are a target now.
         let bounty = world.localPlayer?.bounty ?? 0
-        if bounty > 0, lastBounty == 0, !world.isOver {
+        if bounty > 0, lastBounty == 0, !matchDone {
             hint.show("ON A STREAK: YOU HAVE A BOUNTY", seconds: 2.0)
         }
         lastBounty = bounty
@@ -1273,10 +1317,10 @@ final class GameScene: SKScene {
         updatePlacementGhost(with: world)
         updateQuickBuy(with: world)
         updateBaseUpgrade(with: world)
-        discoLights.setActive(!world.isOver && world.localPlayer.map {
+        discoLights.setActive(!matchDone && world.localPlayer.map {
             $0.isAlive && $0.perk == .overdrive
         } ?? false)
-        perkAmbience.set(world.isOver ? nil : world.localPlayer.flatMap { player -> Perk? in
+        perkAmbience.set(matchDone ? nil : world.localPlayer.flatMap { player -> Perk? in
             guard player.isAlive, let perk = player.perk,
                   perk != .overdrive, perk != .invisibility else { return nil }
             return perk
@@ -1319,7 +1363,7 @@ final class GameScene: SKScene {
         let dt = min(0.1, max(0, now - lastUpgradeTagTime))
         lastUpgradeTagTime = now
 
-        guard !world.isOver,
+        guard !matchDone,
               !shopPanel.isOpen,
               chestPanel.openChest == nil,
               let player = world.localPlayer, player.isAlive,
@@ -1378,7 +1422,7 @@ final class GameScene: SKScene {
 
         // Gear you put straight on is not animated (Nov 2026): Heath,
         // "helmet and blaster upgrades dont need to be animating like that".
-        guard !worn, let player = world.localPlayer, player.isAlive, !world.isOver,
+        guard !worn, let player = world.localPlayer, player.isAlive, !matchDone,
               let index = player.inventory.firstSlot(holding: type), !hotbar.isHidden else { return }
 
         let texture = ItemArt.texture(for: type)
@@ -1472,7 +1516,7 @@ final class GameScene: SKScene {
     /// it permanent and silencing the button at the same time left NOTHING on that
     /// side of the screen moving, and watching people play, they found neither.
     private func updateQuickBuy(with world: World) {
-        guard !world.isOver,
+        guard !matchDone,
               !shopPanel.isOpen,
               chestPanel.openChest == nil,
               let player = world.localPlayer else {
@@ -1503,7 +1547,7 @@ final class GameScene: SKScene {
     /// on that attention.
     private func updateHint(with world: World) {
         guard tipsOn else { return }
-        guard let player = world.localPlayer, player.isAlive, !world.isOver else {
+        guard let player = world.localPlayer, player.isAlive, !matchDone else {
             wasBlocked = false
             wasAtEnemyChest = false
             hint.hide()
@@ -2060,7 +2104,7 @@ final class GameScene: SKScene {
     /// blocked the moment you step off it. An outline that went green at press time
     /// and stayed green would be the same lie the old blind tap told, just prettier.
     private func updatePlacementGhost(with world: World) {
-        guard !world.isOver,
+        guard !matchDone,
               chestPanel.openChest == nil,
               !shopPanel.isOpen,
               let type = placingType,
@@ -2094,7 +2138,7 @@ final class GameScene: SKScene {
     /// the heal button's spot while you are at your own chest.
     private func updateRightControl(with world: World) {
         // The match is finished; nothing gets its controls back.
-        guard !world.isOver else { return }
+        guard !matchDone else { return }
         guard let player = world.localPlayer else { return }
 
         // Dead: no shopping until you are back. The shop shuts if it was open -
@@ -2169,6 +2213,89 @@ final class GameScene: SKScene {
         openButton.isHidden = wanted == .aim
     }
 
+    // MARK: - Winning (Nov 2026)
+
+    /// When the win landed, in frame time, or nil. From then the world is
+    /// frozen and nothing can be pressed until the results are up.
+    private var victoryAt: TimeInterval?
+
+    /// From the win to the results card: the leap, the landing and a couple of
+    /// bounces. The card then rises over the dance, which keeps going behind it.
+    /// 2.6 -> 3.0 with the banner (Nov 2026), so it has a moment on its own.
+    private static let victoryHold: TimeInterval = 3.0
+
+    /// The match is finished for this screen: the whistle has gone, or you have
+    /// won and are dancing.
+    private var matchDone: Bool { world.isOver || victoryAt != nil }
+
+    /// Everybody else is out and you are not. The same test World.lastOneStanding
+    /// makes, without its linger - the linger is replaced by the dance.
+    private var youHaveWon: Bool {
+        guard let me = world.localPlayer, !world.isKnockedOut(me.team),
+              !world.knockedOut.isEmpty else { return false }
+        return world.stillIn <= 1
+    }
+
+    /// The win. Heath: "I want to have the player emote when they win and then
+    /// commence to the victory screen more seamlessly. At the moment, if you
+    /// win, there is just a brief moment where you can run around."
+    ///
+    /// The world stops on the spot. Your controls fade away; a beat later
+    /// (the last one's knockout still landing) the camera eases in on you, you
+    /// leap, spin and dance (ActorRenderer.celebrate), confetti rains and the
+    /// fanfare plays. victoryHold later the results rise over all of it.
+    private func beginVictory(at time: TimeInterval) {
+        victoryAt = time
+
+        chestPanel.close()
+        shopPanel.close()
+        moveStick.end()
+        aimStick.end()
+        #if os(iOS) || os(tvOS)
+        moveTouch = nil
+        aimTouch = nil
+        openTouch = nil
+        throwTouch = nil
+        healTouch = nil
+        pending = nil
+        #endif
+        selectedSlot = nil
+
+        // Faded rather than snapped off, so the screen clears for the moment
+        // instead of blinking.
+        // The match panel too, now the ribbon takes the top of the screen.
+        let controls: [SKNode] = [moveStick, aimStick, shopButton, hotbar, openButton,
+                                  throwButton, healButton, pauseButton, quickBuy,
+                                  baseUpgrade, supplyCompass, baseCompass, matchPanel,
+                                  hint, announcement]
+        for control in controls {
+            control.run(Motion.eased(.fadeOut(withDuration: 0.3), Motion.cubicOut), withKey: "victoryFade")
+        }
+
+        let base = GridGeometry.zoom(for: size)
+        run(.sequence([
+            .wait(forDuration: 0.4),
+            .run { [weak self] in
+                guard let self, let world = self.world else { return }
+                SoundPlayer.shared.play(.victory)
+                Haptics.shared.play(.success)
+                if let me = world.localPlayer, me.isAlive {
+                    self.actorRenderer.celebrate(me.id)
+                }
+                let spot = world.localPlayer.map(\.position)
+                    ?? GridGeometry.position(for: self.cameraController.node.position)
+                self.effectsRenderer.victory(at: spot)
+                self.victoryConfetti.fire(extent: CGSize(width: self.size.width / 2 / self.uiScale,
+                                                         height: self.size.height / 2 / self.uiScale))
+                // In on you, a little - the HUD hangs off the camera and is not
+                // scaled with it.
+                self.cameraController.node.run(
+                    Motion.eased(.scale(to: base * 0.8, duration: 0.8), Motion.inOut),
+                    withKey: "victoryZoom")
+            }
+        ]), withKey: "victory")
+    }
+
     /// Puts the controls away and brings the table up.
     ///
     /// Called every frame once the clock runs out, and guarded by the results node
@@ -2185,7 +2312,7 @@ final class GameScene: SKScene {
                                    difficulty: world.difficulty)
         }
 
-        results.show(with: world, award: award)
+        results.show(with: world, award: award, fanfare: victoryAt == nil)
 
         // The first thing this game has ever remembered about how a match WENT.
         // A high-water mark and a count, so a bad match can never take anything
@@ -2203,7 +2330,7 @@ final class GameScene: SKScene {
             run(.sequence([
                 .wait(forDuration: 2.5),
                 .run { [weak self] in
-                    guard let self, self.world?.isOver == true, !self.results.isHidden else { return }
+                    guard let self, self.world != nil, self.matchDone, !self.results.isHidden else { return }
                     RatePrompt.ask(in: self.view?.window?.windowScene)
                 }
             ]), withKey: "ratePrompt")
@@ -2250,7 +2377,7 @@ final class GameScene: SKScene {
     /// for it. The rebuild countdown is a status rather than news, so it steps
     /// aside for either and comes back once they have gone.
     private func updateNotices(with world: World) {
-        if let player = world.localPlayer, !world.isOver {
+        if let player = world.localPlayer, !matchDone {
             rebuildTimer.update(remaining: world.buildLockRemaining(for: player.team))
         }
 
@@ -2264,7 +2391,7 @@ final class GameScene: SKScene {
     /// Red and shaking while you are being raided: somebody standing in your
     /// claim, or your wall freshly blown open.
     private func updateBaseCompass() {
-        guard !world.isOver,
+        guard !matchDone,
               let team = world.localPlayer?.team,
               let claim = world.claim(for: team) else {
             baseCompass.update(offset: nil, bounds: .zero)
@@ -2441,7 +2568,7 @@ final class GameScene: SKScene {
     /// Not swapped while a finger is on either - the thumb gets what it pressed.
     private func updateQuickButton(with world: World) {
         let wanted: QuickAction
-        if world.isOver || chestPanel.openChest != nil || shopPanel.isOpen {
+        if matchDone || chestPanel.openChest != nil || shopPanel.isOpen {
             wanted = .none
         } else if !openButton.isHidden, healTouch == nil, throwTouch == nil {
             // At your chest: its button has this spot.
@@ -2518,8 +2645,11 @@ final class GameScene: SKScene {
 extension GameScene {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // The victory dance: nothing to press until the results are up.
+        if world != nil, victoryAt != nil, results.isHidden { return }
+
         // Once the whistle has gone there are two things left to press.
-        if world != nil, world.isOver {
+        if world != nil, matchDone {
             for touch in touches {
                 let point = touch.location(in: results)
 
@@ -3018,9 +3148,22 @@ extension GameScene {
     /// Building a scene from nothing is the same code path as launching the game,
     /// which is the path that gets exercised every single time.
     private func restart() {
-        guard let view else { return }
-        view.presentScene(GameScene.newGameScene(),
-                          transition: .fade(withDuration: 0.25))
+        guard view != nil else { return }
+        // Dips to black first and builds the next match under it, the same as
+        // Play on the title screen (Nov 2026) - the build is a stall, and it
+        // used to freeze the results card on screen. The new scene fades in
+        // from the same black - see introCover.
+        let cover = SKSpriteNode(color: .black, size: CGSize(width: 6000, height: 6000))
+        cover.zPosition = 10_000
+        cover.alpha = 0
+        cameraController.node.addChild(cover)
+        cover.run(.sequence([
+            Motion.eased(.fadeIn(withDuration: 0.22), Motion.cubicIn),
+            .wait(forDuration: 0.03),
+            .run { [weak self] in
+                self?.view?.presentScene(GameScene.newGameScene())
+            }
+        ]))
     }
 
     /// Back to the title screen.
@@ -3584,7 +3727,7 @@ extension GameScene {
         // something you can no longer see the map for would be the same class of
         // fault as the corner button that stayed hidden: an input outliving the
         // state it was made in.
-        guard chestPanel.openChest == nil, !shopPanel.isOpen, !world.isOver else { return }
+        guard chestPanel.openChest == nil, !shopPanel.isOpen, !matchDone else { return }
 
         guard let type = placingType,
               let origin = ghostOrigin,
