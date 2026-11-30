@@ -42,7 +42,9 @@ enum BuildSystem {
         // The tile-sized lookups rather than a walk over every clump and every
         // crate on the map. This is asked per tile of the blueprint's outline every
         // frame, and by every bot that wants somewhere to put a wall.
-        return !world.structureOccupies(point)
+        // Nor over a spike trap (Nov 2026) - traps only go inside the base, so
+        // this never blocks the wall's own line.
+        return !world.furnitureOccupies(point)
     }
 
     /// Whether a wall here keeps this team's walls one tile thick.

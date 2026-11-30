@@ -65,12 +65,21 @@ enum SpikeSystem {
     static func canPlace(at tile: GridPoint, by actor: Actor, in world: World) -> Bool {
         guard actor.inventory.firstSlot(holding: .spikes) != nil,
               world.spikeCount(ownedBy: actor.team) < GameConfig.Spikes.maxPerBase,
+              // Not until the base has been built (Nov 2026) - see
+              // ChestSystem.canPlace.
+              world.baseBuilt(actor.team),
               let claim = world.claim(for: actor.team),
               claim.contains(GridPoint(containing: actor.feet)) else { return false }
 
+        // Inside the base, like every other piece of furniture (Nov 2026):
+        // the ground a turret or machine may use, not anywhere on the claim -
+        // so a trap is never set in the wall's line, where the wall would go
+        // back over it. Heath: "Spikes should be treated like every other
+        // placeable item in a base."
+        let ground = world.baseGround(of: actor.team)
         let footprint = SpikeTrap(tile: tile, owner: actor.team)
         for spot in footprint.tiles {
-            guard claim.contains(spot),
+            guard ground.contains(spot),
                   spot != claim.centreTile,
                   world.map[spot] == .floor,
                   !world.structureOccupies(spot),

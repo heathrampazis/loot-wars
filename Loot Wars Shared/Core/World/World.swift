@@ -956,6 +956,35 @@ final class World {
         structureTiles.contains(tile)
     }
 
+    // MARK: - Base furniture rules (Nov 2026)
+    //
+    // Heath: "Base defenses / flags / chests / arcades should not be able to be
+    // placed over a spike. Spikes should be treated like every other placeable
+    // item in a base. Everything should only be placeable as well once a base
+    // has been built." So a spike trap's footprint is taken ground for
+    // everything else, and nothing goes down until the wall has shut once.
+
+    /// Whether this team's base has been built - its wall shut at least once.
+    /// Chests, machines, turrets and spikes all wait for it.
+    func baseBuilt(_ team: TeamID) -> Bool { haveSealed.contains(team) }
+
+    /// Every tile a spike trap covers, anybody's. Hoisted by the searches below
+    /// so they ask a set rather than walking every trap per tile.
+    var spikeTiles: Set<GridPoint> {
+        Set(spikes.values.flatMap(\.tiles))
+    }
+
+    /// Whether a spike trap covers this tile.
+    func spikeCovers(_ tile: GridPoint) -> Bool {
+        spikes.values.contains { $0.covers(tile) }
+    }
+
+    /// Taken for base furniture: a crate, chest, machine or turret on it, or a
+    /// spike trap set into it.
+    func furnitureOccupies(_ tile: GridPoint) -> Bool {
+        structureOccupies(tile) || spikeCovers(tile)
+    }
+
     /// Every tile any crate, chest or machine covers, worked out once per change.
     ///
     /// Built by walking each structure's own bounds rather than by testing every
@@ -1103,6 +1132,7 @@ final class World {
                           near position: Vec2,
                           avoidingActors: Bool = true) -> GridPoint? {
         let ground = baseGround(of: team)
+        let spiked = spikeTiles
 
         var candidates: [(spot: GridPoint, distance: Double)] = []
 
@@ -1119,6 +1149,7 @@ final class World {
                       tile != claims[team]?.centreTile,
                       map[tile] == .floor,
                       !structureOccupies(tile),
+                      !spiked.contains(tile),
                       !treeTiles.contains(tile) else { fits = false; break }
             }
             guard fits else { continue }
@@ -1296,6 +1327,7 @@ final class World {
                           near position: Vec2,
                           avoidingActors: Bool = true) -> GridPoint? {
         let ground = baseGround(of: team)
+        let spiked = spikeTiles
 
         var candidates: [(spot: GridPoint, distance: Double)] = []
 
@@ -1315,6 +1347,7 @@ final class World {
                       tile != claims[team]?.centreTile,
                       map[tile] == .floor,
                       !structureOccupies(tile),
+                      !spiked.contains(tile),
                       !treeTiles.contains(tile) else { fits = false; break }
             }
             guard fits else { continue }
@@ -1455,6 +1488,7 @@ final class World {
         let ground = room.isEmpty ? claimTiles(of: team) : room
 
         var candidates: [GridPoint] = []
+        let spiked = spikeTiles
 
         // Sorted, because Set iteration order is not stable and two runs of the
         // same seed have to put the chest in the same place.
@@ -1462,6 +1496,9 @@ final class World {
             guard tile != claims[team]?.centreTile else { continue }
             guard map[tile] == .floor else { continue }
             guard !structureOccupies(tile) else { continue }
+            // Never on a spike trap (Nov 2026) - this is also where the chests
+            // a base gets on its reseal are put.
+            guard !spiked.contains(tile) else { continue }
             guard !treeTiles.contains(tile) else { continue }
 
             // Nobody standing on it, and this is the line that stops a bot locking

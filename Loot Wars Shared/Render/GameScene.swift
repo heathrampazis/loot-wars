@@ -3123,6 +3123,16 @@ extension GameScene {
             return
         }
 
+        // Base furniture before your base is built (Nov 2026): nothing goes
+        // down until the wall has shut once. Said on the tap, the same as a
+        // full base below.
+        if PlacementSystem.limit(of: stack.type) != nil, !world.baseBuilt(player.team) {
+            SoundPlayer.shared.play(.error)
+            Haptics.shared.play(.error)
+            hotbar.refuse(slot: slot, saying: "Build your base first")
+            return
+        }
+
         // Base furniture your base already has its fill of. Said now, on the
         // tap, rather than by opening a placement that could only ever show red.
         if PlacementSystem.baseIsFull(for: stack.type, team: player.team, in: world),

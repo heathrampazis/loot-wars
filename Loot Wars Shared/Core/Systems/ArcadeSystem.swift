@@ -94,6 +94,9 @@ enum ArcadeSystem {
         // legible one.
         guard actor.inventory.firstSlot(holding: .arcade(kind)) != nil else { return false }
 
+        // Not until the base has been built (Nov 2026) - see ChestSystem.canPlace.
+        guard world.baseBuilt(actor.team) else { return false }
+
         // Two to a base, minis included - see GameConfig.Base.maxArcades. Crowding
         // still slows the two that are there.
         guard world.arcadeCount(ownedBy: actor.team) < GameConfig.Base.maxArcades else { return false }
@@ -128,7 +131,8 @@ enum ArcadeSystem {
             guard ground.contains(tile) else { return false }
             guard tile != world.claim(for: actor.team)?.centreTile else { return false }
             guard world.map[tile] == .floor else { return false }
-            guard !world.structureOccupies(tile) else { return false }
+            // Spike traps count as taken ground (Nov 2026).
+            guard !world.furnitureOccupies(tile) else { return false }
             guard !world.treeTiles.contains(tile) else { return false }
         }
 
