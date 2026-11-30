@@ -97,6 +97,21 @@ final class World {
         return min(1, max(0, (matchProgress - from) / max(0.01, 1 - from)))
     }
 
+    /// How far into the endgame the match is, nought to one (Nov 2026): the
+    /// field thinning down to the last few (full at GameConfig.AI.endgameAt
+    /// left in) or the pacing clock running late, whichever is further along.
+    /// The bots play to win on it - see AIBrain.endgamePush.
+    var endgame: Double {
+        let start = Double(max(3, actors.count))
+        let left = Double(stillIn)
+        let full = Double(GameConfig.AI.endgameAt)
+        let thinned = min(1, max(0, (start - left) / max(1, start - full)))
+        return max(lateEdge, thinned)
+    }
+
+    /// Whether the bots are pushing to win - see endgame.
+    var inEndgame: Bool { endgame >= GameConfig.AI.endgameFrom }
+
     /// Whether the whistle has gone.
     ///
     /// Nothing in Core acts on this - systems do not check it and would happily
@@ -192,6 +207,23 @@ final class World {
     private var knockedOutAt: [TeamID: Double] = [:]
 
     func isKnockedOut(_ team: TeamID) -> Bool { knockedOutAt[team] != nil }
+
+    /// Whether this actor's gear - helmet and blaster rungs added up - trails
+    /// the average of the bots still in the match by Loot.behindBy or more
+    /// (Nov 2026). What tops up the player's late crate luck - see
+    /// Loot.behindRungUpBonus.
+    func kitBehindBots(_ id: ActorID) -> Bool {
+        guard let actor = actors[id] else { return false }
+        let kits = actors.keys.sorted(by: { $0.raw < $1.raw }).compactMap { key -> Double? in
+            guard let bot = actors[key], bot.ai != nil, bot.team != actor.team,
+                  !isKnockedOut(bot.team) else { return nil }
+            return Double(bot.helmet.rawValue + bot.blaster.rawValue)
+        }
+        guard !kits.isEmpty else { return false }
+        let average = kits.reduce(0, +) / Double(kits.count)
+        let mine = Double(actor.helmet.rawValue + actor.blaster.rawValue)
+        return mine + GameConfig.Loot.behindBy <= average
+    }
 
     /// People still in the match, alive or waiting to respawn.
     var stillIn: Int { actors.values.filter { !$0.isOut }.count }
@@ -1604,6 +1636,10 @@ final class World {
     /// Turret.botShare. Rolled once, when Base.botTurretAt comes round.
     private var botTurretDecided: Set<TeamID> = []
 
+    /// Bot bases that won the turret roll and have not stood it up yet - it is
+    /// handed to the bot, which carries it home (Nov 2026). See addBotDefences.
+    private var botTurretOwed: Set<TeamID> = []
+
     /// Bot bases furnishBotsOverTime has already tried to give a machine, so a
     /// base with no room (or no machine unlocked) is not searched every step.
     private var botMachineTried: Set<TeamID> = []
@@ -1612,42 +1648,109 @@ final class World {
     /// for each (Nov 2026, flags) - see Base.botMachineAt and botTurretAt. From
     /// the seal, from a reseal, and from furnishBotsOverTime as the clock
     /// passes each mark.
-    private func addBotDefences(_ team: TeamID, near centre: Vec2, machine: Bool, turret: Bool) {
-        if machine, elapsed >= GameConfig.Base.botMachineAt, !hasArcade(team) {
-            var kind: ArcadeKind =
-                Double.random(in: 0..<1, using: &rng) < GameConfig.Arcade.botMiniShare
-                ? .mini : .full
+    ///
+    /// HANDED to the bot, not stood up in its base (Nov 2026). Heath: "it
+    /// shouldnt just randomly add things to their base when the enemy isnt
+    /// there, it should be like the enemy is placing the items". They used to
+    /// appear out of nowhere in a base its owner was nowhere near. Now the
+    /// machine or turret goes in the bot's bag, and it carries it home and
+    /// puts it down itself, through the same placement a player uses - see
+    /// AIBrain.chestSpotWanted and turretToPlace. Kill it on the way and it
+    /// drops what it was carrying.
+    ///
+    /// - Returns: whether the machine is dealt with - standing in the base, or
+    ///   no room or no machine for it - so furnishBotsOverTime stops asking.
+    ///   False while it is still in a bag, or there is no living bot with a
+    ///   free slot to give it to: a bot killed on the way home loses it (see
+    ///   CombatSystem's drops) and is handed another once it is back.
+    @discardableResult
+    private func addBotDefences(_ team: TeamID, near centre: Vec2, machine: Bool, turret: Bool) -> Bool {
+        var machineSettled = !machine || hasArcade(team)
+        let carrier = botToCarry(for: team)
 
-            // Only machines this match has. The cabinet unlocks after the mini,
-            // so a bot that drew it before then gets the mini instead.
-            if !unlocks.allows(.arcade(kind)) { kind = .mini }
+        if machine, elapsed >= GameConfig.Base.botMachineAt, !hasArcade(team),
+           !botCarries(team, { if case .arcade = $0 { return true }; return false }) {
+            // Rolled only when there is somebody to hand it to, so a full bag
+            // is not a fresh draw from the world's dice every step.
+            if let carrier, hasFreeSlot(carrier) {
+                var kind: ArcadeKind =
+                    Double.random(in: 0..<1, using: &rng) < GameConfig.Arcade.botMiniShare
+                    ? .mini : .full
 
-            if unlocks.allows(.arcade(kind)),
-               let origin = nextArcadeOrigin(for: team, kind: kind, near: centre) {
-                spawnArcade(at: origin, kind: kind, owner: team)
+                // Only machines this match has. The cabinet unlocks after the mini,
+                // so a bot that drew it before then gets the mini instead.
+                if !unlocks.allows(.arcade(kind)) { kind = .mini }
+
+                if unlocks.allows(.arcade(kind)),
+                   nextArcadeOrigin(for: team, kind: kind, near: centre) != nil {
+                    _ = hand(.arcade(kind), to: carrier)
+                } else {
+                    machineSettled = true
+                }
             }
         }
 
-        // And a turret, on the same terms and for the same reason: a bot is
-        // credited with the errand rather than made to run it, and only when its
-        // base has none, so this is a floor and not a supply.
+        // And a turret, on the same terms and for the same reason: only when its
+        // base has none (and it is not already carrying one), so this is a floor
+        // and not a supply.
         //
         // Not every base. See GameConfig.Turret.botShare - part of what makes
         // raiding interesting is the base that turns out to have nothing guarding
         // it, and a turret in every one of them would make it a fact of the map.
         //
-        // Placed AFTER the machine rather than before, so that in a cramped base the
-        // thing that earns gets the floor space and the thing that guards it takes
-        // what is left.
-        if turret, elapsed >= GameConfig.Base.botTurretAt, !hasTurret(team),
-           !botTurretDecided.contains(team),
-           botTurretDecided.insert(team).inserted,
-           unlocks.allows(.turret),
-           Double.random(in: 0..<1, using: &rng) < GameConfig.Turret.botShare,
-           let origin = nextTurretOrigin(for: team, near: centre) {
-            spawnTurret(at: origin, owner: team)
+        // Rolled once. A base that won one is OWED it until it stands - a full
+        // bag delays it, and a bot killed carrying it is handed another once it
+        // is back - see botTurretOwed.
+        if turret, elapsed >= GameConfig.Base.botTurretAt, !botTurretDecided.contains(team) {
+            botTurretDecided.insert(team)
+            if unlocks.allows(.turret), !hasTurret(team),
+               Double.random(in: 0..<1, using: &rng) < GameConfig.Turret.botShare {
+                botTurretOwed.insert(team)
+            }
+        }
+        if botTurretOwed.contains(team) {
+            if hasTurret(team) {
+                botTurretOwed.remove(team)
+            } else if !botCarries(team, { $0 == .turret }),
+                      let carrier, roomInBag(of: carrier, for: .turret),
+                      nextTurretOrigin(for: team, near: centre) != nil {
+                _ = hand(.turret, to: carrier)
+            }
         }
 
+        return machineSettled
+    }
+
+    /// The living bot playing for this team, lowest id first.
+    private func botToCarry(for team: TeamID) -> ActorID? {
+        actors.keys.sorted(by: { $0.raw < $1.raw }).first {
+            guard let actor = actors[$0] else { return false }
+            return actor.team == team && actor.ai != nil && actor.isAlive
+        }
+    }
+
+    /// Whether any of this team's bots already has one in its bag.
+    private func botCarries(_ team: TeamID, _ matches: (ItemType) -> Bool) -> Bool {
+        actors.values.contains { actor in
+            actor.team == team && actor.ai != nil
+                && actor.inventory.slots.contains { $0.map { matches($0.type) } ?? false }
+        }
+    }
+
+    private func hasFreeSlot(_ id: ActorID) -> Bool {
+        actors[id]?.inventory.slots.contains { $0 == nil } ?? false
+    }
+
+    private func roomInBag(of id: ActorID, for type: ItemType) -> Bool {
+        guard var bag = actors[id]?.inventory else { return false }
+        return bag.add(type)
+    }
+
+    /// Puts it in the bot's bag. False when there was no room.
+    private func hand(_ type: ItemType, to id: ActorID) -> Bool {
+        guard var actor = actors[id], actor.inventory.add(type) else { return false }
+        actors[id] = actor
+        return true
     }
 
     /// Adds bots' machines and turrets as the match goes on (Nov 2026, flags).
@@ -1661,10 +1764,15 @@ final class World {
                   actors.values.contains(where: { $0.team == team && $0.ai != nil }),
                   let centre = claims[team]?.centreTile.center else { continue }
             let wantsMachine = !hasArcade(team) && !botMachineTried.contains(team)
-            let wantsTurret = elapsed >= GameConfig.Base.botTurretAt && !botTurretDecided.contains(team)
+            let wantsTurret = elapsed >= GameConfig.Base.botTurretAt
+                && (!botTurretDecided.contains(team) || botTurretOwed.contains(team))
             guard wantsMachine || wantsTurret else { continue }
-            if wantsMachine { botMachineTried.insert(team) }
-            addBotDefences(team, near: centre, machine: wantsMachine, turret: wantsTurret)
+            // Marked tried once it is dealt with, not merely asked about: a bot
+            // that was dead or had a full bag gets it when it can carry it.
+            if addBotDefences(team, near: centre, machine: wantsMachine, turret: wantsTurret),
+               wantsMachine {
+                botMachineTried.insert(team)
+            }
         }
     }
 

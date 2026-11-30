@@ -929,9 +929,9 @@ final class ActorRenderer {
     /// A better helmet or blaster going on (Nov 2026). Heath: "i wouldnt mind
     /// some animation significance of upgrading the helmet and blasters" -
     /// after an icon rising over the head was too much. So it happens ON the
-    /// figure: it stands up tall and settles, the new piece flashes white, a
-    /// ring in the gear's rarity colour spreads under the feet and a few glints
-    /// of that colour rise past. Everyone's, so you can see an enemy gear up.
+    /// figure: the helmet drops on or the blaster pumps, and glints in the
+    /// gear's rarity colour rise past - solid colour, never white. Everyone's,
+    /// so you can see an enemy gear up.
     private func geared(_ nodes: ActorNodes, item: ItemType) {
         // Minimal for Common and Epic (Nov 2026): the helmet dropping on or
         // the blaster pumping, and glints of the gear's rarity colour rising
@@ -966,8 +966,12 @@ final class ActorRenderer {
             let glint = SKSpriteNode(texture: ImpactArt.star)
             let side = tile * (0.15 + 0.05 * CGFloat(index % 3))
             glint.size = CGSize(width: side, height: side)
+            // Fully the rarity's colour (Nov 2026): at 0.6 the white star
+            // showed through and every upgrade glittered white. Heath: "i dont
+            // like the white glow when getting an upgrade it should reflect the
+            // rarity of the item".
             glint.color = colour
-            glint.colorBlendFactor = 0.6
+            glint.colorBlendFactor = 1
             glint.alpha = 0
             glint.zPosition = 7
             let across = CGFloat((index * 37) % 100) / 100 - 0.5
@@ -998,14 +1002,17 @@ final class ActorRenderer {
         pool.size = CGSize(width: tile * 2.2, height: tile * 1.0)
         pool.color = colour
         pool.colorBlendFactor = 1
-        pool.blendMode = .add
+        // Painted on, not added (Nov 2026): additive light burns to white on
+        // bright grass and sand, so a blue pool read as a white glow. Alpha
+        // blending keeps it the rarity's own colour on every biome.
+        pool.blendMode = .alpha
         pool.alpha = 0
         pool.position = feet
         pool.zPosition = -0.6
         nodes.root.addChild(pool)
         pool.run(.sequence([
             .wait(forDuration: 0.12),
-            .fadeAlpha(to: 0.75, duration: 0.08),
+            .fadeAlpha(to: 0.6, duration: 0.08),
             .group([Motion.eased(.scale(to: 1.25, duration: 0.7), Motion.cubicOut),
                     .sequence([.wait(forDuration: 0.3), Motion.eased(.fadeOut(withDuration: 0.4), Motion.cubicIn)])]),
             .removeFromParent()
@@ -1020,7 +1027,7 @@ final class ActorRenderer {
             column.size = CGSize(width: tile * 0.9, height: tile * 1.2)
             column.color = colour
             column.colorBlendFactor = 1
-            column.blendMode = .add
+            column.blendMode = .alpha   // its own colour, not white - see the pool
             column.anchorPoint = CGPoint(x: 0.5, y: 0.1)
             column.position = feet
             column.alpha = 0
@@ -1029,7 +1036,7 @@ final class ActorRenderer {
             column.run(.sequence([
                 .wait(forDuration: 0.1),
                 .group([Motion.eased(.scaleX(to: 0.7, y: cosmic ? 3.2 : 2.6, duration: 0.5), Motion.cubicOut),
-                        .sequence([.fadeAlpha(to: cosmic ? 0.8 : 0.65, duration: 0.1),
+                        .sequence([.fadeAlpha(to: cosmic ? 0.6 : 0.5, duration: 0.1),
                                    Motion.eased(.fadeOut(withDuration: 0.45), Motion.cubicIn)])]),
                 .removeFromParent()
             ]))
@@ -1049,8 +1056,10 @@ final class ActorRenderer {
             let side = tile * (0.16 + 0.07 * CGFloat(index % 3))
             star.size = CGSize(width: side, height: side)
             star.color = cosmic && index % 2 == 1 ? RenderPalette.hue(at: index) : colour
-            star.colorBlendFactor = index % 4 == 0 ? 0.2 : 0.75
-            star.blendMode = .add
+            // Solid colour, no near-white quarter and no additive bloom - both
+            // are what made the burst read white (Nov 2026).
+            star.colorBlendFactor = 1
+            star.blendMode = .alpha
             star.alpha = 0
             star.position = centre
             star.zPosition = 9

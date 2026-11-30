@@ -1611,6 +1611,61 @@ enum GameConfig {
         static let lateAimTighten: Double = 0.07
         static let lateReactionQuicken: Double = 0.15
 
+        // MARK: The endgame (Nov 2026)
+        //
+        // Heath: "Enemies towards the end of the game should be smarter about
+        // winning the game... targeting players that still have their flag
+        // end game, going harder at PvP when a player doesn't have their flag
+        // anymore... they should be coming at you, the player shouldnt have to
+        // work too hard to find the remaining players... Should need to protect
+        // the base at the end if you still have your flag". See
+        // World.endgame and AIBrain.endgamePush.
+
+        /// With this many people left in, the endgame is in full swing (with
+        /// eight at the start: 6 left is halfway there, 5 is three quarters).
+        static let endgameAt = 4
+        /// The endgame push starts once World.endgame reaches this.
+        static let endgameFrom: Double = 0.55
+        /// Health share a bot needs to join the push. Lower than fightFitAt and
+        /// with no heals asked: at the end it is win or go home.
+        static let endgameFightFitAt: Double = 0.45
+        /// In the endgame a bot breaks off a fight only below this share.
+        static let endgameRetreatAt: Double = 0.28
+        /// How many bots at once go after one person in the endgame.
+        static let endgameGang = 3
+        /// How much nearer a target FEELS in the endgame: the player (so the
+        /// bots come to you rather than you hunting for them), and anybody whose
+        /// flag is gone (one more kill puts them out).
+        static let endgamePlayerPull: Double = 0.7
+        static let endgameFlaglessPull: Double = 0.6
+        /// And a base whose flag still stands is worth this many tiles of walk
+        /// to raid - more again for the player's.
+        static let endgameFlagRaidReach: Double = 60
+        static let endgamePlayerBaseBonus: Double = 10
+
+        // MARK: Moving without circling or wedging (Nov 2026)
+        //
+        // Heath: "enemies are circling often and getting stuck in objects and
+        // wont snap out of it".
+
+        /// Seconds between switching strafe direction in a fight (and when
+        /// pacing at a flag or at home), so a bot dodges side to side rather
+        /// than orbiting its target in one long circle.
+        static let strafeFlipEvery: ClosedRange<Double> = 0.5...1.2
+        /// How far it leans in or out while strafing, to hold the middle of its
+        /// fighting range instead of drifting round at whatever gap it had.
+        static let strafeRangeLean: Double = 0.45
+        /// Circling an obstacle: over orbitWindow seconds a bot that has walked
+        /// at least orbitPath tiles but ended up within orbitNet of where it
+        /// began is going round in circles, and is treated like a stuck one.
+        static let orbitWindow: Double = 3.0
+        static let orbitPath: Double = 4.0
+        static let orbitNet: Double = 1.1
+        /// After this many stuck windows in a row the bot is wedged, and is
+        /// lifted out to the nearest free spot within snapReach tiles.
+        static let snapAfterStrikes = 2
+        static let snapReach: [Double] = [0.5, 0.8, 1.1, 1.5]
+
         /// Below this share of its health, a bot breaks off and runs for home -
         /// but only while an enemy is actually near. Once it is safe it gets back
         /// to work rather than cowering in its base for the rest of the match.
@@ -2287,7 +2342,9 @@ enum GameConfig {
         /// lies on the grass for ten. Far enough to catch anything a bot could
         /// plausibly have seen, short enough that nobody crosses a map for it and
         /// arrives to find it gone.
-        static let upgradeSearchRange: Double = 14
+        /// 14 -> 18 (Nov 2026, bot looting): it now sits above raids and the
+        /// endgame push, so the reach can afford to be a little longer.
+        static let upgradeSearchRange: Double = 18
 
         /// Carrying less healing than this - at most one bandage - a bot drops what
         /// it is doing and goes shopping.
@@ -2317,7 +2374,46 @@ enum GameConfig {
         /// How far a bot will detour for an item lying on the ground, in tiles.
         /// Shorter than the crate range - a dropped item is worth a few steps, not
         /// a march across the map.
-        static let itemSearchRange: Double = 8
+        /// 8 -> 12 (Nov 2026, bot looting).
+        static let itemSearchRange: Double = 12
+
+        // Bot looting (Nov 2026). Heath: "enemies need to be a bit smarter with
+        // like ground items like they should try pick them up and chase supply
+        // drops etc." See AIBrain.itemWorthGrabbing and itemAtItsFeet.
+
+        /// Anything a bot would pick up, this close, is taken on the way -
+        /// whatever errand it is on short of a raid. "Do not walk past it."
+        static let grabReach: Double = 5
+
+        /// How far a bot detours for something useful: bombs, fireworks,
+        /// poppers, foam, stink, spikes, and healing while it is short.
+        static let usefulItemReach: Double = 13
+
+        /// Carrying less healing than this, a bandage or medkit on the grass
+        /// counts as useful rather than a spare. Above emergencyHealingStock,
+        /// which is the "drop everything and go shopping" bar.
+        static let comfortableHealingStock = 100
+
+        /// What a pickup has to be worth to count as prized (gear upgrades,
+        /// perks, fireworks - reach upgradeSearchRange) or useful (reach
+        /// usefulItemReach). See AIBrain.groundWorth for the table.
+        static let prizedWorth: Double = 8
+        static let usefulWorth: Double = 4
+
+        /// Added to the distance when ranking pickups, so a prize a few tiles
+        /// further on still beats a token at the bot's feet.
+        static let grabDistanceBias: Double = 2
+
+        /// Mid-fight, a better helmet or blaster, a perk, fireworks, or healing
+        /// while hurt this close is grabbed - the gun keeps firing on the way.
+        static let fightGrabReach: Double = 3.5
+
+        /// Below this share of health, healing counts for the mid-fight grab.
+        static let fightGrabHurtAt: Double = 0.6
+
+        /// A supply drop that landed this recently makes every bot re-think at
+        /// once, instead of each noticing on its own decision clock.
+        static let dropNoticeWindow: Double = 0.1
 
         /// How far a bot will go for a token lying on the ground.
         static let tokenSearchRange: Double = 16
@@ -3095,8 +3191,12 @@ enum GameConfig {
         /// 18 -> 10 (Nov 2026, 3x faster) -> 75 (Nov 2026): "there are too many
         /// supply drops" - three landed ten seconds apart. Now one about every
         /// minute and a quarter.
-        static let interval: Double = 75
-        static let maxDrops = 3
+        /// 75 -> 50 and 3 -> 5 (Nov 2026): "increase the supply drops appearing
+        /// as well making them a bigger part of the game... dont overdo it".
+        /// About 48s in, then every 50s: one is nearly always on its way, and
+        /// never two landing on top of each other.
+        static let interval: Double = 50
+        static let maxDrops = 5
 
         /// Seconds a drop is locked after it lands. Long enough for everybody who
         /// saw it come down to get there - which is the point: the countdown is
@@ -3137,7 +3237,9 @@ enum GameConfig {
 
         /// How far a bot will go to contest a LOCKED drop, in tiles. An open one
         /// pulls bots from anywhere - see AIBrain.supplyWorthContesting.
-        static let botInterest: Double = 40
+        /// 40 -> 50 (Nov 2026, bot looting): "chase supply drops". Drops land
+        /// near the middle, so this now reaches from almost every base.
+        static let botInterest: Double = 50
 
         /// Inside this, a bot simply runs in and takes an open drop - it will not
         /// stop to fight, even under fire. The hot-commodity rule. Only for a bot
@@ -3169,6 +3271,28 @@ enum GameConfig {
         /// faster than the bots. 0.8 is a fifth less gear. Not on Easy. See
         /// AI.crateGearBoost for the bots' side.
         static let playerGearShare: Double = 0.8
+
+        /// Late-game catch-up for YOUR crates (Nov 2026). Heath: "gear is a bit
+        /// better late game, like easier to get some better loot towards the
+        /// end. dont make it too overpowered though... as the enemies all get
+        /// good gear". From lateGearFrom of the match to lateGearFull, your
+        /// share of gear climbs from playerGearShare to lateGearShare, and gear
+        /// you find gets up to lateRungUpChance of being a rung better - capped
+        /// at Legendary and Blaster 4 (rareGearCap), so Mythical and up still
+        /// come from supply drops, raid chests and the shop. Behind the bots
+        /// still in (by behindBy rungs of helmet plus blaster, against their
+        /// average) adds behindRungUpBonus on top. On every difficulty.
+        static let lateGearFrom: Double = 0.5
+        static let lateGearFull: Double = 0.85
+        static let lateGearShare: Double = 1.1
+        static let lateRungUpChance: Double = 0.15
+        static let behindBy: Double = 1.5
+        static let behindRungUpBonus: Double = 0.1
+
+        /// How far into the late ramp the match is, nought to one.
+        static func lateGear(at progress: Double) -> Double {
+            min(1, max(0, (progress - lateGearFrom) / max(0.01, lateGearFull - lateGearFrom)))
+        }
 
         /// TESTING ONLY (Nov 2026) - set back to false before release. While
         /// true, Invisibility is in every match whatever your level, and turns
