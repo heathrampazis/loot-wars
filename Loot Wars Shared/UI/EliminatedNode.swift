@@ -6,8 +6,8 @@
 //  more dramatic like youve been eliminated to feel more impactful."
 //
 //  ELIMINATED settles onto the upper middle of the screen in the countdown's
-//  lettering - white in a thick black outline - with NO LIVES LEFT under it
-//  on your last life. It stays while you are down and eases away when you are back,
+//  lettering - white in a thick black outline - and nothing under it. It
+//  stays while you are down and eases away when you are back,
 //  or as the results rise. GameScene does the rest: the red flash, the dark
 //  edge and the dimmed controls. Nothing freezes or shakes.
 //
@@ -53,21 +53,10 @@ final class EliminatedNode: SKNode {
             Motion.eased(.scale(to: 1, duration: 0.4)) { Motion.backOut($0, overshoot: 1.3) }
         ]))
 
-        // Not who did it (Nov 2026): Heath, "when being eliminated it doesnt
-        // need to say who by". Only your last life gets a line under it.
+        // Nothing under it (Nov 2026): Heath, "we dont need the pink text
+        // which says who eliminated the player, this can go". Just the word.
         _ = killer
-        let line = final ? "NO LIVES LEFT" : ""
-        if !line.isEmpty {
-            let sub = SKLabelNode()
-            sub.attributedText = MenuButtonNode.text(line, size: 17, weight: .heavy,
-                                                     colour: SKColor(red: 1, green: 0.55, blue: 0.55, alpha: 1))
-            sub.verticalAlignmentMode = .center
-            sub.horizontalAlignmentMode = .center
-            sub.position = CGPoint(x: 0, y: -40)
-            sub.zPosition = 3
-            holder.addChild(sub)
-            Motion.slideIn(sub, delay: 0.22, from: CGVector(dx: 0, dy: -8), duration: 0.26)
-        }
+        _ = final
 
         // Up while you are down; GameScene eases it away when you are back,
         // or as the results rise when you are out.

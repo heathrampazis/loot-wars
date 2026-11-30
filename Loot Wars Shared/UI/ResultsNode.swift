@@ -5,10 +5,16 @@
 //  The end of the match, about you: where you came, your score, your level, and
 //  how your match went - fights, loot and money. Nobody else's numbers.
 //
-//  Dressed like the title screen rather than like the in-match interface: the same
-//  near-white card and the same chunky buttons as the menu sheets, because this is
-//  the moment the game stops being a match and starts being a menu again. The map
-//  stays visible behind a dark veil, since the world has genuinely stopped.
+//  Part of the match, not a card over it (Nov 2026). Heath: "After a replay and
+//  also when getting eliminated, the menu should look more beautiful and blend
+//  into the background", and then "there shouldnt be a background card when
+//  the stats display, it should all just be apart of the scene before... all
+//  of these components should display nicely without the background card".
+//  It was the title screen's near-white card on a flat black veil, then a dark
+//  glass card. Now there is no card: the match stays behind, blurred by
+//  GameScene (resultsBlur), under a dark wash and a darker edge, and the
+//  trophy, headline, level bar, stat tiles and buttons sit straight on it in
+//  white, over a soft edgeless shadow, easing up out of the match.
 //
 //  It arrives in a short sequence: the card rises, a trophy pops for a top three
 //  finish with a burst of confetti, your score counts up, then your stats fill in
@@ -27,6 +33,8 @@ final class ResultsNode: SKNode {
     private static let trophySide: CGFloat = 64
 
     private let scrim = SKShapeNode()
+    /// A darker edge round the screen, over the wash.
+    private let edge = SKSpriteNode(texture: MomentArt.vignette(.black, inner: 0.4, strength: 0.4))
     private let card = SKShapeNode()
     private let trophy = SKSpriteNode()
     private let headline = SKLabelNode()
@@ -68,10 +76,15 @@ final class ResultsNode: SKNode {
         zPosition = 1500
         isHidden = true
 
-        scrim.fillColor = SKColor(white: 0, alpha: 0.6)
+        // Enough to read white on, light enough that the blurred match shows
+        // through - see the header.
+        // 0.42 -> 0.2 (Nov 2026): Heath, "not so dark on the background".
+        scrim.fillColor = SKColor(red: 0.02, green: 0.01, blue: 0.05, alpha: 0.2)
         scrim.strokeColor = .clear
-        scrim.zPosition = -0.5   // under the card's shadow - see PanelArt.dress
+        scrim.zPosition = -0.5   // under the card's shadow
         addChild(scrim)
+        edge.zPosition = -0.45
+        addChild(edge)
 
         // Dressed in arrange, once its height is known - see PanelArt.
         card.zPosition = 1
@@ -145,7 +158,7 @@ final class ResultsNode: SKNode {
         let track = SKShapeNode(path: CGPath(
             roundedRect: CGRect(x: -width / 2, y: -6, width: width, height: 12),
             cornerWidth: 6, cornerHeight: 6, transform: nil))
-        track.fillColor = PanelArt.plateEdge
+        track.fillColor = SKColor(red: 0.03, green: 0.02, blue: 0.06, alpha: 0.45)
         track.strokeColor = .clear
         levelRow.addChild(track)
 
@@ -196,8 +209,8 @@ final class ResultsNode: SKNode {
         let width = ResultsNode.cardWidth
         card.path = CGPath(roundedRect: CGRect(x: -width / 2, y: -top, width: width, height: cardHeight),
                            cornerWidth: 22, cornerHeight: 22, transform: nil)
-        // A game card (Nov 2026 polish pass): thick edge and a soft shadow.
-        PanelArt.dress(card, size: CGSize(width: width, height: cardHeight), corner: 22)
+        // No card (Nov 2026) - see dressGlass.
+        ResultsNode.dressGlass(card, size: CGSize(width: width, height: cardHeight), corner: 24)
 
         trophy.position = CGPoint(x: 0, y: top - 18 - ResultsNode.trophySide / 2)
         headline.position = CGPoint(x: 0, y: top - headlineDown)
@@ -221,9 +234,10 @@ final class ResultsNode: SKNode {
             roundedRect: CGRect(x: -size.width / 2, y: -size.height / 2,
                                 width: size.width, height: size.height),
             cornerWidth: 12, cornerHeight: 12, transform: nil))
-        plate.fillColor = PanelArt.plateFace
-        plate.strokeColor = PanelArt.plateEdge
-        plate.lineWidth = 2
+        // Dark, so a white number reads on any map behind (Nov 2026).
+        plate.fillColor = SKColor(red: 0.03, green: 0.02, blue: 0.06, alpha: 0.42)
+        plate.strokeColor = SKColor(white: 1, alpha: 0.1)
+        plate.lineWidth = 1
         node.addChild(plate)
 
         let number = SKLabelNode()
@@ -234,7 +248,7 @@ final class ResultsNode: SKNode {
         node.addChild(number)
 
         let caption = SKLabelNode()
-        caption.attributedText = ResultsNode.ink(label, size: 9.5, weight: .bold, faint: true)
+        caption.attributedText = ResultsNode.ink(label, size: 10, weight: .heavy, faint: true)
         caption.verticalAlignmentMode = .center
         caption.position = CGPoint(x: 0, y: -13)
         caption.zPosition = 1
@@ -281,6 +295,7 @@ final class ResultsNode: SKNode {
         scrim.path = CGPath(rect: CGRect(x: -screen.width / 2, y: -screen.height / 2,
                                          width: screen.width, height: screen.height),
                             transform: nil)
+        edge.size = screen
         fit()
     }
 
@@ -352,15 +367,22 @@ final class ResultsNode: SKNode {
 
         // MARK: Entrance
 
-        scrim.alpha = 0
-        scrim.run(.fadeIn(withDuration: 0.25))
+        // The wash and the edge come up slowly over the match, and the card
+        // eases up out of it a beat later - no snap, no bounce (Nov 2026).
+        for veil in [scrim, edge] as [SKNode] {
+            veil.removeAllActions()
+            veil.alpha = 0
+            veil.run(Motion.eased(.fadeIn(withDuration: 0.55), Motion.cubicOut))
+        }
 
         let rest = card.position
         card.alpha = 0
-        card.position = CGPoint(x: rest.x, y: rest.y - 40)
-        // Rises into place, overshooting a hair (Nov 2026 polish pass).
-        let rise = Motion.eased(.move(to: rest, duration: 0.42)) { Motion.backOut($0, overshoot: 1.2) }
-        card.run(.group([rise, .fadeIn(withDuration: 0.18)]))
+        card.position = CGPoint(x: rest.x, y: rest.y - 26)
+        card.run(.sequence([
+            .wait(forDuration: 0.12),
+            .group([Motion.eased(.move(to: rest, duration: 0.55), Motion.cubicOut),
+                    Motion.eased(.fadeIn(withDuration: 0.4), Motion.cubicOut)])
+        ]))
 
         if podium, let place {
             trophy.setScale(0)
@@ -452,7 +474,7 @@ final class ResultsNode: SKNode {
         if number.hasSuffix(".") { number.removeLast() }
         xpBonus.attributedText = MenuButtonNode.text("\u{00D7}\(number) BONUS", size: 10,
                                                      weight: .heavy,
-                                                     colour: RenderPalette.menuPlay.edge)
+                                                     colour: RenderPalette.menuPlay.face)
 
         // One step per level crossed, then the remainder.
         var steps: [SKAction] = [.wait(forDuration: 1.25)]
@@ -512,14 +534,18 @@ final class ResultsNode: SKNode {
         let plate = SKShapeNode(path: CGPath(
             roundedRect: CGRect(x: -width / 2, y: -height / 2, width: width, height: height),
             cornerWidth: 18, cornerHeight: 18, transform: nil))
-        plate.fillColor = SKColor(white: 0.99, alpha: 1)
-        plate.strokeColor = RenderPalette.menuPlay.face
-        plate.lineWidth = 3
+        // No plate (Nov 2026) - a soft pool, like the results themselves.
+        plate.fillColor = .clear
+        plate.strokeColor = .clear
         unlockCard.addChild(plate)
+        let pool = SKSpriteNode(texture: MomentArt.softPool,
+                                size: CGSize(width: width * 1.8, height: height * 1.4))
+        pool.zPosition = -1
+        unlockCard.addChild(pool)
 
         let heading = SKLabelNode()
         heading.attributedText = MenuButtonNode.text("NEW UNLOCK", size: 12, weight: .heavy,
-                                                     colour: RenderPalette.menuPlay.edge)
+                                                     colour: RenderPalette.menuPlay.face)
         heading.verticalAlignmentMode = .center
         heading.position = CGPoint(x: 0, y: height / 2 - 18)
         heading.zPosition = 1
@@ -715,10 +741,46 @@ final class ResultsNode: SKNode {
 
     // MARK: - Helpers
 
+    /// White, with a soft dark shadow so it holds up over the blurred match,
+    /// and the small print only a little softer (Nov 2026: Heath, "make sure
+    /// the text is a bit more readable on the screen at the end").
     private static func ink(_ text: String, size: CGFloat, weight: UIFont.Weight,
                             faint: Bool = false) -> NSAttributedString {
-        MenuButtonNode.text(text, size: size, weight: weight,
-                            colour: faint ? SKColor(white: 0.45, alpha: 1) : RenderPalette.menuInk)
+        let shadow = NSShadow()
+        shadow.shadowColor = UIColor(white: 0, alpha: 0.7)
+        shadow.shadowOffset = CGSize(width: 0, height: 1.5)
+        shadow.shadowBlurRadius = 3
+        return NSAttributedString(string: text, attributes: [
+            .font: GameFont.of(size: size, weight: weight),
+            .foregroundColor: faint ? SKColor(white: 1, alpha: 0.85) : SKColor.white,
+            .shadow: shadow
+        ])
+    }
+
+    // MARK: - Glass
+
+    /// The card's smoked glass, a little see-through so the blurred match
+    /// tints it.
+    static let glassFace = SKColor(red: 0.06, green: 0.05, blue: 0.1, alpha: 0.8)
+    private static let glassName = "results.glass"
+
+    /// No card at all (Nov 2026): the card's own shape is left clear, and a
+    /// soft, edgeless dark pool a good way bigger than it sits behind the
+    /// contents so the white reads over any part of the map. The smoked glass
+    /// card that was here went - see the header.
+    private static func dressGlass(_ card: SKShapeNode, size: CGSize, corner: CGFloat) {
+        _ = corner
+        for old in card.children where old.name == glassName { old.removeFromParent() }
+        card.fillColor = .clear
+        card.strokeColor = .clear
+        card.lineWidth = 0
+
+        let pool = SKSpriteNode(texture: MomentArt.softPool,
+                                size: CGSize(width: size.width * 1.9, height: size.height * 1.6))
+        pool.alpha = 0.8
+        pool.name = glassName
+        pool.zPosition = -1
+        card.addChild(pool)
     }
 
     /// 1240 as "1,240".

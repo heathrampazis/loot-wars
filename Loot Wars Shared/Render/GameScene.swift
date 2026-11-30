@@ -273,6 +273,11 @@ final class GameScene: SKScene {
     private let replayVeil = SKSpriteNode(color: SKColor(red: 0.97, green: 0.95, blue: 1, alpha: 1),
                                           size: .zero)
 
+    /// The match, blurred, behind the results (Nov 2026) - so the dark glass
+    /// card sits over the game it came from rather than over a flat veil.
+    /// Kept live, so the dance behind still moves - see refreshGlass.
+    private let resultsBlur = SKSpriteNode()
+
     /// Going down (Nov 2026): ELIMINATED, a red flash, and a dark edge that
     /// stays while you are down - see downMoment.
     private let eliminated = EliminatedNode()
@@ -813,7 +818,7 @@ final class GameScene: SKScene {
         hud.addChild(replayFrame)
         hud.addChild(eliminated)
         for (wash, z) in [(downEdge, CGFloat(505)), (hitFlash, 506), (replayDream, 520),
-                          (replayHaze, 521), (replayVeil, 522)] {
+                          (replayHaze, 521), (replayVeil, 522), (resultsBlur, 1490)] {
             wash.zPosition = z
             wash.alpha = 0
             cameraController.node.addChild(wash)
@@ -1349,18 +1354,21 @@ final class GameScene: SKScene {
 
     private func refreshGlass() {
         // Everywhere, or just behind the shop while it is open.
-        // And round the edges of the win replay, its dream border (Nov 2026).
+        // And round the edges of the win replay, its dream border, and behind
+        // the results (Nov 2026).
         let dreaming = replayClip != nil
+        let resulting = !results.isHidden
         let wanted = GlassBackdrop.enabled
             || (GlassBackdrop.shopOnly && shopPanel.isOpen)
             || (GlassBackdrop.respawn && !respawnBanner.isHidden)
-            || dreaming
+            || dreaming || resulting
         guard wanted, let view else { return }
         let camera = cameraController.node
         glass.refresh(view: view, world: worldLayer, centre: camera.position,
                       zoom: camera.xScale, screen: size)
         guard let texture = glass.texture else { return }
         if dreaming { replayDream.texture = texture }
+        if resulting { resultsBlur.texture = texture }
         GlassNode.fillAll(from: texture, under: camera, screen: size)
     }
 
@@ -2800,6 +2808,18 @@ final class GameScene: SKScene {
 
         results.show(with: world, award: award, fanfare: victoryAt == nil)
 
+        // The match blurs behind it as it comes up - see resultsBlur.
+        if let view {
+            let camera = cameraController.node
+            glass.refresh(view: view, world: worldLayer, centre: camera.position,
+                          zoom: camera.xScale, screen: size)
+            resultsBlur.texture = glass.texture
+        }
+        resultsBlur.size = size
+        resultsBlur.removeAllActions()
+        resultsBlur.alpha = 0
+        resultsBlur.run(Motion.eased(.fadeIn(withDuration: 0.55), Motion.cubicOut))
+
         // The first thing this game has ever remembered about how a match WENT.
         // A high-water mark and a count, so a bad match can never take anything
         // away - see Prefs, and the menu, which reads both.
@@ -2859,6 +2879,30 @@ final class GameScene: SKScene {
         #endif
     }
 
+    // MARK: - No base, no respawns (Nov 2026)
+
+    /// Whether each line has been said, so each is said once.
+    private var toldToSeal = false
+    private var toldRespawnsOn = false
+
+    /// Until your base is sealed you have no respawns - see FlagSystem. Said
+    /// once the countdown is done, and again when sealing switches them on.
+    private func warnAboutNoBase(_ player: Actor) {
+        guard matchLive else { return }
+        let built = world.baseBuilt(player.team)
+
+        if !built, !toldToSeal, world.elapsed > 0.5 {
+            toldToSeal = true
+            hint.show("NO RESPAWNS UNTIL YOUR BASE IS SEALED", seconds: 3.2,
+                      tint: SKColor(red: 1, green: 0.55, blue: 0.5, alpha: 1))
+        }
+
+        if built, !toldRespawnsOn, player.livesLeft == nil {
+            toldRespawnsOn = true
+            hint.show("BASE SEALED: RESPAWNS ON", seconds: 2.6)
+        }
+    }
+
     /// One notice at a time, in the one spot under the match panel.
     ///
     /// A kill is the most urgent news and takes the spot outright; a hint waits
@@ -2867,6 +2911,7 @@ final class GameScene: SKScene {
     private func updateNotices(with world: World) {
         if let player = world.localPlayer, !matchDone {
             rebuildTimer.update(remaining: world.buildLockRemaining(for: player.team))
+            warnAboutNoBase(player)
         }
 
         let killShowing = !killBanner.isHidden
