@@ -1087,7 +1087,9 @@ final class ActorRenderer {
     /// side bounce that keeps going behind the results card. No spin. Happy eyes the
     /// whole time. On the figure, like the charge, so nothing per-frame fights
     /// it - and the match is frozen by then, so no hit can interrupt it.
-    func celebrate(_ id: ActorID) {
+    /// - Parameter leap: false goes straight into the happy bounce - for
+    ///   picking the dance back up after the win replay (Nov 2026).
+    func celebrate(_ id: ActorID, leap: Bool = true) {
         guard let nodes = nodesByActor[id] else { return }
         let tile = GridGeometry.length(ofTiles: 1)
         nodes.parts?.beam()
@@ -1101,7 +1103,7 @@ final class ActorRenderer {
         let crouch = Motion.eased(.scaleX(to: 1.18, y: 0.8, duration: 0.14), Motion.cubicOut)
         // Straight up, stretched tall. (A spin through the width was here and
         // went: Heath, "i didnt like the flip".)
-        let leap = SKAction.group([
+        let leapUp = SKAction.group([
             Motion.eased(.moveTo(y: tile * 1.1, duration: 0.3), Motion.cubicOut),
             .sequence([.scaleX(to: 0.86, y: 1.18, duration: 0.14),
                        Motion.eased(.scaleX(to: 1, y: 1.04, duration: 0.18), Motion.cubicOut)])
@@ -1128,14 +1130,30 @@ final class ActorRenderer {
             ])
         }
 
+        let bounce = SKAction.repeatForever(.sequence([hop(1), hop(-1)]))
+        guard leap else {
+            figure.run(bounce, withKey: "react")
+            return
+        }
         figure.run(.sequence([
             crouch,
-            .group([leap, .sequence([.wait(forDuration: 0.26),
-                                     .run { [weak self] in self?.starBurst(nodes, tile: tile) }])]),
+            .group([leapUp, .sequence([.wait(forDuration: 0.26),
+                                       .run { [weak self] in self?.starBurst(nodes, tile: tile) }])]),
             fall, land, settle,
             .wait(forDuration: 0.08),
-            .repeatForever(.sequence([hop(1), hop(-1)]))
+            bounce
         ]), withKey: "react")
+    }
+
+    /// Stops the dance and stands the figure back up as it was, eyes open -
+    /// for the win replay (Nov 2026).
+    func stopCelebrating(_ id: ActorID) {
+        guard let nodes = nodesByActor[id] else { return }
+        nodes.figure.removeAllActions()
+        nodes.figure.position = .zero
+        nodes.figure.setScale(1)
+        nodes.figure.zRotation = 0
+        nodes.parts?.unbeam()
     }
 
     /// Gold, pink and white stars flung out from over the head at the top of
@@ -1253,6 +1271,20 @@ final class ActorRenderer {
     /// knocked about rather than pleased. The eyes carry it; the bob only
     /// lifts it. On the figure, like the charge, so the walk underneath keeps
     /// going.
+    /// Forgets what every figure looked like last frame (Nov 2026), so the
+    /// next frame is drawn as a first look rather than as a change - no
+    /// respawn drop, death puff, flinch, heal or shot for the jump. For the
+    /// win replay, which swaps the whole cast to two seconds ago and back
+    /// again - see GameScene.startReplay.
+    func forgetHistory() {
+        for nodes in nodesByActor.values {
+            nodes.wasAlive = nil
+            nodes.lastHealth = Int.max
+            nodes.lastPosition = nil
+            nodes.lastShotCooldown = .greatestFiniteMagnitude
+        }
+    }
+
     func cheer(_ id: ActorID) {
         guard let nodes = nodesByActor[id], !nodes.root.isHidden else { return }
         nodes.parts?.cheer()

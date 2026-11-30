@@ -257,6 +257,31 @@ final class GameScene: SKScene {
     /// went with them was removed - see VictoryConfettiNode.
     private let victoryConfetti = VictoryConfettiNode()
 
+    /// 3, 2, 1, GO! (Nov 2026) - see startCountdown.
+    private let countdown = CountdownNode()
+
+    /// The win replay: what it plays, and the film bars round it (Nov 2026) -
+    /// see startReplay.
+    private let replayRecorder = ReplayRecorder()
+    private let replayFrame = ReplayFrameNode()
+
+    /// The replay's dream border (Nov 2026): the map blurred round the edges,
+    /// with a lilac-white haze over it, and the soft flash that cuts in and
+    /// out of it. On the camera, under the HUD.
+    private let replayDream = SKSpriteNode()
+    private let replayHaze = SKSpriteNode(texture: MomentArt.dreamHaze)
+    private let replayVeil = SKSpriteNode(color: SKColor(red: 0.97, green: 0.95, blue: 1, alpha: 1),
+                                          size: .zero)
+
+    /// Going down (Nov 2026): ELIMINATED, a red flash, and a dark edge that
+    /// stays while you are down - see downMoment.
+    private let eliminated = EliminatedNode()
+    private let hitFlash = SKSpriteNode(texture: MomentArt.hitEdge)
+    private let downEdge = SKSpriteNode(texture: MomentArt.downEdge)
+    private var downShown = false
+    /// 0 up, 1 down, 2 out of lives.
+    private var downState = 0
+
     /// The pause button by the timer, the menu it opens, and whether the match
     /// is stopped. Paused, the world does not step, its animations hold, and
     /// only the menu answers a tap.
@@ -537,10 +562,57 @@ final class GameScene: SKScene {
     private func liftIntroCover() {
         guard let cover = introCover else { return }
         introFrames += 1
+        warmReplayLook()
         guard introFrames >= 3 else { return }
         introCover = nil
+        replayDream.alpha = 0
+        replayHaze.alpha = 0
         cover.run(.sequence([Motion.eased(.fadeOut(withDuration: 0.4), Motion.cubicOut),
                              .removeFromParent()]))
+        startCountdown()
+    }
+
+    // MARK: - The countdown (Nov 2026)
+    //
+    // Heath: "When the game begins, it should have a big count down from 3 or
+    // something before the game starts just to elevate the beginning of the
+    // game. at the moment it kind of just gets straight into it. I want it to
+    // transition a little nicer."
+    //
+    // The match comes up out of black zoomed out over your base, and while
+    // 3, 2, 1 lands in the middle of the screen the camera eases in on you.
+    // Nothing moves - not you, not the bots - and nothing can be pressed. On
+    // GO the controls fade in and the match starts.
+
+    /// False until GO. The world does not step and touches are ignored.
+    private var matchLive = false
+
+    /// How far out the camera starts the countdown, against its usual zoom.
+    private static let countdownZoom: CGFloat = 1.12
+
+    /// The controls and panels that wait for GO, and that go away for the win.
+    private var matchControls: [SKNode] {
+        [moveStick, aimStick, shopButton, hotbar, openButton, throwButton, healButton,
+         pauseButton, quickBuy, baseUpgrade, matchPanel]
+    }
+
+    private func startCountdown() {
+        let base = GridGeometry.zoom(for: size)
+        // A gentle push in that has settled by GO (Nov 2026): Heath, on 1.35x
+        // easing all the way to GO, "not entirely sure about the zoom, its
+        // super close to being right".
+        cameraController.node.setScale(base * GameScene.countdownZoom)
+        cameraController.node.run(
+            Motion.eased(.scale(to: base, duration: CountdownNode.beat * 3 - 0.1), Motion.cubicOut),
+            withKey: "cameraZoom")
+        countdown.start { [weak self] in self?.goLive() }
+    }
+
+    private func goLive() {
+        matchLive = true
+        for control in matchControls {
+            control.run(Motion.eased(.fadeIn(withDuration: 0.3), Motion.cubicOut), withKey: "countdownFade")
+        }
     }
 
     // MARK: - Fixed timestep
@@ -709,6 +781,8 @@ final class GameScene: SKScene {
         cover.zPosition = 10_000
         cameraController.node.addChild(cover)
         introCover = cover
+        // Waiting for GO - see goLive.
+        for control in matchControls { control.alpha = 0 }
         hud.addChild(moveStick)
         hud.addChild(aimStick)
         hud.addChild(openButton)
@@ -735,6 +809,15 @@ final class GameScene: SKScene {
         hud.addChild(baseCompass)
         hud.addChild(results)
         hud.addChild(victoryConfetti)
+        hud.addChild(countdown)
+        hud.addChild(replayFrame)
+        hud.addChild(eliminated)
+        for (wash, z) in [(downEdge, CGFloat(505)), (hitFlash, 506), (replayDream, 520),
+                          (replayHaze, 521), (replayVeil, 522)] {
+            wash.zPosition = z
+            wash.alpha = 0
+            cameraController.node.addChild(wash)
+        }
         hud.addChild(pauseButton)
         hud.addChild(pauseMenu)
         hud.addChild(hotbar)
@@ -806,6 +889,7 @@ final class GameScene: SKScene {
         #endif
 
         worldLayer.isPaused = true
+        countdown.isPaused = true
         let place = world.localPlayer.flatMap { player in
             world.standings.firstIndex { $0.team == player.team }
         }
@@ -817,6 +901,7 @@ final class GameScene: SKScene {
         guard matchPaused else { return }
         matchPaused = false
         worldLayer.isPaused = false
+        countdown.isPaused = false
         pauseMenu.hide()
         // The clock starts again from now, not from when it stopped.
         lastUpdateTime = 0
@@ -1142,7 +1227,10 @@ final class GameScene: SKScene {
 
         if lastUpdateTime == 0 { lastUpdateTime = currentTime }
         frameDelta = min(0.25, currentTime - lastUpdateTime)
-        accumulator += currentTime - lastUpdateTime
+        // Slow motion and hit-stop (Nov 2026): the world's clock runs slower
+        // for a moment - see timeScale.
+        let scale = timeScale(at: currentTime)
+        accumulator += (currentTime - lastUpdateTime) * scale
         lastUpdateTime = currentTime
 
         // After a stall (breakpoint, app backgrounded) do not try to catch up on
@@ -1161,19 +1249,47 @@ final class GameScene: SKScene {
             beginVictory(at: currentTime)
         }
 
-        if let start = victoryAt {
+        if victoryAt != nil {
             accumulator = 0
-            if currentTime - start >= GameScene.victoryHold {
-                endMatch()
+            if replayClip != nil {
+                if !advanceReplay(dt: frameDelta) {
+                    finishReplay()
+                    // Back to the dance, and the results rise over it.
+                    if let me = world.localPlayer, me.isAlive {
+                        actorRenderer.celebrate(me.id, leap: false)
+                    }
+                    cameraController.node.run(
+                        Motion.eased(.scale(to: GridGeometry.zoom(for: size) * 0.8, duration: 0.5),
+                                     Motion.inOut),
+                        withKey: "cameraZoom")
+                    endMatch()
+                }
+            } else {
+                worldLayer.speed = 1
+                // The dance and the confetti, then the replay (Nov 2026: Heath,
+                // "lets try do a replay after the confetti animation"), then
+                // the results - or straight to them if there is no replay.
+                if let dance = danceAt, !replayDone, currentTime - dance >= GameScene.danceHold {
+                    replayDone = true
+                    if !startReplay() { endMatch() }
+                }
             }
+        } else if !matchLive {
+            // The countdown: the match holds still until GO.
+            accumulator = 0
         } else {
+            // The effects slow with the world, so a slow moment is slow all over.
+            worldLayer.speed = CGFloat(scale)
             while accumulator >= GameConfig.fixedTimeStep, !world.isOver {
                 world.step(commands: gatherCommands(), dt: GameConfig.fixedTimeStep)
+                // Kept for the win replay - see ReplayRecorder.
+                replayRecorder.record(world)
                 accumulator -= GameConfig.fixedTimeStep
             }
 
             if world.isOver {
                 accumulator = 0
+                worldLayer.speed = 1
                 endMatch()
             }
         }
@@ -1233,14 +1349,18 @@ final class GameScene: SKScene {
 
     private func refreshGlass() {
         // Everywhere, or just behind the shop while it is open.
+        // And round the edges of the win replay, its dream border (Nov 2026).
+        let dreaming = replayClip != nil
         let wanted = GlassBackdrop.enabled
             || (GlassBackdrop.shopOnly && shopPanel.isOpen)
             || (GlassBackdrop.respawn && !respawnBanner.isHidden)
+            || dreaming
         guard wanted, let view else { return }
         let camera = cameraController.node
         glass.refresh(view: view, world: worldLayer, centre: camera.position,
                       zoom: camera.xScale, screen: size)
         guard let texture = glass.texture else { return }
+        if dreaming { replayDream.texture = texture }
         GlassNode.fillAll(from: texture, under: camera, screen: size)
     }
 
@@ -1294,7 +1414,8 @@ final class GameScene: SKScene {
         
         shopPanel.update(with: world)
         hotbar.update(with: world)
-        respawnBanner.update(with: world)
+        // Not once the match is over: it eases away under the results.
+        if !matchDone { respawnBanner.update(with: world) }
 
         // The panel closes itself if the chest stops existing, or if you are moved
         // out of reach of it. Nothing else has to remember to do that.
@@ -1328,8 +1449,11 @@ final class GameScene: SKScene {
         updateHint(with: world)
         gasRenderer.sync(with: world, dt: frameDelta)
         effectsRenderer.sync(with: world)
-        dispatch(world.takeEvents(), in: world)
+        let events = world.takeEvents()
+        replayRecorder.attach(events)
+        dispatch(events, in: world)
         aimCamera(in: world)
+        updateDownEdge()
     }
 
     /// A short, hard screen shake for fireworks (Nov 2026), stronger the
@@ -1644,6 +1768,12 @@ final class GameScene: SKScene {
     /// insisted on following a corpse would spend the rest of it watching an empty
     /// patch of grass.
     private func aimCamera(in world: World) {
+        // The win replay picks its own shot - see applyReplay.
+        if let focus = replayFocus {
+            cameraController.follow(focus, subject: GameScene.replaySubject, dt: frameDelta)
+            return
+        }
+
         guard let player = world.localPlayer else { return }
 
         if player.isAlive { killedBy = nil }
@@ -2020,6 +2150,7 @@ final class GameScene: SKScene {
                     killedBy = killer
                     Haptics.shared.play(.died)
                     SoundPlayer.shared.play(.playerElimination)
+                    downMoment(by: killer)
                 }
 
                 effectsRenderer.mark(killAt: position,
@@ -2085,6 +2216,14 @@ final class GameScene: SKScene {
                 // would be a screen full of numbers.
                 if attacker == world.localPlayerID, victim != world.localPlayerID {
                     effectsRenderer.damage(at: position, amount: amount)
+                }
+                // A heavy hit, yours or on you, stops the world for an instant
+                // (Nov 2026) - see hitStop.
+                // Never on the hit that eliminates - no stutter on eliminations.
+                if attacker == world.localPlayerID || victim == world.localPlayerID,
+                   let target = world.actors[victim], target.isAlive,
+                   Double(amount) >= Double(target.maxHealth) * GameScene.heavyHit {
+                    hitStop(0.035)
                 }
 
             case .rearmed(let who, _, _):
@@ -2219,10 +2358,20 @@ final class GameScene: SKScene {
     /// frozen and nothing can be pressed until the results are up.
     private var victoryAt: TimeInterval?
 
-    /// From the win to the results card: the leap, the landing and a couple of
-    /// bounces. The card then rises over the dance, which keeps going behind it.
-    /// 2.6 -> 3.0 with the banner (Nov 2026), so it has a moment on its own.
-    private static let victoryHold: TimeInterval = 3.0
+    /// From the dance starting to the results card: the leap, the landing and a
+    /// couple of bounces. The card then rises over the dance, which keeps going
+    /// behind it. Measured from the dance rather than the win since the replay
+    /// went in between (Nov 2026).
+    private static let danceHold: TimeInterval = 2.6
+
+    /// When the dance started, in frame time.
+    private var danceAt: TimeInterval?
+
+    /// The win's frozen beat before the dance.
+    private static let freezeBeforeDance: TimeInterval = 0.4
+
+    /// Whether the replay has had its turn.
+    private var replayDone = false
 
     /// The match is finished for this screen: the whistle has gone, or you have
     /// won and are dancing.
@@ -2240,10 +2389,11 @@ final class GameScene: SKScene {
     /// commence to the victory screen more seamlessly. At the moment, if you
     /// win, there is just a brief moment where you can run around."
     ///
-    /// The world stops on the spot. Your controls fade away; a beat later
-    /// (the last one's knockout still landing) the camera eases in on you, you
-    /// leap, spin and dance (ActorRenderer.celebrate), confetti rains and the
-    /// fanfare plays. victoryHold later the results rise over all of it.
+    /// The world stops on the spot and your controls fade away. A beat later
+    /// the final knockout plays again (startReplay), then the camera eases in
+    /// on you, you leap and dance (ActorRenderer.celebrate), confetti rains and
+    /// the fanfare plays (startDance). danceHold later the results rise over
+    /// all of it.
     private func beginVictory(at time: TimeInterval) {
         victoryAt = time
 
@@ -2272,28 +2422,363 @@ final class GameScene: SKScene {
             control.run(Motion.eased(.fadeOut(withDuration: 0.3), Motion.cubicOut), withKey: "victoryFade")
         }
 
-        let base = GridGeometry.zoom(for: size)
+        // A beat frozen on the moment, then the dance; the replay comes after
+        // the confetti (Nov 2026) - see update.
         run(.sequence([
-            .wait(forDuration: 0.4),
-            .run { [weak self] in
-                guard let self, let world = self.world else { return }
-                SoundPlayer.shared.play(.victory)
-                Haptics.shared.play(.success)
-                if let me = world.localPlayer, me.isAlive {
-                    self.actorRenderer.celebrate(me.id)
-                }
-                let spot = world.localPlayer.map(\.position)
-                    ?? GridGeometry.position(for: self.cameraController.node.position)
-                self.effectsRenderer.victory(at: spot)
-                self.victoryConfetti.fire(extent: CGSize(width: self.size.width / 2 / self.uiScale,
-                                                         height: self.size.height / 2 / self.uiScale))
-                // In on you, a little - the HUD hangs off the camera and is not
-                // scaled with it.
-                self.cameraController.node.run(
-                    Motion.eased(.scale(to: base * 0.8, duration: 0.8), Motion.inOut),
-                    withKey: "victoryZoom")
-            }
+            .wait(forDuration: GameScene.freezeBeforeDance),
+            .run { [weak self] in self?.startDance() }
         ]), withKey: "victory")
+    }
+
+    /// You dance, confetti rains and the fanfare plays; danceHold later the
+    /// results come up.
+    private func startDance() {
+        guard danceAt == nil, let world else { return }
+        danceAt = lastUpdateTime
+        let base = GridGeometry.zoom(for: size)
+        SoundPlayer.shared.play(.victory)
+        Haptics.shared.play(.success)
+        if let me = world.localPlayer, me.isAlive {
+            actorRenderer.celebrate(me.id)
+        }
+        let spot = world.localPlayer.map(\.position)
+            ?? GridGeometry.position(for: cameraController.node.position)
+        effectsRenderer.victory(at: spot)
+        victoryConfetti.fire(extent: CGSize(width: size.width / 2 / uiScale,
+                                            height: size.height / 2 / uiScale))
+        // In on you, a little - the HUD hangs off the camera and is not
+        // scaled with it.
+        cameraController.node.run(
+            Motion.eased(.scale(to: base * 0.8, duration: 0.8), Motion.inOut),
+            withKey: "cameraZoom")
+    }
+
+    // MARK: - The replay (Nov 2026)
+    //
+    // Heath: "A replay of the winning moment... a short final kill or best
+    // moment replay before the results." The last knockout of the match, shown
+    // again between the frozen moment and the dance: film bars slide in, the
+    // two seconds before it play back at full speed, the last few tenths slow
+    // right down, and it holds in slow motion on the knockout itself while
+    // the elimination plays out. A tap skips it.
+    //
+    // Played by putting the recorded actors and shots back into the frozen
+    // world one tick at a time and letting the renderers draw them; the real
+    // final state goes back in afterwards - see ReplayRecorder.
+
+    private var replayClip: ReplayRecorder.Clip?
+    /// How far into the clip, in ticks.
+    private var replayHead: Double = 0
+    /// The last frame put into the world.
+    private var replayShown = -1
+    /// Real seconds left to hold on the knockout once the clip has run out.
+    private var replayHoldLeft: TimeInterval = 0
+    /// The world's real actors and shots, put back when the replay ends.
+    private var replaySaved: (actors: [ActorID: Actor], projectiles: [Projectile])?
+    /// Where the camera looks while it plays.
+    private var replayFocus: Vec2?
+
+    /// Ticks of lead-in before the knockout: two seconds.
+    private static let replayLeadIn = 120
+    /// It slows this many ticks before the knockout...
+    private static let replaySlowFrom = 22
+    /// ...to this speed...
+    private static let replaySlow = 0.35
+    /// ...and holds on the knockout for this long, in real seconds.
+    private static let replayHold: TimeInterval = 1.0
+    /// The camera's subject while the replay plays, so it travels there and
+    /// back rather than cutting.
+    private static let replaySubject = ActorID(-7)
+
+    /// Starts the replay. False when there is nothing worth replaying.
+    private func startReplay() -> Bool {
+        guard replayClip == nil,
+              let clip = replayRecorder.finalKnockout(leadIn: GameScene.replayLeadIn) else { return false }
+        replayClip = clip
+        replayHead = 0
+        replayShown = -1
+        replayHoldLeft = GameScene.replayHold
+        replaySaved = (world.actors, world.projectiles)
+
+        if let me = world.localPlayer { actorRenderer.stopCelebrating(me.id) }
+        actorRenderer.forgetHistory()
+        effectsRenderer.forgetHistory()
+        projectileRenderer.forgetHistory()
+        applyReplay(at: 0)
+
+        replayFrame.show(extent: CGSize(width: uiSize.width / 2, height: uiSize.height / 2),
+                         inset: safeLeft,
+                         title: clip.killer == nil ? "FINAL MOMENT" : "FINAL KILL")
+
+        // Like the game, not a film (Nov 2026): the usual zoom, and a dream
+        // round the edges instead of black bars - the map blurred there under
+        // a soft lilac haze. Cut in and out of on a soft flash.
+        let aspect = Float(size.width / max(1, size.height))
+        MomentArt.edgeOnly.uniforms = [SKUniform(name: "u_aspect", float: aspect)]
+        replayDream.shader = MomentArt.edgeOnly
+        for wash in [replayDream, replayHaze, replayVeil] { wash.size = size }
+        replayDream.run(Motion.eased(.fadeIn(withDuration: 0.3), Motion.cubicOut))
+        replayHaze.run(Motion.eased(.fadeIn(withDuration: 0.3), Motion.cubicOut))
+        softFlash()
+
+        cameraController.node.run(
+            Motion.eased(.scale(to: GridGeometry.zoom(for: size), duration: 0.3), Motion.cubicOut),
+            withKey: "cameraZoom")
+        return true
+    }
+
+    /// The replay's first frame used to hitch (Nov 2026): Heath, "there is
+    /// just a subtle lag spike before the replay animation". Its border is a
+    /// shader, compiled the first time it draws, over a blur whose first
+    /// capture sets up the whole capture-and-filter pipeline - both one-off
+    /// costs, both landing on that frame. So both are paid here instead,
+    /// under the black the match fades in from: the dream is drawn, all but
+    /// invisible, for the intro's first frames with a real blurred capture
+    /// behind it.
+    private func warmReplayLook() {
+        let aspect = Float(size.width / max(1, size.height))
+        MomentArt.edgeOnly.uniforms = [SKUniform(name: "u_aspect", float: aspect)]
+        replayDream.shader = MomentArt.edgeOnly
+        replayDream.size = size
+        replayHaze.size = size
+        replayDream.alpha = 0.01
+        replayHaze.alpha = 0.01
+        if let view {
+            let camera = cameraController.node
+            glass.refresh(view: view, world: worldLayer, centre: camera.position,
+                          zoom: camera.xScale, screen: size)
+            if let texture = glass.texture { replayDream.texture = texture }
+        }
+    }
+
+    /// A soft lilac-white flash that hides a cut.
+    private func softFlash() {
+        replayVeil.size = size
+        replayVeil.removeAllActions()
+        replayVeil.alpha = 0.85
+        replayVeil.run(Motion.eased(.fadeOut(withDuration: 0.4), Motion.cubicOut))
+    }
+
+    /// Moves the replay on a frame. False once it has finished.
+    private func advanceReplay(dt: TimeInterval) -> Bool {
+        guard let clip = replayClip else { return false }
+        let last = clip.frames.count - 1
+
+        if replayHead < Double(last) {
+            // Eased down into the slow part rather than dropped into it.
+            let slowFrom = Double(clip.killIndex - GameScene.replaySlowFrom)
+            let into = min(1, max(0, (replayHead - slowFrom) / 8))
+            let speed = 1 + (GameScene.replaySlow - 1) * into
+            worldLayer.speed = CGFloat(speed)
+            replayHead = min(Double(last), replayHead + dt * 60 * speed)
+            applyReplay(at: replayHead)
+            return true
+        }
+
+        // Held on the knockout, in slow motion, while it plays out.
+        worldLayer.speed = CGFloat(GameScene.replaySlow)
+        replayHoldLeft -= dt
+        return replayHoldLeft > 0
+    }
+
+    /// Puts the replay at `head` ticks into the world, and plays the events of
+    /// every frame passed on the way.
+    ///
+    /// Between two recorded ticks, everybody and every shot is put part of the
+    /// way from one to the next (Nov 2026). Slowed to a third, whole ticks
+    /// alone held each position for three frames and stepped - Heath: "the
+    /// frame count feels like it really drops and doesnt feel smooth".
+    private func applyReplay(at head: Double) {
+        guard let clip = replayClip, !clip.frames.isEmpty else { return }
+        let index = min(clip.frames.count - 1, max(0, Int(head)))
+        let part = head - Double(index)
+
+        if index > replayShown {
+            for passed in (replayShown + 1)...index {
+                replayDispatch(clip.frames[passed].events)
+            }
+            replayShown = index
+        }
+
+        let frame = clip.frames[index]
+        var actors = frame.actors
+        var projectiles = frame.projectiles
+        if part > 0, index + 1 < clip.frames.count {
+            let next = clip.frames[index + 1]
+            for (id, now) in frame.actors {
+                // Not across a death, a respawn or anything that jumped.
+                guard let then = next.actors[id], now.isAlive, then.isAlive,
+                      (then.position - now.position).length < 1.5 else { continue }
+                actors[id]?.position = now.position + (then.position - now.position) * part
+            }
+            var ahead: [ProjectileID: Vec2] = [:]
+            for shot in next.projectiles { ahead[shot.id] = shot.position }
+            for slot in projectiles.indices {
+                guard let then = ahead[projectiles[slot].id] else { continue }
+                let now = projectiles[slot].position
+                projectiles[slot].position = now + (then - now) * part
+            }
+        }
+        world.actors = actors
+        world.projectiles = projectiles
+
+        // On the one who did it, and on both while they are close together.
+        // Eased towards rather than snapped to, so the shot drifts when one
+        // of them goes down instead of jumping.
+        let killer = clip.killer.flatMap { actors[$0] }.flatMap { $0.isAlive ? $0 : nil }
+        let victim = actors[clip.victim].flatMap { $0.isAlive ? $0 : nil }
+        let target: Vec2?
+        if let killer, let victim, (killer.position - victim.position).length < 8 {
+            target = (killer.position + victim.position) * 0.5
+        } else {
+            target = killer?.position ?? victim?.position
+        }
+        if let target {
+            if let was = replayFocus {
+                replayFocus = was + (target - was) * min(1, frameDelta * 7)
+            } else {
+                replayFocus = target
+            }
+        }
+    }
+
+    /// The parts of a recorded frame's events worth seeing again: the blasts,
+    /// the hits and the knockout. No banners, hints or haptics - it already
+    /// happened.
+    private func replayDispatch(_ events: [WorldEvent]) {
+        for event in events {
+            switch event {
+            case .blast, .fireworks, .confetti, .spiked, .hurt:
+                dispatch([event], in: world)
+            case .kill(let victim, let killer, let position, _, _):
+                effectsRenderer.mark(killAt: position, mine: killer == world.localPlayerID)
+                if let killer, killer != victim { actorRenderer.cheer(killer) }
+                SoundPlayer.shared.play(.elimination, at: position, heardFrom: ears)
+            default:
+                break
+            }
+        }
+    }
+
+    /// Jumps to the end of the replay - a tap.
+    private func skipReplay() {
+        guard let clip = replayClip else { return }
+        replayShown = clip.frames.count - 1
+        replayHead = Double(clip.frames.count - 1)
+        replayHoldLeft = 0
+    }
+
+    /// Puts the real world back and takes the bars away.
+    private func finishReplay() {
+        if let saved = replaySaved {
+            world.actors = saved.actors
+            world.projectiles = saved.projectiles
+        }
+        replaySaved = nil
+        replayClip = nil
+        replayFocus = nil
+        actorRenderer.forgetHistory()
+        effectsRenderer.forgetHistory()
+        projectileRenderer.forgetHistory()
+        worldLayer.speed = 1
+        replayFrame.hide()
+        softFlash()
+        for wash in [replayDream, replayHaze] {
+            wash.run(Motion.eased(.fadeOut(withDuration: 0.3), Motion.cubicIn))
+        }
+    }
+
+    // MARK: - Hit-stop (Nov 2026)
+    //
+    // Heath: "Even a tiny freeze on heavy hits makes combat feel punchier. It
+    // shouldn't be overdone though, gameplay needs to feel seamless."
+    //
+    // The world all but stops for a few hundredths of a second on a heavy hit
+    // landing (yours, or on you) - never on an elimination, yours or anybody's
+    // (Nov 2026: "no stutter / slow motion for eliminations"). The HUD never
+    // stops.
+    //
+    // Slow motion mid-match - half a second at a third speed for your flag
+    // being taken and for a clutch kill - was here too and went: Heath, "it
+    // does feel a bit weird mid game, maybe remove there". Slow motion is the
+    // win replay's alone now.
+
+    private var hitStopUntil: TimeInterval = 0
+    private var lastHitStop: TimeInterval = -10
+
+    private static let hitStopScale = 0.04
+    /// A hit taking at least this share of its target's health is heavy.
+    private static let heavyHit = 0.3
+
+    /// How fast the world's clock runs this frame, nought to one.
+    private func timeScale(at now: TimeInterval) -> Double {
+        now < hitStopUntil ? GameScene.hitStopScale : 1
+    }
+
+    /// Only mid-match: never in the countdown, the win or a replay.
+    private var momentsAllowed: Bool {
+        matchLive && victoryAt == nil && replayClip == nil && !world.isOver
+    }
+
+    private func hitStop(_ seconds: TimeInterval, force: Bool = false) {
+        guard momentsAllowed else { return }
+        let now = lastUpdateTime
+        guard force || now - lastHitStop > 0.25 else { return }
+        lastHitStop = now
+        hitStopUntil = max(hitStopUntil, now + seconds)
+    }
+
+    // MARK: - Going down (Nov 2026)
+    //
+    // Heath: "respawns should feel a bit more dramatic like youve been
+    // eliminated to feel more impactful" - and then "remember no stutter /
+    // slow motion for eliminations. the respawn / game over screen when
+    // getting killed needs to be more seamless too". So nothing stops or
+    // shakes: a red edge flashes in, ELIMINATED settles onto the screen with
+    // who did it under it, a dark edge closes in and the controls dim for as
+    // long as you are down, and the respawn card fades in under the words.
+    // Coming back, all of it eases away together. Out of lives, the controls
+    // go altogether and everything stays up until the results rise over it.
+
+    private func downMoment(by killer: ActorID?) {
+        guard momentsAllowed, let me = world.localPlayer else { return }
+        // No freeze and no shake (Nov 2026): Heath, "remember no stutter /
+        // slow motion for eliminations". The flash, the words and the edge
+        // carry it, and the game never hitches.
+
+        hitFlash.size = size
+        hitFlash.removeAllActions()
+        hitFlash.alpha = 1
+        hitFlash.run(Motion.eased(.fadeOut(withDuration: 0.55), Motion.cubicOut))
+
+        let name = killer.flatMap { $0 == me.id ? nil : world.actors[$0]?.name }
+        eliminated.show(by: name, at: uiSize.height * 0.24, final: world.isKnockedOut(me.team))
+    }
+
+    /// The dark edge, in while you are down and out again when you are back,
+    /// with the controls dimmed under it - or gone, out of lives.
+    private func updateDownEdge() {
+        guard matchLive, victoryAt == nil, replayClip == nil else { return }
+        let player = world.localPlayer
+        let down = player.map { !$0.isAlive } ?? false
+        let out = player?.isOut ?? false
+        let state = down ? (out ? 2 : 1) : 0
+        guard state != downState else { return }
+        downState = state
+        downShown = down
+
+        downEdge.size = size
+        downEdge.removeAllActions()
+        downEdge.run(down
+            ? Motion.eased(.fadeAlpha(to: 1, duration: 0.45), Motion.cubicOut)
+            : Motion.eased(.fadeAlpha(to: 0, duration: 0.35), Motion.cubicIn))
+
+        let controlsAlpha: CGFloat = state == 0 ? 1 : (state == 1 ? 0.3 : 0)
+        for control in matchControls where control !== matchPanel {
+            control.run(Motion.eased(.fadeAlpha(to: controlsAlpha, duration: 0.3), Motion.cubicOut),
+                        withKey: "downFade")
+        }
+        if state == 0 { eliminated.dismiss(animated: true) }
     }
 
     /// Puts the controls away and brings the table up.
@@ -2302,6 +2787,7 @@ final class GameScene: SKScene {
     /// already being visible, so the work happens exactly once.
     private func endMatch() {
         guard results.isHidden else { return }
+        if replayClip != nil { finishReplay() }
 
         // XP for the match, worked out and saved BEFORE the results come up so
         // the screen can play the bar filling and any unlock.
@@ -2355,8 +2841,10 @@ final class GameScene: SKScene {
         throwButton.isHidden = true
         healButton.isHidden = true
         hotbar.isHidden = true
-        respawnBanner.isHidden = true
+        // Eased away as the results rise, rather than snapped off (Nov 2026).
+        respawnBanner.dismiss()
         killBanner.dismiss()
+        eliminated.dismiss(animated: true)
         announcement.dismiss()
         rebuildTimer.dismiss()
         baseCompass.update(offset: nil, bounds: .zero)
@@ -2646,7 +3134,14 @@ extension GameScene {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         // The victory dance: nothing to press until the results are up.
-        if world != nil, victoryAt != nil, results.isHidden { return }
+        if world != nil, victoryAt != nil, results.isHidden {
+            // A tap skips the replay.
+            if replayClip != nil { skipReplay() }
+            return
+        }
+
+        // The countdown: nothing to press until GO.
+        if world != nil, !matchLive, victoryAt == nil { return }
 
         // Once the whistle has gone there are two things left to press.
         if world != nil, matchDone {

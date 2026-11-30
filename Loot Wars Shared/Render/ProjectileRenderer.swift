@@ -21,6 +21,14 @@ final class ProjectileRenderer {
     /// apart: stopped by something (a puff where it struck), or simply out of
     /// range (it fizzles, because it hit nothing).
     private var lastSeen: [ProjectileID: (position: Vec2, velocity: Vec2, left: Double)] = [:]
+
+    /// Takes every shot off the screen without a puff (Nov 2026), for the
+    /// win replay swapping the shots in the air - see GameScene.startReplay.
+    func forgetHistory() {
+        for sprite in nodesByProjectile.values { sprite.removeFromParent() }
+        nodesByProjectile.removeAll()
+        lastSeen.removeAll()
+    }
     private lazy var texture: SKTexture = ProjectileRenderer.makeTexture()
 
     /// - Parameter ears: where the player is listening from, so a shot can be
