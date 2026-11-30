@@ -370,6 +370,15 @@ final class PlayerFigure {
         }
     }
 
+    /// Opens the eyes again after beam() - for the win replay, which shows
+    /// the moment before anybody was celebrating (Nov 2026).
+    func unbeam() {
+        for white in whites { white.isHidden = false }
+        for pupil in pupils { pupil.isHidden = false }
+        for happy in happies { happy.isHidden = true }
+        startBlinking()
+    }
+
     /// A blink every few seconds, at its own random pace, so a crowd of figures
     /// never blinks together.
     private func startBlinking() {

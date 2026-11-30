@@ -49,6 +49,14 @@ final class EffectsRenderer {
     /// countdown that decides WHEN a mote is thrown decides which hue it is.
     private var lastPerk: [ActorID: Double] = [:]
 
+    /// Forgets where everybody was (Nov 2026), so a replay swapping the cast
+    /// about leaves no footprints across the map - see GameScene.startReplay.
+    func forgetHistory() {
+        lastFeet.removeAll()
+        lastHealth.removeAll()
+        lastPerk.removeAll()
+    }
+
     /// Seconds between glints coming off somebody running a perk.
     ///
     /// Was 0.17, throwing two each time, which is nearly twelve a second - and at
