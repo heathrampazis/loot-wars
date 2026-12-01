@@ -442,6 +442,9 @@ enum GameConfig {
             // item in the game turns into a coin, which is the opposite of finding
             // something.
             .perk(.overdrive): 22,
+            // The Mythical Disco Ball (Dec 2026), a little more - and still
+            // never worth more sold than drunk.
+            .perk(.ultimate): 30,
 
             // Fourteen for the singles. Not far under the disco ball, because the
             // floor here is set by the same worry: the day selling a perk beats
@@ -3328,6 +3331,22 @@ enum GameConfig {
         /// Nov 2026 power-up pass: Heath, "it should feel good to use a power
         /// up... Don't make it too OP". Disco damage taken 0.72 -> 0.6.
         static let damageTaken: Double = 0.6
+
+        // MARK: - The Mythical Disco Ball (Dec 2026)
+        //
+        // Every power, and each one past even the single that does only that -
+        // see Perk.ultimate. The same seven seconds as the rest: it is stronger,
+        // not longer. Rare enough (Loot.ultimateWeight) that this is a moment,
+        // not a habit.
+
+        /// Faster than Swiftness (1.32).
+        static let ultimateSpeedBoost: Double = 1.4
+        /// Harder than Strength (1.6).
+        static let ultimateDamageBoost: Double = 1.8
+        /// Tougher than Resistance (0.5): two fifths of every hit lands.
+        static let ultimateDamageTaken: Double = 0.4
+        /// Quicker than Regeneration (0.13 a beat).
+        static let ultimateHealPortion: Double = 0.16
     }
 
     enum SupplyDrop {
@@ -3395,7 +3414,10 @@ enum GameConfig {
             (.item(.blaster(.six)),     15),
             // Fireworks (Nov 2026): one of the two places they come from -
             // see GameConfig.Fireworks. About one drop in five.
-            (.item(.fireworks),         25)
+            (.item(.fireworks),         25),
+            // The Mythical Disco Ball (Dec 2026): about one drop in eight, where
+            // unlocked - see Perk.ultimate.
+            (.item(.perk(.ultimate)),   18)
         ]
 
         /// How far a bot will go to contest a LOCKED drop, in tiles. An open one
@@ -3781,6 +3803,18 @@ enum GameConfig {
             }
         }
 
+        /// The Mythical Disco Ball in a crate (Dec 2026): never in the first
+        /// third of a match, then about a fifth as often as the disco ball. It
+        /// is the ultimate power-up, so finding one should be a moment - raid
+        /// chests and supply drops are where it mostly turns up.
+        static func ultimateWeight(at progress: Double) -> Int {
+            switch progress {
+            case ..<0.35: return 0
+            case ..<0.70: return 1
+            default:      return 2
+            }
+        }
+
         /// Thirty-four, down from forty-two with the map. Density is held flat on
         /// purpose, so shrinking the map is a change to how FAR things are and
         /// not to how much there is - a fifth fewer crates on a fifth less
@@ -4035,35 +4069,38 @@ enum GameConfig {
                 (.bandage, 34), (.medkit, 18), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7),
                 (.helmet(.common), 14), (.helmet(.epic), 12),
                 (.blaster(.two),   14), (.blaster(.three), 12)
-            ] + perkRows(single: 1, disco: 1)),
+            ] + perkRows(single: 1, disco: 1, ultimate: 0)),
             (0.25, [
                 (.bandage, 28), (.medkit, 20), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7),
                 (.helmet(.epic), 18), (.helmet(.legendary), 7),
                 (.blaster(.three), 18), (.blaster(.four), 7)
-            ] + perkRows(single: 3, disco: 2)),
+            ] + perkRows(single: 3, disco: 2, ultimate: 0)),
             (0.50, [
                 (.bandage, 22), (.medkit, 22), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.fireworks, 2),
                 (.helmet(.epic), 8), (.helmet(.legendary), 18), (.helmet(.mythical), 5),
                 (.blaster(.three), 8), (.blaster(.four), 18), (.blaster(.five), 5)
-            ] + perkRows(single: 4, disco: 3)),
+            ] + perkRows(single: 4, disco: 3, ultimate: 1)),
             (0.70, [
                 (.bandage, 18), (.medkit, 24), (.bomb, 3), (.stink, 8), (.foam, 4), (.popper, 15), (.spikes, 7), (.fireworks, 3),
                 (.helmet(.legendary), 16), (.helmet(.mythical), 13),
                 (.blaster(.four), 16), (.blaster(.five), 13)
-            ] + perkRows(single: 4, disco: 3)),
+            ] + perkRows(single: 4, disco: 3, ultimate: 1)),
             (0.88, [
                 (.bandage, 16), (.medkit, 24), (.bomb, 3), (.stink, 8), (.foam, 4), (.popper, 15), (.spikes, 7), (.fireworks, 4),
                 (.helmet(.legendary), 8), (.helmet(.mythical), 18), (.helmet(.cosmic), 6),
                 (.blaster(.four), 8), (.blaster(.five), 18), (.blaster(.six), 6)
-            ] + perkRows(single: 5, disco: 4))
+            ] + perkRows(single: 5, disco: 4, ultimate: 2))
         ]
 
-        /// Every power-up at the same weight, the disco ball at its own. Locked
-        /// ones are dropped by ChestSystem.stockRows.
-        private static func perkRows(single: Int, disco: Int) -> [(item: ItemType, weight: Int)] {
+        /// Every power-up at the same weight, the disco ball at its own, and the
+        /// Mythical Disco Ball at its own - none in the early bands (Dec 2026).
+        /// Locked ones are dropped by ChestSystem.stockRows.
+        private static func perkRows(single: Int, disco: Int,
+                                     ultimate: Int) -> [(item: ItemType, weight: Int)] {
             [(.perk(.strength), single), (.perk(.speed), single),
              (.perk(.regeneration), single), (.perk(.resistance), single),
              (.perk(.invisibility), single), (.perk(.overdrive), disco)]
+                + (ultimate > 0 ? [(.perk(.ultimate), ultimate)] : [])
         }
 
         /// The band the match is currently in.

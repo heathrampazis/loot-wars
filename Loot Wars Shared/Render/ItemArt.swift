@@ -68,7 +68,9 @@ enum ItemArt {
     /// Safe to go past 1: it is the PADDING that grows into the box, not the art
     /// past its edge.
     private static let artBoost: [Pickup: CGFloat] = [
-        .item(.perk(.overdrive)): 1.35
+        .item(.perk(.overdrive)): 1.35,
+        // Drawn on the same canvas as the disco ball (Dec 2026).
+        .item(.perk(.ultimate)): 1.35
     ]
 
     private static func boost(for texture: SKTexture) -> CGFloat {
@@ -117,6 +119,8 @@ enum ItemArt {
             // effect and the word is the whole explanation. Nobody has to be told
             // what Speed does.
             case .overdrive:    return "Power-Up"
+            // The best thing in the game, by its proper name (Dec 2026).
+            case .ultimate:     return "Mythical Disco"
             case .strength:     return "Strength"
             case .speed:        return "Swiftness"
             case .regeneration: return "Regeneration"
@@ -143,6 +147,8 @@ enum ItemArt {
         case .item(.arcade(.mini)): return "Mini Arcade"
         case .item(.turret):        return "Turret"
         case .item(.perk(.overdrive)):     return "Perk"
+        // The purple disco ball (Dec 2026) - see Perk.ultimate.
+        case .item(.perk(.ultimate)):      return "MythicalPerk"
         case .item(.perk(.strength)):      return "StrengthPerk"
         case .item(.perk(.speed)):         return "SpeedPerk"
         case .item(.perk(.regeneration)):  return "RegenerationPerk"

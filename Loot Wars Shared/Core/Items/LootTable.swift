@@ -360,7 +360,7 @@ enum LootTable {
         let singles = max(1, unlocks.singlePerkCount)
         rows += Perk.obtainable.map { perk in
             let weight = perk.lootWeight(at: progress)
-            let pooled = perk == .overdrive ? weight : weight * 4 / singles
+            let pooled = perk == .overdrive || perk == .ultimate ? weight : weight * 4 / singles
             var boosted = Int((Double(pooled) * perkBoost).rounded())
             // TESTING ONLY - see Loot.testingInvisibility.
             if perk == .invisibility, GameConfig.Loot.testingInvisibility {
