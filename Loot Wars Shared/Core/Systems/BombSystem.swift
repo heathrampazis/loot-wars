@@ -63,7 +63,16 @@ enum BombSystem {
         // Thrown along the aim, which is wherever the actor was last walking or
         // shooting. Same rule for everybody: no separate targeting for bombs, and
         // no way to lob one somewhere you were not already pointed.
-        let heading = actor.aim.normalized()
+        //
+        // The one exception is a throw assisted controls made for you (Dec
+        // 2026): that goes where you were SHOOTING. A player strafing while
+        // firing has the walking stick pointing sideways, and a popper thrown
+        // along it would miss by a mile. It also lands where they will be
+        // rather than sailing the full throw, so a popper that just misses
+        // them still catches them in its burst. See AssistSystem.throwToUse.
+        let assisted = actor.assistThrowAim
+        let heading = (assisted ?? actor.aim).normalized()
+        actor.assistThrowAim = nil
         guard heading.length > 0 else { return }
 
         _ = actor.inventory.consume(at: slot)
@@ -76,7 +85,10 @@ enum BombSystem {
                         team: actor.team,
                         position: actor.position + heading * GameConfig.Bomb.launchOffset,
                         velocity: heading * (firework ? GameConfig.Fireworks.speed : GameConfig.Bomb.speed),
-                        range: firework ? GameConfig.Fireworks.range : GameConfig.Bomb.throwRange)
+                        range: firework ? GameConfig.Fireworks.range
+                                        : assisted.map { min(GameConfig.Assist.throwReach,
+                                                             max(0.2, $0.length - GameConfig.Bomb.launchOffset)) }
+                                          ?? GameConfig.Bomb.throwRange)
     }
 
     // MARK: - Flight

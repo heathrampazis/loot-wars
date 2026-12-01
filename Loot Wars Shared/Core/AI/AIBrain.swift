@@ -916,8 +916,9 @@ enum AIBrain {
         // every fight they were in, and choosing your fights is most of what
         // dominating a match consists of.
         if state.huntUrgeTimer <= 0, fitForRisk(actor),
-           let quarry = worthHunting(for: actor, in: world) {
-            return .hunt(quarry.id)
+           let quarry = worthHunting(for: actor, in: world),
+           let goal = chase(quarry, for: actor, in: world) {
+            return goal
         }
 
         // Gear on the grass that beats what it is holding used to be asked for
@@ -1386,7 +1387,7 @@ enum AIBrain {
         // endgameFlagRaid.
         if let raid = endgameFlagRaid(for: actor, in: world) { return raid }
 
-        var quarry: (actor: Actor, felt: Double)?
+        var quarry: (goal: AIGoal, felt: Double)?
         for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
             guard let other = world.actors[id], other.isAlive, other.team != actor.team else { continue }
             var felt = (other.position - actor.position).length
@@ -1397,9 +1398,11 @@ enum AIBrain {
             let crowd = gang(on: other, except: actor.id, in: world)
             guard crowd.fighting + crowd.coming
                     < (final ? GameConfig.AI.finalGang : GameConfig.AI.endgameGang) else { continue }
-            if felt < (quarry?.felt ?? .greatestFiniteMagnitude) { quarry = (other, felt) }
+            guard felt < (quarry?.felt ?? .greatestFiniteMagnitude),
+                  let goal = chase(other, for: actor, in: world) else { continue }
+            quarry = (goal, felt)
         }
-        return quarry.map { AIGoal.hunt($0.actor.id) }
+        return quarry?.goal
     }
 
     /// The endgame's flag raid (Dec 2026): the best base whose flag still
@@ -1407,11 +1410,11 @@ enum AIBrain {
     /// well ahead (AI.endgamePlayerBaseBonus). Open: go for the flag, up to the
     /// endgame's gang size at once rather than the usual two - a player
     /// standing guard over their flag is exactly who this is for. Shut: the
-    /// wall nearest a clear walk to the flag, bombs or not. A bot short of
-    /// bombs goes and waits at that wall for the next one (see
-    /// AI.endgameBombSupplyInterval) instead of hunting the person behind it,
-    /// which is how bots used to end up circling a base they could not get
-    /// into, or drifting home.
+    /// wall nearest a clear walk to the flag. A bot short of bombs goes and
+    /// waits at that wall for the next one (see AI.endgameBombSupplyInterval)
+    /// - but only if it will have them soon after it gets there (Dec 2026, see
+    /// secondsToBreach). Otherwise this base is not for it right now, and it
+    /// tries the next, or moves on.
     private static func endgameFlagRaid(for actor: Actor, in world: World) -> AIGoal? {
         guard world.inEndgame || world.finalBattle, !world.isOpening else { return nil }
         let health = Double(actor.health) / Double(max(1, actor.maxHealth))
@@ -1431,7 +1434,8 @@ enum AIBrain {
             let goal: AIGoal?
             if world.baseIsBreached(team) {
                 goal = raiders(on: team, except: actor.id, in: world) >= crowd ? nil : .capture(team)
-            } else if let wall = breachTile(into: team, for: actor, in: world) {
+            } else if let wall = breachTile(into: team, for: actor, in: world),
+                      breachInReach(wall, actor: actor, in: world) {
                 goal = .raid(wall)
             } else {
                 goal = nil
@@ -1448,6 +1452,58 @@ enum AIBrain {
               let owner = world.map[wall].blockOwner, owner != actor.team else { return false }
         return world.hasFlag(owner) && !world.isKnockedOut(owner)
             && Double(actor.health) / Double(max(1, actor.maxHealth)) >= GameConfig.AI.endgameFightFitAt
+            && secondsToBreach(wall, actor: actor, in: world) <= GameConfig.AI.siegePatience
+    }
+
+    /// Seconds until this bot carries enough to open this wall (Dec 2026):
+    /// nought if it already does, else when its free top-up will have made up
+    /// the difference - or infinity if that will never be enough.
+    ///
+    /// What stops a bot short of bombs hovering outside a wall it cannot
+    /// open. Heath: "enemies are hovering around my base without bombs and
+    /// just staying there. they need to be smarter, either move on or go for
+    /// the raid." So it waits only when the next bomb is close - see
+    /// AI.siegePatience - and otherwise goes and does something else.
+    private static func secondsToBreach(_ tile: GridPoint, actor: Actor, in world: World) -> Double {
+        if canBreach(tile, actor: actor, in: world) { return 0 }
+        guard let state = actor.ai, world.bombsAllowed,
+              world.elapsed >= GameConfig.AI.bombSupplyFrom else { return .infinity }
+        let needed = bombsToBreach(tile, in: world)
+        let cap = world.inEndgame || world.finalBattle ? GameConfig.AI.endgameBombSupplyCap
+            : world.matchProgress >= GameConfig.AI.bombSupplyCapLateFrom ? GameConfig.AI.bombSupplyCapLate
+            : GameConfig.AI.bombSupplyCap
+        guard needed <= cap else { return .infinity }
+        let short = needed - actor.inventory.count(of: .bomb)
+        return max(0, state.bombSupplyTimer)
+            + Double(max(0, short - 1)) * AISystem.bombSupplyInterval(in: world)
+    }
+
+    /// Whether it is worth heading for this wall now: the bombs to open it
+    /// will be in hand by the time the bot has walked there, give or take
+    /// AI.siegePatience.
+    private static func breachInReach(_ tile: GridPoint, actor: Actor, in world: World) -> Bool {
+        let walk = (tile.center - actor.position).length / GameConfig.Player.moveSpeed
+        return secondsToBreach(tile, actor: actor, in: world) <= walk + GameConfig.AI.siegePatience
+    }
+
+    /// Whether somebody is shut in their own base, behind a wall that stands.
+    private static func holedUp(_ person: Actor, in world: World) -> Bool {
+        guard !world.baseIsBreached(person.team) else { return false }
+        return world.enclosure(of: person.team).room.contains(GridPoint(containing: person.feet))
+    }
+
+    /// How to go after a person (Dec 2026). Out in the open: hunt them. Shut
+    /// in their base: the way in is the wall, so raid it - if the bombs to
+    /// open it are close (see breachInReach). If not, nil: there is no point
+    /// walking over to stand outside their wall, which is what every hunt
+    /// used to do to a player sat at home, and the bot gets on with
+    /// something else instead.
+    private static func chase(_ quarry: Actor, for actor: Actor, in world: World) -> AIGoal? {
+        guard holedUp(quarry, in: world) else { return .hunt(quarry.id) }
+        guard world.raidable(quarry.team),
+              let wall = breachTile(into: quarry.team, for: actor, in: world),
+              breachInReach(wall, actor: actor, in: world) else { return nil }
+        return .raid(wall)
     }
 
     /// Whether any enemy flag this bot could raid still stands.
@@ -1575,7 +1631,7 @@ enum AIBrain {
         guard crowd.fighting > 0,
               crowd.fighting + crowd.coming < world.difficulty.gangSize else { return nil }
 
-        return .hunt(quarry.id)
+        return chase(quarry, for: actor, in: world)
     }
 
     /// Joining a raid another bot has started on the runaway's base.
@@ -1609,7 +1665,7 @@ enum AIBrain {
             return .raid(wall)
         }
 
-        return leader(of: runaway, in: world).map { .hunt($0.id) }
+        return leader(of: runaway, in: world).flatMap { chase($0, for: actor, in: world) }
     }
 
     /// An enemy chest worth going for.
@@ -2648,6 +2704,18 @@ enum AIBrain {
             guard let quarry = world.actors[id], quarry.isAlive else {
                 // Dead, or gone. Somebody else got there first and the reason for
                 // the walk went with them.
+                state.goal = .wander
+                state.goalAge = 0
+                state.decisionTimer = 0
+                state.huntMark = nil
+                return
+            }
+
+            // Shut in behind their own wall (Dec 2026): a hunt cannot get to
+            // them, only a raid can. Decide again now - chase() turns it into
+            // one if the bombs are close, or sends the bot elsewhere - rather
+            // than walking over to stand outside the wall.
+            if holedUp(quarry, in: world) {
                 state.goal = .wander
                 state.goalAge = 0
                 state.decisionTimer = 0

@@ -181,6 +181,16 @@ struct Actor {
     var assistHealWait: Double = 0
     /// Seconds before auto building will lay another wall.
     var assistBuildWait: Double = 0
+    /// Seconds before assisted controls will throw another popper or stink
+    /// bomb for you - see AssistSystem.throwToUse.
+    var assistThrowWait: Double = 0
+    /// Where a throw assisted controls asked for this tick should land, from
+    /// the actor: at the person you are shooting at, rather than along the
+    /// walking stick, which is what actor.aim holds by the time BombSystem
+    /// runs - and that far, so it goes off where they will be even if it
+    /// never touches them. Set by AssistSystem, used and cleared by
+    /// BombSystem, and only ever alongside the one item use it added.
+    var assistThrowAim: Vec2?
     /// How long auto building has seen you stood just over your base's outline,
     /// and the tile the base is following you to once that has gone on long
     /// enough - see AssistSystem.basePlan.

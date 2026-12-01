@@ -69,9 +69,7 @@ enum AISystem {
         let endgame = world.inEndgame || world.finalBattle
 
         if state.bombSupplyTimer <= 0 {
-            state.bombSupplyTimer = (endgame ? GameConfig.AI.endgameBombSupplyInterval
-                                             : GameConfig.AI.bombSupplyInterval)
-                * world.difficulty.bombSupplyScale
+            state.bombSupplyTimer = bombSupplyInterval(in: world)
 
             // Up to one, or two later on - see AI.bombSupplyCapLate - and three
             // in the endgame.
@@ -84,5 +82,16 @@ enum AISystem {
         }
 
         actor.ai = state
+    }
+
+    /// Seconds between one free bomb and the next, at this point in the match.
+    /// Quicker in the endgame, and there slowed by the difficulty no more than
+    /// AI.endgameBombScaleCap (Dec 2026).
+    static func bombSupplyInterval(in world: World) -> Double {
+        let scale = world.difficulty.bombSupplyScale
+        if world.inEndgame || world.finalBattle {
+            return GameConfig.AI.endgameBombSupplyInterval * min(scale, GameConfig.AI.endgameBombScaleCap)
+        }
+        return GameConfig.AI.bombSupplyInterval * scale
     }
 }

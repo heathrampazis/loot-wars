@@ -16,8 +16,10 @@
 //
 //  It also sets how much the game helps YOU (Oct 2026) - what used to be the
 //  separate Assisted controls switch. Easy aims for you, heals you at half
-//  health and switches power-ups on in a fight. Medium does the same, lighter.
-//  Hard only steps in to stop a death with a heal you are carrying. Hardcore
+//  health, switches power-ups on in a fight and throws your poppers and stink
+//  bombs at whoever you are shooting. Medium does the same, lighter.
+//  Hard only steps in to stop a death with a heal you are carrying, and
+//  throws your poppers and stink bombs (Dec 2026). Hardcore
 //  leaves you on your own. One choice, so Hard and Hardcore really are hard -
 //  nobody plays Hardcore with the aim done for them.
 //
@@ -91,6 +93,12 @@ enum Difficulty: Int, CaseIterable {
 
     /// Whether a power-up you are carrying switches on for you in a fight.
     var assistPerks: Bool { self == .easy || self == .medium }
+
+    /// Whether a popper or stink bomb you are carrying is thrown for you at
+    /// whoever you are shooting at (Dec 2026). Never a bomb or fireworks.
+    /// Hard too since Dec 2026 - "they arent really being assisted with
+    /// enough" - and Hard is the default. Hardcore leaves it to you.
+    var assistThrows: Bool { self != .hardcore }
 
     /// How far into a match before bots start raiding, nought to one, on top
     /// of the opening's no-raid stretch. Easy holds raids back until a third of
