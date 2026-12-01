@@ -1638,6 +1638,17 @@ enum GameConfig {
         /// flag is gone (one more kill puts them out).
         static let endgamePlayerPull: Double = 0.7
         static let endgameFlaglessPull: Double = 0.6
+
+        /// The final battle (Nov 2026): this many left in, or fewer, you
+        /// included. Heath: "At the end of the game it also shouldn't be so
+        /// difficult to find the players, it should feel like a final battle,
+        /// where they are hunting you as well." Every bot left goes after
+        /// somebody, the player pulls harder still, no cap on how many come at
+        /// once, no wandering off after loot - and the player's screen shows
+        /// where everybody is (GameScene.updateEnemyCompass).
+        static let finalBattleAt = 4
+        static let finalPlayerPull: Double = 0.45
+        static let finalGang = 4
         /// And a base whose flag still stands is worth this many tiles of walk
         /// to raid - more again for the player's.
         static let endgameFlagRaidReach: Double = 60
@@ -3209,7 +3220,10 @@ enum GameConfig {
         /// base worth leaving for a minute.
         /// 0.55 -> 0.2 (Nov 2026) with Match.duration 240 -> 0.25: the first
         /// drop lands a minute in, then every `interval`.
-        static let firstAt: Double = 0.25
+        /// 0.25 -> 0.45 (Nov 2026): Heath, "They should spawn later in the
+        /// game, not so early" - about 85s in now, when there is gear worth
+        /// fighting with and fewer people left to share it.
+        static let firstAt: Double = 0.45
 
         /// Seconds between drops after the first, and how many a match gets.
         /// Three over the back 45%: one every forty-five seconds or so, so there
@@ -3223,7 +3237,8 @@ enum GameConfig {
         /// as well making them a bigger part of the game... dont overdo it".
         /// About 48s in, then every 50s: one is nearly always on its way, and
         /// never two landing on top of each other.
-        static let interval: Double = 50
+        /// 50 -> 45 (Nov 2026), with the later start: the same five fit.
+        static let interval: Double = 45
         static let maxDrops = 5
 
         /// Seconds a drop is locked after it lands. Long enough for everybody who
@@ -3235,12 +3250,16 @@ enum GameConfig {
         /// 10 -> 6 (Nov 2026, 3x faster).
         /// 6 -> 9 (Nov 2026): at six seconds only a bot already close could
         /// get there in time, so drops were often "basically free".
-        static let unlockTime: Double = 9
+        /// 9 -> 11 (Nov 2026): Heath, "Supply drops should feel very
+        /// contested" - long enough for the far side of the map to arrive.
+        static let unlockTime: Double = 11
 
         /// Where they may land: within this share of the map's half-width of the
         /// middle, which is the contested ground, and at least this many tiles
         /// clear of every base, so nobody gets one delivered to their doorstep.
-        static let spread: Double = 0.62
+        /// 0.62 -> 0.5 (Nov 2026): nearer the middle, so everybody is about
+        /// as far from it as everybody else - contested.
+        static let spread: Double = 0.5
         static let baseClearance: Double = 5
         /// And not on top of an earlier drop still waiting to be opened.
         static let dropSpacing: Double = 12
@@ -3267,7 +3286,9 @@ enum GameConfig {
         /// pulls bots from anywhere - see AIBrain.supplyWorthContesting.
         /// 40 -> 50 (Nov 2026, bot looting): "chase supply drops". Drops land
         /// near the middle, so this now reaches from almost every base.
-        static let botInterest: Double = 50
+        /// 50 -> 64 (Nov 2026): the whole map comes for a locked drop -
+        /// "very contested".
+        static let botInterest: Double = 64
 
         /// Inside this, a bot simply runs in and takes an open drop - it will not
         /// stop to fight, even under fire. The hot-commodity rule. Only for a bot

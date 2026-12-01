@@ -284,6 +284,11 @@ final class GameScene: SKScene {
     /// FLAG LOST (Nov 2026) - see flagLostMoment.
     private let flagLost = FlagLostNode()
 
+    /// Where everybody left is, in the final battle (Nov 2026) - see
+    /// updateEnemyCompass.
+    private let enemyCompass = EnemyCompassNode()
+    private var finalBattleCalled = false
+
     /// The elimination feed, top right (Nov 2026) - see feedLine.
     private let killFeed = KillFeedNode()
     /// Where the feed hangs: under the shop button, and whether it has
@@ -833,6 +838,7 @@ final class GameScene: SKScene {
         hud.addChild(eliminated)
         hud.addChild(flagLost)
         hud.addChild(killFeed)
+        hud.addChild(enemyCompass)
         for (wash, z) in [(downEdge, CGFloat(505)), (hitFlash, 506), (replayDream, 520),
                           (replayHaze, 521), (replayVeil, 522), (resultsBlur, 1490)] {
             wash.zPosition = z
@@ -995,6 +1001,43 @@ final class GameScene: SKScene {
                             width: size.width - safeLeft - safeRight - edge * 2,
                             height: size.height - edge * 2)
         supplyCompass.update(targets: targets, bounds: bounds, avoiding: hudFrames())
+    }
+
+    /// The final battle (Nov 2026). Heath: "At the end of the game it also
+    /// shouldn't be so difficult to find the players, it should feel like a
+    /// final battle, where they are hunting you as well." Once only a few are
+    /// left in (AI.finalBattleAt) an arrow in each opponent's colour rides the
+    /// screen edge towards them - except
+    /// while they are hidden, invisible or in foam. The bots are coming for you
+    /// meanwhile - see AIBrain.endgamePush.
+    private func updateEnemyCompass() {
+        guard world.finalBattle, !matchDone, matchLive, let me = world.localPlayer else {
+            enemyCompass.update(targets: [], bounds: .zero)
+            return
+        }
+
+        // No banner for it (Nov 2026): Heath, "i dont want the banner FINAL
+        // BATTLE / THEY ARE COMING FOR YOU". The arrows say it.
+        _ = finalBattleCalled
+
+        let zoom = max(GridGeometry.zoom(for: self.size) * uiScale, 0.0001)
+        let size = uiSize
+        let eye = cameraController.node.position
+        let targets = world.actors.keys.sorted(by: { $0.raw < $1.raw }).compactMap { id -> EnemyCompassNode.Target? in
+            guard let other = world.actors[id], other.team != me.team, other.isAlive,
+                  !other.isOut, !other.isHidden else { return nil }
+            let spot = GridGeometry.point(for: other.position)
+            return EnemyCompassNode.Target(
+                id: id,
+                offset: CGPoint(x: (spot.x - eye.x) / zoom, y: (spot.y - eye.y) / zoom),
+                colour: RenderPalette.vibrantColour(for: other.team))
+        }
+        let edge: CGFloat = 38
+        let bounds = CGRect(x: -size.width / 2 + safeLeft + edge,
+                            y: -size.height / 2 + edge,
+                            width: size.width - safeLeft - safeRight - edge * 2,
+                            height: size.height - edge * 2)
+        enemyCompass.update(targets: targets, bounds: bounds, avoiding: hudFrames())
     }
 
     private var safeLeft: CGFloat {
@@ -1435,6 +1478,7 @@ final class GameScene: SKScene {
         lootboxRenderer.sync(with: world)
         supplyRenderer.sync(with: world)
         updateSupplyDrops()
+        updateEnemyCompass()
         updateClock()
         chestRenderer.sync(with: world)
         spikeRenderer.sync(with: world, dt: frameDelta)
@@ -3187,6 +3231,7 @@ final class GameScene: SKScene {
         eliminated.dismiss(animated: true)
         flagLost.dismiss()
         killFeed.dismiss()
+        enemyCompass.clear()
         announcement.dismiss()
         rebuildTimer.dismiss()
         baseCompass.update(offset: nil, bounds: .zero)

@@ -1174,7 +1174,9 @@ enum AIBrain {
             let worth = groundWorth(item.pickup, for: actor, healingShort: short)
 
             var reach = GameConfig.AI.grabReach
-            if drop == nil {
+            // No detours for loot in the final battle (Nov 2026) - only what is
+            // right underfoot.
+            if drop == nil, !world.finalBattle {
                 if worth >= GameConfig.AI.prizedWorth {
                     reach = max(reach, GameConfig.AI.upgradeSearchRange)
                 } else if worth >= GameConfig.AI.usefulWorth {
@@ -1363,7 +1365,8 @@ enum AIBrain {
     /// last players are come for rather than waited for, and somebody on their
     /// last life gets finished. No more than AI.endgameGang on one person.
     private static func endgamePush(for actor: Actor, in world: World) -> AIGoal? {
-        guard world.inEndgame, !world.isOpening else { return nil }
+        guard world.inEndgame || world.finalBattle, !world.isOpening else { return nil }
+        let final = world.finalBattle
         let health = Double(actor.health) / Double(max(1, actor.maxHealth))
         guard health >= GameConfig.AI.endgameFightFitAt else { return nil }
         let you = world.localPlayer?.team
@@ -1398,9 +1401,12 @@ enum AIBrain {
             guard let other = world.actors[id], other.isAlive, other.team != actor.team else { continue }
             var felt = (other.position - actor.position).length
             if world.flagLost(other.team) { felt *= GameConfig.AI.endgameFlaglessPull }
-            if other.team == you { felt *= GameConfig.AI.endgamePlayerPull }
+            if other.team == you {
+                felt *= final ? GameConfig.AI.finalPlayerPull : GameConfig.AI.endgamePlayerPull
+            }
             let crowd = gang(on: other, except: actor.id, in: world)
-            guard crowd.fighting + crowd.coming < GameConfig.AI.endgameGang else { continue }
+            guard crowd.fighting + crowd.coming
+                    < (final ? GameConfig.AI.finalGang : GameConfig.AI.endgameGang) else { continue }
             if felt < (quarry?.felt ?? .greatestFiniteMagnitude) { quarry = (other, felt) }
         }
         return quarry.map { AIGoal.hunt($0.actor.id) }
@@ -2237,6 +2243,10 @@ enum AIBrain {
             let distance = (drop.position - actor.position).length
             if drop.isLocked {
                 guard distance < GameConfig.SupplyDrop.botInterest else { continue }
+                // In the final battle a bot does not go and wait at a locked
+                // drop - it comes for you (Nov 2026). An open one is still
+                // grabbed on the way.
+                guard !world.finalBattle else { continue }
             }
             guard distance < shortest else { continue }
             shortest = distance

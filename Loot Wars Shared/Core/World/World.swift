@@ -112,6 +112,11 @@ final class World {
     /// Whether the bots are pushing to win - see endgame.
     var inEndgame: Bool { endgame >= GameConfig.AI.endgameFrom }
 
+    /// The final battle: only a few left in - see AI.finalBattleAt.
+    var finalBattle: Bool {
+        !knockedOut.isEmpty && stillIn <= GameConfig.AI.finalBattleAt
+    }
+
     /// Whether the whistle has gone.
     ///
     /// Nothing in Core acts on this - systems do not check it and would happily
