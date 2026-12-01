@@ -280,6 +280,9 @@ final class EffectsRenderer {
         // The Disco Ball gets a party of its own (Nov 2026): Heath wanted
         // "slight more animation when using the disco ball".
         if perk == .overdrive { discoBurst(at: origin, tile: tile) }
+        // The Mythical Disco Ball's is bigger (Dec 2026): more beams, further,
+        // and more glints - see Perk.ultimate.
+        if perk == .ultimate { discoBurst(at: origin, tile: tile, grand: true) }
 
         // And WHICH one, over their head (Nov 2026 polish): the power-up's own
         // picture pops up as the column goes through it, holds a moment and
@@ -316,7 +319,7 @@ final class EffectsRenderer {
 
     /// The Disco Ball going on: beams of coloured light swing round from over
     /// the head like a mirror ball's, and a ring of rainbow glints bursts out.
-    private func discoBurst(at origin: CGPoint, tile: CGFloat) {
+    private func discoBurst(at origin: CGPoint, tile: CGFloat, grand: Bool = false) {
         let ball = CGPoint(x: origin.x, y: origin.y + tile * 1.25)
 
         let beams = SKNode()
@@ -324,11 +327,12 @@ final class EffectsRenderer {
         beams.zPosition = 9
         beams.alpha = 0
         node.addChild(beams)
-        for index in 0..<8 {
+        let beamCount = grand ? 12 : 8
+        for index in 0..<beamCount {
             let beam = SKSpriteNode(texture: GlowArt.pool)
-            beam.size = CGSize(width: tile * 2.6, height: tile * 0.28)
+            beam.size = CGSize(width: tile * (grand ? 3.4 : 2.6), height: tile * 0.28)
             beam.anchorPoint = CGPoint(x: 0, y: 0.5)
-            beam.zRotation = CGFloat(index) / 8 * 2 * .pi
+            beam.zRotation = CGFloat(index) / CGFloat(beamCount) * 2 * .pi
             beam.color = RenderPalette.hue(at: index)
             beam.colorBlendFactor = 1
             beam.blendMode = .add
@@ -345,7 +349,7 @@ final class EffectsRenderer {
             .removeFromParent()
         ]))
 
-        for index in 0..<16 {
+        for index in 0..<(grand ? 24 : 16) {
             let glint = SKSpriteNode(texture: ImpactArt.star)
             let side = tile * (0.18 + 0.06 * CGFloat(index % 3))
             glint.size = CGSize(width: side, height: side)

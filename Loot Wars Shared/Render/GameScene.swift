@@ -1543,11 +1543,11 @@ final class GameScene: SKScene {
         updateQuickBuy(with: world)
         updateBaseUpgrade(with: world)
         discoLights.setActive(!matchDone && world.localPlayer.map {
-            $0.isAlive && $0.perk == .overdrive
+            $0.isAlive && ($0.perk == .overdrive || $0.perk == .ultimate)
         } ?? false)
         perkAmbience.set(matchDone ? nil : world.localPlayer.flatMap { player -> Perk? in
             guard player.isAlive, let perk = player.perk,
-                  perk != .overdrive, perk != .invisibility else { return nil }
+                  perk != .overdrive, perk != .ultimate, perk != .invisibility else { return nil }
             return perk
         })
         updateHint(with: world)

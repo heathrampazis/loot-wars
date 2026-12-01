@@ -53,9 +53,9 @@ enum Skin: String, CaseIterable {
         }
     }
 
-    /// The level it unlocks at, threaded between the roadmap's features (3, 4, 7, 10, 14, 17, 24, 28,
-    /// 32, 36, 40, 43, 47, 49, 51, 55) so that no level hands out two things
-    /// at once.
+    /// The level it unlocks at, threaded between the roadmap's features (3, 4,
+    /// 7, 10, 13, 16, 20, 23, 26, 29, 32, 35, 38, 41, 44, 47, 50 since Dec 2026)
+    /// so that no level hands out two things at once.
     var level: Int {
         switch self {
         case .classic:  return 1
@@ -63,7 +63,7 @@ enum Skin: String, CaseIterable {
         case .cactus:   return 12
         case .frog:     return 15
         case .punk:     return 19
-        case .melon:    return 26
+        case .melon:    return 27   // 26 -> 27 (Dec 2026): the Arcade moved onto 26
         case .alien:    return 30
         case .dragon:   return 46
         }

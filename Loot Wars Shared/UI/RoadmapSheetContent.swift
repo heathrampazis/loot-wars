@@ -191,14 +191,16 @@ final class RoadmapSheetContent: MenuSheetContent {
         art.position = CGPoint(x: 0, y: 10)
 
         // A pool of the item's rarity colour behind it, the way the hotbar shows
-        // one - faded and grey until it is yours.
+        // one. In its colour whether it is yours yet or not (Dec 2026): Heath,
+        // "i want the roadmap to show the glow of the item rarities" - so the
+        // road reads as what is worth climbing for. Softer until it is yours.
+        let rarity = feature.item.rarity
         let glow = SKSpriteNode(texture: GlowArt.pool)
         glow.size = CGSize(width: 84, height: 84)
         glow.position = art.position
         glow.colorBlendFactor = 1
-        glow.color = unlocked ? RenderPalette.colour(of: feature.item.rarity)
-                              : SKColor(white: 0.6, alpha: 1)
-        glow.alpha = unlocked ? 0.9 : 0.35
+        glow.color = RenderPalette.colour(of: rarity)
+        glow.alpha = (unlocked ? 0.9 : 0.6) * RenderPalette.glowStrength(of: rarity)
         glow.zPosition = 0.5
         root.addChild(glow)
         art.zPosition = 1

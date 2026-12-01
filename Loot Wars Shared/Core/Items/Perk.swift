@@ -46,6 +46,13 @@
 enum Perk: Hashable, CaseIterable {
     /// Everything at once: health back, faster feet, harder shots, thicker skin.
     case overdrive
+    /// The Mythical Disco Ball (Dec 2026): everything at once, and every one of
+    /// them stronger than even the single that does only that - the ultimate
+    /// power-up. Heath: "a mythical disco ball item, with that purple sprite...
+    /// like the ultimate power up, providing even stronger powers to those who
+    /// use it. It should still last the same time as the previous disco ball."
+    /// Gold - the top rung - and the last thing on the roadmap.
+    case ultimate
     /// Harder shots, and only that.
     case strength
     /// Faster feet, and only that.
@@ -72,7 +79,8 @@ enum Perk: Hashable, CaseIterable {
     static let obtainable: [Perk] = allCases.filter { $0.isObtainable }
 
     /// Whether this one is in the game at the moment. All of them are: the disco
-    /// ball was switched off here for a while and is back.
+    /// ball was switched off here for a while and is back. (Whether YOUR match
+    /// has one is the roadmap's call - see Unlocks.)
     ///
     /// A flag rather than a weight of zero. Zero is a number in a table that
     /// somebody has to notice and interpret, and a weighted pick given a zero row
@@ -80,7 +88,7 @@ enum Perk: Hashable, CaseIterable {
     /// This says what is meant.
     var isObtainable: Bool {
         switch self {
-        case .overdrive, .strength, .speed, .regeneration, .resistance, .invisibility: return true
+        case .overdrive, .ultimate, .strength, .speed, .regeneration, .resistance, .invisibility: return true
         }
     }
 
@@ -94,6 +102,7 @@ enum Perk: Hashable, CaseIterable {
     var rarity: Rarity {
         switch self {
         case .overdrive: return .mythical
+        case .ultimate:  return .cosmic
         case .strength, .speed, .regeneration, .resistance, .invisibility: return .legendary
         }
     }
@@ -108,6 +117,7 @@ enum Perk: Hashable, CaseIterable {
     var speedBoost: Double {
         switch self {
         case .overdrive:  return GameConfig.Perks.speedBoost
+        case .ultimate:   return GameConfig.Perks.ultimateSpeedBoost
         case .speed:      return GameConfig.Perks.soloSpeedBoost
         case .strength, .regeneration, .resistance, .invisibility: return 1
         }
@@ -116,6 +126,7 @@ enum Perk: Hashable, CaseIterable {
     var damageBoost: Double {
         switch self {
         case .overdrive:  return GameConfig.Perks.damageBoost
+        case .ultimate:   return GameConfig.Perks.ultimateDamageBoost
         case .strength:   return GameConfig.Perks.soloDamageBoost
         case .speed, .regeneration, .resistance, .invisibility: return 1
         }
@@ -125,6 +136,7 @@ enum Perk: Hashable, CaseIterable {
     var damageTakenShare: Double {
         switch self {
         case .overdrive:  return GameConfig.Perks.damageTaken
+        case .ultimate:   return GameConfig.Perks.ultimateDamageTaken
         case .resistance: return GameConfig.Perks.soloDamageTaken
         case .strength, .speed, .regeneration, .invisibility: return 1
         }
@@ -135,6 +147,7 @@ enum Perk: Hashable, CaseIterable {
     var healPortion: Double {
         switch self {
         case .overdrive:    return GameConfig.Perks.healPortion
+        case .ultimate:     return GameConfig.Perks.ultimateHealPortion
         case .regeneration: return GameConfig.Perks.soloHealPortion
         case .strength, .speed, .resistance, .invisibility: return 0
         }
@@ -158,6 +171,8 @@ enum Perk: Hashable, CaseIterable {
         switch self {
         case .overdrive:
             return GameConfig.Loot.overdriveWeight(at: progress)
+        case .ultimate:
+            return GameConfig.Loot.ultimateWeight(at: progress)
         case .strength, .speed, .regeneration, .resistance, .invisibility:
             return GameConfig.Loot.singlePerkWeight(at: progress)
         }

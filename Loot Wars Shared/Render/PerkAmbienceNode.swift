@@ -106,8 +106,8 @@ final class PerkAmbienceNode: SKNode {
             glow.run(.repeatForever(breathe(low: 0.17, high: 0.24, period: 2.2)))
             spawn(every: 0.22) { [weak self] in self?.spark(colour, in: half, slow: true) }
 
-        case .overdrive, .invisibility:
-            // The Disco Ball has its own (DiscoLightsNode); invisibility none.
+        case .overdrive, .ultimate, .invisibility:
+            // The disco balls have their own (DiscoLightsNode); invisibility none.
             glow.alpha = 0
         }
     }

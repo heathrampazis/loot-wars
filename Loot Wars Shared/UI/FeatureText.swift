@@ -26,6 +26,7 @@ extension Feature {
         case .discoBall:     return "Disco Ball"
         case .cosmicHelmet:  return "Cosmic Helmet"
         case .cosmicBlaster: return "Cosmic Blaster"
+        case .mythicalDiscoBall: return "Mythical Disco Ball"
         }
     }
 
@@ -47,6 +48,7 @@ extension Feature {
         case .discoBall:     return "Every power-up"
         case .cosmicHelmet:  return "The best helmet"
         case .cosmicBlaster: return "The best blaster"
+        case .mythicalDiscoBall: return "The ultimate power-up"
         }
     }
 
@@ -85,6 +87,8 @@ extension Feature {
             return "The toughest helmet in the game. Find it late in a match or buy it in the shop."
         case .cosmicBlaster:
             return "The strongest blaster in the game. Find it late in a match or buy it in the shop."
+        case .mythicalDiscoBall:
+            return "Every power-up at once, each stronger than ever. Very rare: look in raid chests and supply drops."
         }
     }
 }

@@ -507,7 +507,8 @@ enum RenderPalette {
 
     static func colours(for perk: Perk, at step: Int) -> (bright: SKColor, deep: SKColor) {
         switch perk {
-        case .overdrive:    return perkColours(at: step)
+        // Both disco balls: every colour, because they are every power-up.
+        case .overdrive, .ultimate: return perkColours(at: step)
         // Each one in its candy's own colours (Nov 2026): Heath, "the power ups
         // need to fit more of the actual colours of the power ups". The bright
         // one is the candy's main colour, measured off its artwork; the deep

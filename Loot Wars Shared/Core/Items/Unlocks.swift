@@ -33,6 +33,8 @@ enum Feature: String, CaseIterable {
     case discoBall
     case cosmicHelmet
     case cosmicBlaster
+    /// The last thing on the roadmap (Dec 2026) - see Perk.ultimate.
+    case mythicalDiscoBall
 
     /// What it looks like - the item it lets into the game.
     var item: ItemType {
@@ -53,6 +55,7 @@ enum Feature: String, CaseIterable {
         case .discoBall:     return .perk(.overdrive)
         case .cosmicHelmet:  return .helmet(.cosmic)
         case .cosmicBlaster: return .blaster(.six)
+        case .mythicalDiscoBall: return .perk(.ultimate)
         }
     }
 }
@@ -98,6 +101,7 @@ struct Unlocks: Equatable {
         case .perk(.resistance):   return has(.resistance)
         case .perk(.invisibility): return has(.invisibility) || GameConfig.Loot.testingInvisibility
         case .perk(.overdrive):    return has(.discoBall)
+        case .perk(.ultimate):     return has(.mythicalDiscoBall)
         case .arcade(.mini):       return has(.miniArcade)
         case .arcade(.full):       return has(.fullArcade)
         case .turret:              return has(.turrets)
@@ -149,22 +153,29 @@ enum Roadmap {
         // moved, so there is a longer gap between Stink Bombs and Regeneration.
         // Sixteen with Fireworks (Nov 2026), a late unlock: 49, straight after
         // the Disco Ball.
+        // Seventeen with the Mythical Disco Ball (Dec 2026), the last of all,
+        // and the road now tops out at 50: Heath, "it should unlock at level 50,
+        // and all rank items should cap at level 50 and be redistributed
+        // accordingly. It will be the last unlockable item." The first four are
+        // where they were; from there it is one every three levels, in the same
+        // order. Skins sit on the levels in between - see Skin.level.
         (3, .spikes),
         (4, .strength),
         (7, .confettiPoppers),
         (10, .miniArcade),
-        (14, .speed),
-        (17, .stinkBombs),
-        (24, .regeneration),
-        (28, .foamBombs),
-        (32, .fullArcade),
-        (36, .resistance),
-        (40, .invisibility),
-        (43, .turrets),
-        (47, .discoBall),
-        (49, .fireworks),
-        (51, .cosmicHelmet),
-        (55, .cosmicBlaster)
+        (13, .speed),
+        (16, .stinkBombs),
+        (20, .regeneration),
+        (23, .foamBombs),
+        (26, .fullArcade),
+        (29, .resistance),
+        (32, .invisibility),
+        (35, .turrets),
+        (38, .discoBall),
+        (41, .fireworks),
+        (44, .cosmicHelmet),
+        (47, .cosmicBlaster),
+        (50, .mythicalDiscoBall)
     ]
 
     /// The level the roadmap ends at, and the highest level there is. Nothing

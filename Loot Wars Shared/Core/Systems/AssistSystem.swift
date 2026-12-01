@@ -331,8 +331,10 @@ enum AssistSystem {
 
         var wanted: [Perk]
         if inFight {
-            wanted = low ? [.overdrive, .regeneration, .resistance, .strength]
-                         : [.strength, .resistance]
+            // The Mythical Disco Ball first in any fight (Dec 2026): it is the
+            // best thing there is for one, so a fight is the moment.
+            wanted = low ? [.ultimate, .overdrive, .regeneration, .resistance, .strength]
+                         : [.ultimate, .strength, .resistance]
         } else if stranded {
             wanted = [.regeneration, .overdrive]
         } else {

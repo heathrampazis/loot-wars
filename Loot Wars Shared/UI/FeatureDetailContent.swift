@@ -47,13 +47,14 @@ final class FeatureDetailContent: MenuSheetContent {
         plate.position = CGPoint(x: -width / 2 + artSide / 2 + 4, y: -artSide / 2 - 6)
         node.addChild(plate)
 
-        // The rarity glow, as on the roadmap card and in the hotbar.
+        // The rarity glow, as on the roadmap card and in the hotbar - in its
+        // colour whether unlocked or not (Dec 2026), softer until it is.
+        let rarity = feature.item.rarity
         let glow = SKSpriteNode(texture: GlowArt.pool)
         glow.size = CGSize(width: artSide * 0.95, height: artSide * 0.95)
         glow.colorBlendFactor = 1
-        glow.color = unlocked ? RenderPalette.colour(of: feature.item.rarity)
-                              : SKColor(white: 0.6, alpha: 1)
-        glow.alpha = unlocked ? 0.9 : 0.35
+        glow.color = RenderPalette.colour(of: rarity)
+        glow.alpha = (unlocked ? 0.9 : 0.6) * RenderPalette.glowStrength(of: rarity)
         glow.zPosition = 0.5
         plate.addChild(glow)
 

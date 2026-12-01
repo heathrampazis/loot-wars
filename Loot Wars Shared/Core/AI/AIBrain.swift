@@ -3872,7 +3872,7 @@ enum AIBrain {
 
         func wanted(_ perk: Perk) -> Bool {
             switch perk {
-            case .overdrive:
+            case .overdrive, .ultimate:
                 return fighting || enemyClose || atRaid || supplyRun
             case .strength:
                 return fighting || enemyClose || atRaid

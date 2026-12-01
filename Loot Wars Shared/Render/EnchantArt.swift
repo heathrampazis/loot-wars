@@ -235,7 +235,7 @@ final class EnchantNode: SKNode {
     /// them. A player can tell which they are holding without reading anything.
     func tint(for perk: Perk) {
         switch perk {
-        case .overdrive:
+        case .overdrive, .ultimate:
             shimmer()
         case .strength, .speed, .regeneration, .resistance, .invisibility:
             tint(RenderPalette.colours(for: perk, at: 0).bright)
