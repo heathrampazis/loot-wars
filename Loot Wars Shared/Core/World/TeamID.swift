@@ -14,7 +14,10 @@ struct TeamID: Hashable {
         self.raw = raw
     }
 
-    static let count = 8
+    /// 8 -> 6 (Dec 2026): Heath, "the games still went for too long. lets make
+    /// it 6 players for now and see how it plays". Back to 8 with
+    /// AI.botCount 7.
+    static let count = 6
 
     /// Every team, in a fixed order. For anything that has to show all of them - a
     /// leaderboard, say - without reaching into a dictionary whose order is not
