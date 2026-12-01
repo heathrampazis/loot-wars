@@ -1311,7 +1311,9 @@ final class GameScene: SKScene {
         } else {
             // The effects slow with the world, so a slow moment is slow all over.
             worldLayer.speed = CGFloat(scale)
-            if scale < 1 {
+            // Results up early (out of lives, see finalOutAt): nothing moves on.
+            if !results.isHidden { accumulator = 0 }
+            if scale < 1, results.isHidden {
                 // Slowed: one small step every frame, sized to the slowed
                 // clock, so the world glides rather than holding each tick
                 // for several frames and jumping (Nov 2026).
@@ -1332,6 +1334,12 @@ final class GameScene: SKScene {
             if world.isOver {
                 accumulator = 0
                 worldLayer.speed = 1
+                endMatch()
+            } else if let out = finalOutAt, results.isHidden,
+                      currentTime - out >= GameScene.finalOutHold {
+                // Out of lives, in slow motion: the game over comes up on the
+                // real clock, over the crawling world.
+                accumulator = 0
                 endMatch()
             }
         }
@@ -1501,6 +1509,7 @@ final class GameScene: SKScene {
         aimCamera(in: world)
         updateDownEdge()
         placeKillFeed()
+        watchGear()
     }
 
     /// A short, hard screen shake for fireworks (Nov 2026), stronger the
@@ -1959,6 +1968,13 @@ final class GameScene: SKScene {
                 guard let actor = world.actors[user] else { break }
                 effectsRenderer.charge(at: actor.position, perk: perk)
                 actorRenderer.charge(user)
+                // Yours gets a short, gentle slow moment and a cheer
+                // (Nov 2026) - see watchGear.
+                if user == world.localPlayerID {
+                    momentPunch(0.05)
+                    // Eyes only: the charge is already moving the figure.
+                    actorRenderer.smile(user)
+                }
 
                 // And the screen itself, for the one person it happened to.
                 //
@@ -2167,6 +2183,10 @@ final class GameScene: SKScene {
                     killBanner.confirm(title: "FLAG CAPTURED")
                     SoundPlayer.shared.play(.elimination)
                     Haptics.shared.play(.kill)
+                    // A big one: deep slow motion and a jump for joy
+                    // (Nov 2026).
+                    slowMotion(for: 1.2, floor: 0.35, lean: 0.86)
+                    actorRenderer.hooray(taker)
                 }
                 // Anybody else's is in the feed alone now (Nov 2026) - it was
                 // a hint across the middle of the screen.
@@ -2262,6 +2282,7 @@ final class GameScene: SKScene {
                 // would be a screen full of numbers.
                 if attacker == world.localPlayerID, victim != world.localPlayerID {
                     effectsRenderer.damage(at: position, amount: amount)
+                    lastHitLanded = lastUpdateTime
                 }
                 // A heavy hit, yours or on you, stops the world for an instant
                 // (Nov 2026) - see hitStop.
@@ -2421,7 +2442,9 @@ final class GameScene: SKScene {
 
     /// The match is finished for this screen: the whistle has gone, or you have
     /// won and are dancing.
-    private var matchDone: Bool { world.isOver || victoryAt != nil }
+    /// Or the results are already up - out of lives, they come up on the real
+    /// clock before the slowed world's own linger is over (Nov 2026).
+    private var matchDone: Bool { world.isOver || victoryAt != nil || !results.isHidden }
 
     /// Everybody else is out and you are not. The same test World.lastOneStanding
     /// makes, without its linger - the linger is replaced by the dance.
@@ -2752,15 +2775,23 @@ final class GameScene: SKScene {
     // stops.
     //
     // Slow motion mid-match went for a while (Heath, "it does feel a bit
-    // weird mid game") and came back for one moment only: your flag being
-    // taken (Nov 2026: "This is a serious moment in the game, it should
-    // slomo"). It glides rather than steps - see the step loop in update,
-    // which runs one small step a frame while the clock is slowed, so nothing
-    // jumps the way whole ticks held for several frames did in the replay.
+    // weird mid game") and came back for your flag being taken (Nov 2026:
+    // "This is a serious moment in the game, it should slomo"), then for your
+    // own good moments: a better helmet or blaster going on, taking somebody's
+    // flag, and switching a power-up on - each with an emote on your figure.
+    // Heath: "This will add nice dramatic effects... Dont let it take away from
+    // the game play... dont add slow motion when getting an elimination." So
+    // the small ones are short and gentle (a little over half speed for well
+    // under a second), the big ones deeper, nothing interrupts a deeper one
+    // already running, and an elimination never slows anything.
+    //
+    // It glides rather than steps - see the step loop in update, which runs one
+    // small step a frame while the clock is slowed, so nothing jumps the way
+    // whole ticks held for several frames did in the replay.
 
     private var hitStopUntil: TimeInterval = 0
     private var lastHitStop: TimeInterval = -10
-    private var slowMo: (start: TimeInterval, length: TimeInterval)?
+    private var slowMo: (start: TimeInterval, length: TimeInterval, floor: Double)?
 
     private static let hitStopScale = 0.04
     /// A hit taking at least this share of its target's health is heavy.
@@ -2779,32 +2810,132 @@ final class GameScene: SKScene {
             slowMo = nil
             return 1
         }
-        let low = GameScene.slowMoFloor
-        if into < GameScene.slowMoIn {
-            let t = into / GameScene.slowMoIn
+        let low = slow.floor
+        // Eased in and out over at most these, and over less for a short one,
+        // so a quick dip is still a dip and not a lurch.
+        let easeIn = min(GameScene.slowMoIn, slow.length * 0.25)
+        let easeOut = min(GameScene.slowMoOut, slow.length * 0.55)
+        if into < easeIn {
+            let t = into / easeIn
             return 1 + (low - 1) * t * (2 - t)
         }
-        let outFrom = slow.length - GameScene.slowMoOut
+        let outFrom = slow.length - easeOut
         if into > outFrom {
-            let t = (into - outFrom) / GameScene.slowMoOut
+            let t = (into - outFrom) / easeOut
             return low + (1 - low) * t * t
         }
         return low
     }
 
     /// Slows the world, and leans the camera in, for `length` real seconds.
-    private func slowMotion(for length: TimeInterval) {
+    /// - Parameters:
+    ///   - floor: how slow it gets at its slowest.
+    ///   - lean: how far the camera leans in, as a share of its usual zoom.
+    private func slowMotion(for length: TimeInterval,
+                            floor: Double = GameScene.slowMoFloor,
+                            lean: CGFloat = 0.86) {
         guard momentsAllowed else { return }
-        slowMo = (lastUpdateTime, length)
+        // A deeper one already running is not cut short by a lighter one.
+        if let running = slowMo, lastUpdateTime - running.start < running.length,
+           floor >= running.floor {
+            return
+        }
+        slowMo = (lastUpdateTime, length, floor)
         let base = GridGeometry.zoom(for: size)
+        let settle = min(0.5, length * 0.45)
         cameraController.node.run(.sequence([
-            Motion.eased(.scale(to: base * 0.86, duration: 0.3), Motion.cubicOut),
-            .wait(forDuration: max(0, length - 0.8)),
-            Motion.eased(.scale(to: base, duration: 0.5), Motion.inOut)
+            Motion.eased(.scale(to: base * lean, duration: min(0.3, length * 0.3)), Motion.cubicOut),
+            .wait(forDuration: max(0, length - settle - min(0.3, length * 0.3))),
+            Motion.eased(.scale(to: base, duration: settle), Motion.inOut)
         ]), withKey: "cameraZoom")
     }
 
+    // MARK: - Your good moments (Nov 2026)
+
+    /// A quick punch rather than a slow moment, for a gear upgrade or a
+    /// power-up (Nov 2026). Heath, on half a second and more of slow motion
+    /// for each: "there might be too much slow motion with the upgrades and
+    /// power ups... make the slow motion animation faster, or change the type
+    /// of animation i still want it to feel impactful". So the clock only dips
+    /// - to about three quarters, for a third of a second - and the camera
+    /// punches in and springs back, which is where the impact comes from.
+    /// Taking a flag and losing yours keep their real slow motion.
+    ///
+    /// - Parameter strength: how far the camera punches in, as a share of
+    ///   its zoom.
+    private func momentPunch(_ strength: CGFloat) {
+        guard momentsAllowed else { return }
+        // Not over a deeper slow moment already running.
+        if let running = slowMo, lastUpdateTime - running.start < running.length,
+           running.floor < GameScene.punchFloor {
+            return
+        }
+        // No dip of the clock mid-fight (Nov 2026): Heath, "its weird to be in
+        // pvp, get an upgrade and it goes slow motion too". The camera punch
+        // alone, then.
+        if !inAFight {
+            slowMotion(for: GameScene.punchLength, floor: GameScene.punchFloor, lean: 1)
+        }
+        let base = GridGeometry.zoom(for: size)
+        cameraController.node.run(.sequence([
+            Motion.eased(.scale(to: base * (1 - strength), duration: 0.08), Motion.cubicOut),
+            Motion.eased(.scale(to: base, duration: 0.38)) { Motion.backOut($0, overshoot: 2) }
+        ]), withKey: "cameraZoom")
+    }
+
+    private static let punchLength: TimeInterval = 0.32
+    private static let punchFloor = 0.72
+
+    /// When you went out of the match for good, in frame time - see
+    /// downMoment and the step loop.
+    private var finalOutAt: TimeInterval?
+    /// Real seconds from going out to the results, and how slow it gets.
+    private static let finalOutHold: TimeInterval = GameConfig.Lives.outLinger
+    private static let finalOutFloor = 0.12
+
+    /// When you last landed a hit, for inAFight.
+    private var lastHitLanded: TimeInterval = -100
+
+    /// Hit lately, or hitting somebody lately.
+    private var inAFight: Bool {
+        guard let me = world.localPlayer else { return false }
+        return me.secondsSinceHit < GameConfig.AI.combatRecency
+            || lastUpdateTime - lastHitLanded < GameConfig.AI.combatRecency
+    }
+
+    /// The gear watched for a rung going up, and whether you were alive to see
+    /// it - so a respawn re-dressing you is not taken for an upgrade.
+    private var watchedHelmet: HelmetTier?
+    private var watchedBlaster: BlasterTier?
+    private var watchedAlive = false
+
+    /// A better helmet or blaster going on, however it got there - off the
+    /// ground, out of a chest, from the shop or from the bar. Short and gentle
+    /// for the everyday rungs, a little deeper for the rare ones, with a
+    /// cheer on your figure on top of ActorRenderer's own gear moment.
+    private func watchGear() {
+        guard let me = world.localPlayer else { return }
+        defer {
+            watchedHelmet = me.helmet
+            watchedBlaster = me.blaster
+            watchedAlive = me.isAlive
+        }
+        guard me.isAlive, watchedAlive,
+              let helmet = watchedHelmet, let blaster = watchedBlaster else { return }
+        let newHelmet = me.helmet > helmet
+        let newBlaster = me.blaster > blaster
+        guard newHelmet || newBlaster else { return }
+
+        // Nothing extra any more (Nov 2026): Heath, "im not sure about the
+        // zoom in animations when getting an upgrade. maybe there shouldnt be
+        // any slowmotion / special animation when getting a helmet / blaster
+        // upgrade". The camera punch and the cheer went; the gear's own moment
+        // on the figure (ActorRenderer.geared) is all there is. Kept as the
+        // one place to hang anything that comes back.
+    }
+
     // MARK: - Flag lost (Nov 2026)
+
     //
     // Heath: "The banner when your flag gets stolen needs to be more
     // impactful... it should slomo" and "There is also a glitch where the flag
@@ -2877,6 +3008,20 @@ final class GameScene: SKScene {
         // No freeze and no shake (Nov 2026): Heath, "remember no stutter /
         // slow motion for eliminations". The flash, the words and the edge
         // carry it, and the game never hitches.
+        //
+        // A slow moment as you went down was tried and taken out again
+        // (Nov 2026): Heath, "maybe no slow motion when eliminated". The one
+        // as you respawn stays - see updateDownEdge.
+        //
+        // Except the last one (Nov 2026): Heath, "a final elimination should
+        // go into complete slow motion after a flag before it fades to the
+        // game over screen". Out of lives, the world sinks to a crawl and
+        // stays there, and the results rise over it finalOutHold later - a
+        // real-time wait, since the world's own clock is barely moving.
+        if world.isKnockedOut(me.team) {
+            finalOutAt = lastUpdateTime
+            slowMotion(for: GameScene.finalOutHold + 2, floor: GameScene.finalOutFloor, lean: 0.84)
+        }
 
         hitFlash.size = size
         hitFlash.removeAllActions()
@@ -2957,7 +3102,11 @@ final class GameScene: SKScene {
             control.run(Motion.eased(.fadeAlpha(to: controlsAlpha, duration: 0.3), Motion.cubicOut),
                         withKey: "downFade")
         }
-        if state == 0 { eliminated.dismiss(animated: true) }
+        if state == 0 {
+            eliminated.dismiss(animated: true)
+            // Back in: a short, gentle slow moment as you drop in (Nov 2026).
+            slowMotion(for: 0.6, floor: 0.55, lean: 0.92)
+        }
     }
 
     /// Puts the controls away and brings the table up.
