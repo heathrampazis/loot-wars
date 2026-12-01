@@ -102,6 +102,157 @@ enum PlayerArt {
         return made
     }
 
+    // MARK: - Skins (Dec 2026)
+
+    /// The canvas a skin's head extras are drawn on, in the figure's own canvas
+    /// pixels (y down): wider than the body and reaching above it, so ears,
+    /// antennae, horns and gills have room. Skin<Name>Back and Skin<Name>Front
+    /// are both this size; the body art is the figure's canvas, as Classic is.
+    static let headCanvas = CGRect(x: -70, y: -110, width: 432, height: 420)
+
+    private static var skinTextures: [String: SKTexture] = [:]
+
+    private static func skinAsset(_ name: String) -> SKTexture {
+        if let made = skinTextures[name] { return made }
+        let made = SKTexture(imageNamed: name)
+        made.usesMipmaps = true
+        skinTextures[name] = made
+        return made
+    }
+
+    /// The body, painted. Classic is the one drawn above.
+    static func bodyTexture(for skin: Skin) -> SKTexture {
+        guard let name = skin.assetName else { return body }
+        return skinAsset(name)
+    }
+
+    /// What sits behind the head - ears, antennae, a stem - or nil.
+    static func backTexture(for skin: Skin) -> SKTexture? {
+        guard skin.hasBack, let name = skin.assetName else { return nil }
+        return skinAsset(name + "Back")
+    }
+
+    /// What sits in front of it - the cactus flower - or nil.
+    static func frontTexture(for skin: Skin) -> SKTexture? {
+        guard skin.hasFront, let name = skin.assetName else { return nil }
+        return skinAsset(name + "Front")
+    }
+
+    /// Where a skin's eyes go, across the canvas, and how big. Two as always,
+    /// except the alien's one big one (Heath: "make the alien 1 eye").
+    static func eyes(for skin: Skin) -> [(x: CGFloat, diameter: CGFloat)] {
+        skin == .alien ? [(x: 160, diameter: 92)] : eyeXs.map { (x: $0, diameter: eyeDiameter) }
+    }
+
+    /// The colour an angry lid is painted, which is the body's own so it reads
+    /// as a brow drawn down rather than as a patch.
+    static func lidColour(for skin: Skin) -> UIColor {
+        UIColor(red: 0x3A / 255, green: 0x96 / 255, blue: 0x60 / 255, alpha: 1)
+    }
+
+    /// The side of an angry lid's square texture: the eye with room round it
+    /// for the brow to run a little past the white.
+    static let lidSide: CGFloat = eyeDiameter + 24
+
+    private static var lids: [String: SKTexture] = [:]
+
+    /// An angry lid (Dec 2026): the top of the eye covered in the body's colour
+    /// down to a slanting edge, low at the inner corner - the side towards the
+    /// other eye - and high at the outer, so the pair scowls. No brow line on
+    /// it (Heath: "make the dinos eyes not have the black eye brow line"). Sits
+    /// over the white and the pupil, inside the eye's own node, so it blinks
+    /// and turns with it.
+    static func angryLid(for skin: Skin, innerOnRight: Bool) -> SKTexture {
+        let key = skin.rawValue + (innerOnRight ? "R" : "L")
+        if let made = lids[key] { return made }
+
+        let side = lidSide
+        let centre = side / 2
+        let radius = eyeDiameter / 2
+        let outerY = centre - radius * 0.55
+        let innerY = centre - radius * 0.02
+        let leftY = innerOnRight ? outerY : innerY
+        let rightY = innerOnRight ? innerY : outerY
+        let left = centre - radius - 4
+        let right = centre + radius + 4
+
+        let made = draw(CGSize(width: side, height: side)) { context in
+            // Images run top-down: the lid is everything above the brow line,
+            // kept to the eye so it never paints over the body's pattern.
+            context.cgContext.saveGState()
+            UIBezierPath(ovalIn: CGRect(x: centre - radius - 2, y: centre - radius - 2,
+                                        width: (radius + 2) * 2, height: (radius + 2) * 2)).addClip()
+            let lid = UIBezierPath()
+            lid.move(to: CGPoint(x: left, y: centre - radius - 6))
+            lid.addLine(to: CGPoint(x: right, y: centre - radius - 6))
+            lid.addLine(to: CGPoint(x: right, y: rightY))
+            lid.addLine(to: CGPoint(x: left, y: leftY))
+            lid.close()
+            lidColour(for: skin).setFill()
+            lid.fill()
+            context.cgContext.restoreGState()
+        }
+        lids[key] = made
+        return made
+    }
+
+    /// A still figure in a skin, for the menu and the results: body, head
+    /// extras and open eyes, no helmet. `height` is the body's, in points, and
+    /// the node is centred on the body.
+    static func preview(of skin: Skin, height: CGFloat) -> SKNode {
+        let root = SKNode()
+        let k = height / canvas.height
+
+        /// A canvas point (y down) as a position from the body's middle.
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: (x - canvas.width / 2) * k, y: (canvas.height / 2 - y) * k)
+        }
+
+        let body = SKSpriteNode(texture: bodyTexture(for: skin),
+                                size: CGSize(width: canvas.width * k, height: height))
+        root.addChild(body)
+
+        let headSize = CGSize(width: headCanvas.width * k, height: headCanvas.height * k)
+        if let back = backTexture(for: skin) {
+            let layer = SKSpriteNode(texture: back, size: headSize)
+            layer.position = at(headCanvas.midX, headCanvas.midY)
+            layer.zPosition = -0.01
+            root.addChild(layer)
+        }
+        if let front = frontTexture(for: skin) {
+            let layer = SKSpriteNode(texture: front, size: headSize)
+            layer.position = at(headCanvas.midX, headCanvas.midY)
+            layer.zPosition = 0.01
+            root.addChild(layer)
+        }
+
+        for (index, eye) in eyes(for: skin).enumerated() {
+            let s = eye.diameter / eyeDiameter
+            let white = SKSpriteNode(texture: eyeWhite,
+                                     size: CGSize(width: (eyeDiameter + 4) * s * k,
+                                                  height: (eyeDiameter + 4) * s * k))
+            white.position = at(eye.x, eyeYBare)
+            white.zPosition = 0.02
+            root.addChild(white)
+
+            let pupil = SKSpriteNode(texture: self.pupil,
+                                     size: CGSize(width: (pupilDiameter + 4) * s * k,
+                                                  height: (pupilDiameter + 4) * s * k))
+            pupil.position = at(eye.x + pupilRest * s, eyeYBare)
+            pupil.zPosition = 0.03
+            root.addChild(pupil)
+
+            if skin.angryEyes {
+                let lid = SKSpriteNode(texture: angryLid(for: skin, innerOnRight: index == 0),
+                                       size: CGSize(width: lidSide * s * k, height: lidSide * s * k))
+                lid.position = at(eye.x, eyeYBare)
+                lid.zPosition = 0.04
+                root.addChild(lid)
+            }
+        }
+        return root
+    }
+
     static let eyeWhite: SKTexture = disc(diameter: eyeDiameter, colour: .white)
     static let pupil: SKTexture = disc(diameter: pupilDiameter, colour: .black)
 
@@ -160,11 +311,20 @@ final class PlayerFigure {
     static let helmetName = "helmet"
 
     let helmet = SKSpriteNode()
+    /// What the figure is wearing (Dec 2026) - see Skin.
+    let skin: Skin
+    /// The skin's ears, antennae and the like, behind and in front of the head.
+    /// Hidden under a helmet - Heath chose "hide under helmet".
+    private(set) var headLayers: [SKSpriteNode] = []
     private let eyeLine = SKNode()
     private var eyes: [SKNode] = []
     private var pupils: [SKSpriteNode] = []
     private var whites: [SKSpriteNode] = []
     private var happies: [SKSpriteNode] = []
+    /// Punk's angry lids, if any - put away while the eyes are happy.
+    private var lids: [SKSpriteNode] = []
+    /// Each eye's size against the usual one: 1, except the alien's big eye.
+    private var eyeScales: [CGFloat] = []
 
     private let kx: CGFloat
     private let ky: CGFloat
@@ -177,43 +337,72 @@ final class PlayerFigure {
     /// Where the pupils are now, in canvas pixels from the middle of the eye.
     private var gaze = CGPoint(x: PlayerArt.pupilRest, y: 0)
 
-    init(on sprite: SKSpriteNode) {
+    init(on sprite: SKSpriteNode, skin: Skin = .classic) {
         kx = sprite.size.width / PlayerArt.canvas.width
         ky = sprite.size.height / PlayerArt.canvas.height
-        sprite.texture = PlayerArt.body
+        self.skin = skin
+        sprite.texture = PlayerArt.bodyTexture(for: skin)
 
         sprite.addChild(eyeLine)
         eyeLine.zPosition = 0.01
 
-        for x in PlayerArt.eyeXs {
+        for (index, spec) in PlayerArt.eyes(for: skin).enumerated() {
+            let s = spec.diameter / PlayerArt.eyeDiameter
             let eye = SKNode()
-            eye.position = CGPoint(x: (x - PlayerArt.canvas.width / 2) * kx, y: 0)
+            eye.position = CGPoint(x: (spec.x - PlayerArt.canvas.width / 2) * kx, y: 0)
             eyeLine.addChild(eye)
 
             let white = SKSpriteNode(texture: PlayerArt.eyeWhite,
-                                     size: CGSize(width: (PlayerArt.eyeDiameter + 4) * kx,
-                                                  height: (PlayerArt.eyeDiameter + 4) * ky))
+                                     size: CGSize(width: (PlayerArt.eyeDiameter + 4) * s * kx,
+                                                  height: (PlayerArt.eyeDiameter + 4) * s * ky))
             eye.addChild(white)
 
             let pupil = SKSpriteNode(texture: PlayerArt.pupil,
-                                     size: CGSize(width: (PlayerArt.pupilDiameter + 4) * kx,
-                                                  height: (PlayerArt.pupilDiameter + 4) * ky))
+                                     size: CGSize(width: (PlayerArt.pupilDiameter + 4) * s * kx,
+                                                  height: (PlayerArt.pupilDiameter + 4) * s * ky))
             pupil.zPosition = 0.001
             eye.addChild(pupil)
 
             let happy = SKSpriteNode(texture: PlayerArt.happyEye,
-                                     size: CGSize(width: (PlayerArt.eyeDiameter + 4) * kx,
-                                                  height: (PlayerArt.eyeDiameter + 4) * ky))
+                                     size: CGSize(width: (PlayerArt.eyeDiameter + 4) * s * kx,
+                                                  height: (PlayerArt.eyeDiameter + 4) * s * ky))
             happy.zPosition = 0.002
             happy.isHidden = true
             eye.addChild(happy)
+
+            if skin.angryEyes {
+                let lid = SKSpriteNode(texture: PlayerArt.angryLid(for: skin, innerOnRight: index == 0),
+                                       size: CGSize(width: PlayerArt.lidSide * s * kx,
+                                                    height: PlayerArt.lidSide * s * ky))
+                lid.zPosition = 0.0015
+                eye.addChild(lid)
+                lids.append(lid)
+            }
 
             eyes.append(eye)
             pupils.append(pupil)
             whites.append(white)
             happies.append(happy)
+            eyeScales.append(s)
         }
         placePupils()
+
+        // The skin's extras, on their own wider canvas - see PlayerArt.headCanvas.
+        // The back sits just under the body, so the body's outline runs across
+        // the roots of the ears the way it does in the art.
+        let head = PlayerArt.headCanvas
+        let headSize = CGSize(width: head.width * kx, height: head.height * ky)
+        let headCentre = CGPoint(x: (head.midX - PlayerArt.canvas.width / 2) * kx,
+                                 y: (PlayerArt.canvas.height - head.midY) * ky)
+        let extras: [(SKTexture?, CGFloat)] = [(PlayerArt.backTexture(for: skin), -0.01),
+                                               (PlayerArt.frontTexture(for: skin), 0.005)]
+        for case let (texture?, z) in extras {
+            let layer = SKSpriteNode(texture: texture, size: headSize)
+            layer.position = headCentre
+            layer.zPosition = z
+            sprite.addChild(layer)
+            headLayers.append(layer)
+        }
 
         helmet.name = PlayerFigure.helmetName
         // Pinned at the middle of the brim, so any tilt pivots there and the
@@ -244,6 +433,8 @@ final class PlayerFigure {
         helmet.setScale(1)
         helmet.alpha = 1
         helmet.colorBlendFactor = 0
+        // Ears and antennae go under a helmet, and come back without one.
+        for layer in headLayers { layer.isHidden = tier != .none }
 
         // The eyes sit a little lower under a brim, as they do in the art.
         let y = tier == .none ? PlayerArt.eyeYBare : PlayerArt.eyeYHelmet
@@ -271,8 +462,8 @@ final class PlayerFigure {
     }
 
     private func placePupils() {
-        for pupil in pupils {
-            pupil.position = CGPoint(x: gaze.x * kx, y: gaze.y * ky)
+        for (pupil, s) in zip(pupils, eyeScales) {
+            pupil.position = CGPoint(x: gaze.x * kx * s, y: gaze.y * ky * s)
         }
     }
 
@@ -337,6 +528,7 @@ final class PlayerFigure {
             guard let self else { return }
             for white in self.whites { white.isHidden = true }
             for pupil in self.pupils { pupil.isHidden = true }
+            for lid in self.lids { lid.isHidden = true }
             for happy in self.happies {
                 happy.isHidden = false
                 happy.removeAllActions()
@@ -349,6 +541,7 @@ final class PlayerFigure {
             guard let self else { return }
             for white in self.whites { white.isHidden = false }
             for pupil in self.pupils { pupil.isHidden = false }
+            for lid in self.lids { lid.isHidden = false }
             for happy in self.happies { happy.isHidden = true }
             self.startBlinking()
         }
@@ -363,6 +556,7 @@ final class PlayerFigure {
         eyeLine.yScale = 1
         for white in whites { white.isHidden = true }
         for pupil in pupils { pupil.isHidden = true }
+        for lid in lids { lid.isHidden = true }
         for happy in happies {
             happy.isHidden = false
             happy.removeAllActions()
@@ -377,6 +571,7 @@ final class PlayerFigure {
     func unbeam() {
         for white in whites { white.isHidden = false }
         for pupil in pupils { pupil.isHidden = false }
+        for lid in lids { lid.isHidden = false }
         for happy in happies { happy.isHidden = true }
         startBlinking()
     }
