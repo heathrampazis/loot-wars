@@ -109,6 +109,7 @@ final class MenuScene: SKScene {
     private let wordmark = SKNode()
     private var playButton: MenuButtonNode?
     private var infoButton: MenuButtonNode?
+    private var skinsButton: MenuButtonNode?
     private var settingsButton: MenuButtonNode?
 
     /// Your nickname, above Play. The box is drawn in SpriteKit; the words in it
@@ -136,6 +137,8 @@ final class MenuScene: SKScene {
     /// Settings redraws it.
     private var badgeDevMode = false
     private let roadmap = RoadmapSheetContent()
+    /// The skins picker, behind the Skins button (Dec 2026).
+    private let skins = SkinsSheetContent()
     private let featureDetail = FeatureDetailContent()
 
     /// Set once the scene has handed the game over, so a second tap on a button
@@ -336,7 +339,6 @@ final class MenuScene: SKScene {
         buildButtons(centredOn: CGPoint(x: middle.x, y: middle.y - unit * 0.03),
                      playSize: CGSize(width: playWidth, height: unit * 0.27),
                      squareSide: squareSide,
-                     squareOffset: unit * 0.144,
                      squareRowY: middle.y - unit * 0.33)
 
         buildRecord()
@@ -437,9 +439,8 @@ final class MenuScene: SKScene {
     private func buildButtons(centredOn playCentre: CGPoint,
                               playSize: CGSize,
                               squareSide: CGFloat,
-                              squareOffset: CGFloat,
                               squareRowY: CGFloat) {
-        for old in [playButton, infoButton, settingsButton] { old?.removeFromParent() }
+        for old in [playButton, infoButton, skinsButton, settingsButton] { old?.removeFromParent() }
 
         let play = MenuButtonNode(play: playSize.width, height: playSize.height,
                                   tone: RenderPalette.menuPlay)
@@ -450,27 +451,37 @@ final class MenuScene: SKScene {
 
         let info = MenuButtonNode(glyph: Glyphs.info, side: squareSide,
                                   tone: RenderPalette.menuInfo)
+        // Yellow rather than its old orange (Dec 2026), Heath: "the settings
+        // button should be more yellow" - the menu's yellow, so the row reads
+        // blue, red, yellow.
         let settings = MenuButtonNode(glyph: Glyphs.gear, side: squareSide,
-                                      tone: RenderPalette.menuSettings)
+                                      tone: RenderPalette.menuCaution)
+        let skins = MenuButtonNode(glyph: Glyphs.skin, side: squareSide,
+                                   tone: RenderPalette.menuSkins)
 
-        // Either side of the middle, on one line: the same kind of thing, so the
-        // same size - ranking them against each other would be a third level of
-        // hierarchy on a screen that needs two.
-        info.position = CGPoint(x: playCentre.x - squareOffset, y: squareRowY)
-        settings.position = CGPoint(x: playCentre.x + squareOffset, y: squareRowY)
+        // In a row under Play, Skins in the middle (Dec 2026): the same kind of
+        // thing, so the same size - ranking them against each other would be a
+        // third level of hierarchy on a screen that needs two. Three squares
+        // fit in Play's width with a small gap between each.
+        let spread = squareSide + (playSize.width - squareSide * 3) / 2
+        info.position = CGPoint(x: playCentre.x - spread, y: squareRowY)
+        skins.position = CGPoint(x: playCentre.x, y: squareRowY)
+        settings.position = CGPoint(x: playCentre.x + spread, y: squareRowY)
 
-        for button in [info, settings] {
+        for button in [info, skins, settings] {
             button.zPosition = 10
             addChild(button)
         }
 
         // The entrance (Nov 2026 polish pass): one after another, after the
-        // logo - Play pops up, then the two squares, left then right.
+        // logo - Play pops up, then the squares, left to right.
         Motion.popIn(play, delay: 0.2, from: 0.55)
         Motion.popIn(info, delay: 0.3, from: 0.4)
+        Motion.popIn(skins, delay: 0.33, from: 0.4)
         Motion.popIn(settings, delay: 0.36, from: 0.4)
 
         infoButton = info
+        skinsButton = skins
         settingsButton = settings
 
         // Offset from the wordmark's float, so the two never nod together. Two
@@ -622,7 +633,7 @@ final class MenuScene: SKScene {
         // The three big buttons go down under the finger and act when it
         // lifts (Nov 2026 polish pass) - see MenuButtonNode.pressDown. The
         // click is on the way down, where the finger is.
-        for button in [playButton, infoButton, settingsButton].compactMap({ $0 }) {
+        for button in [playButton, infoButton, skinsButton, settingsButton].compactMap({ $0 }) {
             let local = CGPoint(x: point.x - button.position.x, y: point.y - button.position.y)
             guard button.contains(localPoint: local) else { continue }
             SoundPlayer.shared.play(button === playButton ? .play : .select)
@@ -643,7 +654,7 @@ final class MenuScene: SKScene {
             starting = true
             // Everything else stands down while Play springs back, then the
             // map fades in.
-            let leaving: [SKNode?] = [wordmark, nameField, infoButton, settingsButton,
+            let leaving: [SKNode?] = [wordmark, nameField, infoButton, skinsButton, settingsButton,
                                       badgeHolder, childNode(withName: "record")]
             for (index, node) in leaving.compactMap({ $0 }).enumerated() {
                 Motion.exit(node, delay: Double(index) * 0.02)
@@ -681,6 +692,11 @@ final class MenuScene: SKScene {
             button.release { [weak self] in
                 guard let self else { return }
                 self.sheet.open(title: "HOW TO PLAY", content: self.howToPlay, on: self.uiSize)
+            }
+        } else if button === skinsButton {
+            button.release { [weak self] in
+                guard let self else { return }
+                self.sheet.open(title: "SKINS", content: self.skins, on: self.uiSize)
             }
         } else if button === settingsButton {
             button.release { [weak self] in

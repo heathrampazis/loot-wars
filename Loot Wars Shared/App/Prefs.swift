@@ -43,6 +43,7 @@ enum Prefs {
         static let playerName = "playerName"
         static let recentBotNames = "recentBotNames"
         static let reviewAskedVersion = "reviewAskedVersion"
+        static let skin = "skin"
     }
 
     /// Bumped whenever a lesson CHANGES, which wipes every "you have seen this"
@@ -170,6 +171,13 @@ enum Prefs {
     static var recentBotNames: [String] {
         get { store.stringArray(forKey: Key.recentBotNames) ?? [] }
         set { store.set(Array(newValue.prefix(14)), forKey: Key.recentBotNames) }
+    }
+
+    /// The skin you picked in the menu (Dec 2026). Whether you still have it
+    /// is Skin.equipped's business - this is only what was chosen.
+    static var skin: Skin {
+        get { Skin(rawValue: store.string(forKey: Key.skin) ?? "") ?? .classic }
+        set { store.set(newValue.rawValue, forKey: Key.skin) }
     }
 
     static var playerName: String {

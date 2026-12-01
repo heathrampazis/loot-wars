@@ -74,6 +74,11 @@ enum RenderPalette {
                                       edge: rgb(0xD4, 0x95, 0x2A))
     static let menuDanger = MenuTone(face: rgb(0xE5, 0x4B, 0x5A),
                                      edge: rgb(0xBF, 0x3A, 0x48))
+    /// The Skins button (Dec 2026), between Info and Settings: the game's own
+    /// red, the one on the close buttons, Quit and Hardcore - see menuDanger.
+    /// Pink, then yellow, then a brighter red came first; Heath wanted it
+    /// "more like the reds used in the game".
+    static let menuSkins = menuDanger
     /// The profile banner, bottom left.
     static let menuProfile = MenuTone(face: rgb(0x9B, 0x6B, 0xFF),
                                       edge: rgb(0x7A, 0x4F, 0xD9))

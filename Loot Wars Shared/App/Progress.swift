@@ -24,6 +24,8 @@ enum Progress {
         let multiplier: Double
         /// Features that unlocked during this match's level-ups, in roadmap order.
         let unlocked: [Feature]
+        /// Skins that unlocked during this match's level-ups, in level order.
+        let skins: [Skin]
 
         var xpAfter: Int { xpBefore + gained }
         var levelBefore: Int { Roadmap.level(forXP: xpBefore).level }
@@ -70,7 +72,10 @@ enum Progress {
             .filter { $0.level > oldLevel && $0.level <= newLevel }
             .map { $0.feature }
 
+        let skins = Skin.unlocked(after: oldLevel, upTo: newLevel)
+
         Prefs.totalXP = max(before, before + gained)
-        return Award(xpBefore: before, gained: gained, multiplier: multiplier, unlocked: unlocked)
+        return Award(xpBefore: before, gained: gained, multiplier: multiplier,
+                     unlocked: unlocked, skins: skins)
     }
 }

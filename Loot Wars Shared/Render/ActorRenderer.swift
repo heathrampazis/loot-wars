@@ -24,6 +24,19 @@ final class ActorRenderer {
     // Team rings live on the ground, separate from the figures, so walls and trees cover them.
     let groundNode = SKNode()
 
+    /// What the bots wear this match (Dec 2026): every skin, dealt out in a
+    /// fresh random order each time, so a lobby is a mix and two bots rarely
+    /// match. Only a look - the team is the ring under the feet - so it is
+    /// picked here rather than in the simulation, and a bot keeps its skin
+    /// for the whole match. You wear yours - see Skin.equipped.
+    private let botSkins: [Skin] = Skin.allCases.shuffled()
+
+    private func skin(for actor: Actor, in world: World) -> Skin {
+        actor.id == world.localPlayerID
+            ? Skin.equipped
+            : botSkins[actor.id.raw % botSkins.count]
+    }
+
     // Above the claim tint and wall plan, below grass tufts, trees, crates and walls.
     private static let ringZ: CGFloat = 1.5
 
@@ -237,7 +250,7 @@ final class ActorRenderer {
 
     func sync(with world: World, dt: TimeInterval, heardFrom ears: Vec2? = nil) {
         for (id, actor) in world.actors {
-            let nodes = nodesByActor[id] ?? makeNodes(for: actor)
+            let nodes = nodesByActor[id] ?? makeNodes(for: actor, skin: skin(for: actor, in: world))
 
             // Where it was drawn last frame, before this one moves it. An
             // eliminated actor is taken straight home by the world, so this is
@@ -546,7 +559,7 @@ final class ActorRenderer {
 
     // MARK: - Building
 
-    private func makeNodes(for actor: Actor) -> ActorNodes {
+    private func makeNodes(for actor: Actor, skin: Skin = .classic) -> ActorNodes {
         // The sprite is drawn at exactly the hitbox's dimensions, so "the hitbox
         // covers the sprite" is true by construction rather than by two numbers
         // happening to agree.
@@ -608,7 +621,7 @@ final class ActorRenderer {
                                goalLabel: goalLabel)
 
         if PlayerArt.enabled {
-            nodes.parts = PlayerFigure(on: sprite)
+            nodes.parts = PlayerFigure(on: sprite, skin: skin)
         }
 
         // root -> body -> figure -> sprite, and each layer owns exactly one kind
@@ -914,6 +927,14 @@ final class ActorRenderer {
             .colorize(with: .black, colorBlendFactor: 0.35, duration: 0.04),
             .colorize(withColorBlendFactor: 0, duration: 0.16)
         ]), withKey: "hit")
+        // A skin's ears and antennae darken with the body they are part of.
+        for layer in nodes.parts?.headLayers ?? [] {
+            layer.removeAction(forKey: "hit")
+            layer.run(.sequence([
+                .colorize(with: .black, colorBlendFactor: 0.35, duration: 0.04),
+                .colorize(withColorBlendFactor: 0, duration: 0.16)
+            ]), withKey: "hit")
+        }
 
         // The y is in here because the charge lifts the figure off its feet and
         // shares this key: being shot halfway through one would otherwise cut the

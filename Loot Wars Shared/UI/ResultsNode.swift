@@ -508,8 +508,8 @@ final class ResultsNode: SKNode {
             }
         }
 
-        if !award.unlocked.isEmpty {
-            steps.append(.run { [weak self] in self?.showUnlocks(award.unlocked) })
+        if !award.unlocked.isEmpty || !award.skins.isEmpty {
+            steps.append(.run { [weak self] in self?.showUnlocks(award.unlocked, skins: award.skins) })
         }
 
         run(.sequence(steps), withKey: "level")
@@ -523,13 +523,13 @@ final class ResultsNode: SKNode {
     }
 
     /// NEW UNLOCK, beside the results: each feature this match unlocked, with its
-    /// art and what it does. Pops in, and stays.
-    private func showUnlocks(_ features: [Feature]) {
+    /// art and what it does, then any new skins (Dec 2026). Pops in, and stays.
+    private func showUnlocks(_ features: [Feature], skins: [Skin] = []) {
         unlockCard.removeAllChildren()
 
         let width: CGFloat = 150
         let rowHeight: CGFloat = 92
-        let height = 36 + rowHeight * CGFloat(features.count)
+        let height = 36 + rowHeight * CGFloat(features.count + skins.count)
 
         let plate = SKShapeNode(path: CGPath(
             roundedRect: CGRect(x: -width / 2, y: -height / 2, width: width, height: height),
@@ -569,6 +569,29 @@ final class ResultsNode: SKNode {
 
             let blurb = SKLabelNode()
             blurb.attributedText = ResultsNode.ink(feature.blurb, size: 11, weight: .semibold, faint: true)
+            blurb.verticalAlignmentMode = .center
+            blurb.position = CGPoint(x: 0, y: y - 36)
+            blurb.zPosition = 1
+            unlockCard.addChild(blurb)
+        }
+
+        for (index, skin) in skins.enumerated() {
+            let y = height / 2 - 36 - rowHeight * (CGFloat(features.count + index) + 0.5)
+
+            let art = PlayerArt.preview(of: skin, height: 50)
+            art.position = CGPoint(x: 0, y: y + 14)
+            art.zPosition = 1
+            unlockCard.addChild(art)
+
+            let name = SKLabelNode()
+            name.attributedText = ResultsNode.ink(skin.title, size: 13, weight: .heavy)
+            name.verticalAlignmentMode = .center
+            name.position = CGPoint(x: 0, y: y - 20)
+            name.zPosition = 1
+            unlockCard.addChild(name)
+
+            let blurb = SKLabelNode()
+            blurb.attributedText = ResultsNode.ink("New skin", size: 11, weight: .semibold, faint: true)
             blurb.verticalAlignmentMode = .center
             blurb.position = CGPoint(x: 0, y: y - 36)
             blurb.zPosition = 1

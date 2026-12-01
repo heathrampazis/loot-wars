@@ -35,6 +35,47 @@ enum Glyphs {
     /// A head and shoulders - the profile corner on the title screen.
     static let profile: SKTexture = makeProfile()
 
+    /// The figure itself - a round-topped body with two eyes punched out - for
+    /// the menu's Skins button (Dec 2026).
+    static let skin: SKTexture = makeSkin()
+
+    private static func makeSkin() -> SKTexture {
+        let side: CGFloat = 128
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+
+        let image = UIGraphicsImageRenderer(
+            size: CGSize(width: side, height: side),
+            format: format
+        ).image { context in
+            SKColor.white.setFill()
+
+            // The body: a dome on straight sides. Images run top-down.
+            let left = side * 0.27
+            let right = side * 0.73
+            let radius = (right - left) / 2
+            let domeY = side * 0.1 + radius
+            let body = UIBezierPath()
+            body.move(to: CGPoint(x: left, y: side * 0.92))
+            body.addLine(to: CGPoint(x: left, y: domeY))
+            body.addArc(withCenter: CGPoint(x: side / 2, y: domeY), radius: radius,
+                        startAngle: .pi, endAngle: 0, clockwise: true)
+            body.addLine(to: CGPoint(x: right, y: side * 0.92))
+            body.close()
+            body.fill()
+
+            // Two eyes, cut out of it.
+            context.cgContext.setBlendMode(.clear)
+            let eye = side * 0.13
+            for x in [side * 0.42, side * 0.62] {
+                UIBezierPath(ovalIn: CGRect(x: x - eye / 2, y: side * 0.33 - eye / 2,
+                                            width: eye, height: eye)).fill()
+            }
+        }
+
+        return SKTexture(image: image)
+    }
+
     /// A small flag on a pole, white so it can be tinted - the leaderboard's
     /// "flag still standing" mark (Nov 2026).
     static let flag: SKTexture = makeFlag()
