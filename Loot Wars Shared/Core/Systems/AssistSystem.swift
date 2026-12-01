@@ -20,7 +20,8 @@
 //  - A shot fired roughly at somebody is bent onto them (aim assist).
 //  - A heal you are carrying is used when your health drops low. Never bought
 //    for you: spending tokens is your call (Oct 2026).
-//  - A power-up you are carrying switches on when a fight starts.
+//  - A power-up you are carrying switches on when it is needed in a fight -
+//    see bestPerk for which, and when.
 //
 //  Actor.assisted only says whether this actor is a player the help is for
 //  (the How to Play puppets are not); how much help comes from the difficulty.
@@ -94,11 +95,14 @@ enum AssistSystem {
                                                      : GameConfig.Assist.buildGap
             }
 
-            // Power-ups: switched on when a fight starts - you were just hit, or
-            // you are shooting at somebody - and only when none is running.
-            let inFight = lockedOn || actor.secondsSinceHit < GameConfig.Assist.perkHitWithin
-            if actor.assisted, level.assistPerks, inFight, actor.perk == nil,
-               let slot = bestPerk(for: actor, healBelow: level.assistHealBelow ?? 0) {
+            // Power-ups: only when one is actually called for, and only when
+            // none is running - see bestPerk. A fight means a fight with a
+            // PERSON: you were shot or bombed by one, or you are shooting at
+            // one. A trap or a cloud of gas is not a fight (Dec 2026).
+            let inFight = lockedOn || actor.secondsSincePvP < GameConfig.Assist.perkFightWithin
+            if actor.assisted, level.assistPerks, actor.perk == nil,
+               let slot = bestPerk(for: actor, inFight: inFight,
+                                   healBelow: level.assistHealBelow ?? 0, in: world) {
                 added.append(.useItem(slot: slot))
             }
 
@@ -153,17 +157,44 @@ enum AssistSystem {
 
     // MARK: - Power-ups
 
-    /// The power-up worth switching on, or nil. Low on health, the ones that
-    /// keep you alive come first; otherwise the ones that win the fight. Health
-    /// back is never used near full health, where it would be wasted.
-    private static func bestPerk(for actor: Actor, healBelow: Double) -> Int? {
+    /// The power-up worth switching on for you, or nil (Dec 2026). Heath:
+    /// "power ups are automatically being used when they don't need to... Otherwise
+    /// power ups just get wasted." So each has its own moment, and outside it
+    /// nothing goes on by itself:
+    ///
+    /// - Invisibility: never. Hiding is a choice you make.
+    /// - Strength and resistance: in a fight.
+    /// - Regeneration and the disco ball: low on health in a fight - or low
+    ///   with no heal in the bag, the one time a slow top-up is the best there
+    ///   is. Hurt by a trap or gas with heals on hand, the heals do the job.
+    /// - Speed: getting away - low on health, just out of a fight, and moving
+    ///   away from whoever it was with.
+    ///
+    /// Low on health, what keeps you alive comes first; otherwise what wins
+    /// the fight.
+    private static func bestPerk(for actor: Actor, inFight: Bool,
+                                 healBelow: Double, in world: World) -> Int? {
         let healthLeft = Double(actor.health) / Double(max(1, actor.maxHealth))
-        let order: [Perk] = healthLeft < healBelow
-            ? [.overdrive, .regeneration, .resistance, .invisibility, .strength, .speed]
-            : [.strength, .resistance, .overdrive, .speed, .regeneration, .invisibility]
+        let low = healthLeft < GameConfig.Assist.regenBelow
+        let noHeals = actor.inventory.totalHealing(of: actor.maxHealth) <= 0
+        let stranded = healthLeft < max(healBelow, GameConfig.Assist.strandedBelow) && noHeals
+        let fleeing = healthLeft < GameConfig.Assist.speedBelow
+            && actor.secondsSincePvP < GameConfig.Assist.fleeWithin
+            && runningAway(actor, in: world)
 
-        for perk in order {
-            if perk == .regeneration, healthLeft >= GameConfig.Assist.regenBelow { continue }
+        var wanted: [Perk]
+        if inFight {
+            wanted = low ? [.overdrive, .regeneration, .resistance, .strength]
+                         : [.strength, .resistance]
+        } else if stranded {
+            wanted = [.regeneration, .overdrive]
+        } else {
+            wanted = []
+        }
+        // Getting away, the legs come first.
+        if fleeing { wanted.insert(.speed, at: 0) }
+
+        for perk in wanted {
             for (index, slot) in actor.inventory.slots.enumerated() {
                 guard slot?.type.perk == perk,
                       ConsumableSystem.canUse(slot: index, actor: actor) else { continue }
@@ -171,6 +202,26 @@ enum AssistSystem {
             }
         }
         return nil
+    }
+
+    /// Moving away from the nearest enemy in blaster range - the input, not
+    /// the facing, since you can run one way and shoot the other.
+    private static func runningAway(_ actor: Actor, in world: World) -> Bool {
+        let input = actor.moveInput
+        guard input.length > 0.3 else { return false }
+        var nearest: (offset: Vec2, distance: Double)?
+        for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let enemy = world.actors[id], enemy.isAlive, enemy.team != actor.team else { continue }
+            let offset = actor.position - enemy.position
+            let distance = offset.length
+            guard distance <= GameConfig.Blaster.range * GameConfig.Assist.fleeRangeShare,
+                  distance < (nearest?.distance ?? .greatestFiniteMagnitude) else { continue }
+            nearest = (offset, distance)
+        }
+        guard let away = nearest, away.distance > 0.01 else { return false }
+        let heading = input.normalized()
+        let fromThem = away.offset.normalized()
+        return heading.x * fromThem.x + heading.y * fromThem.y > 0.3
     }
 
     // MARK: - Building

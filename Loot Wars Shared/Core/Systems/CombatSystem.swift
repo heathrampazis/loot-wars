@@ -17,6 +17,7 @@ enum CombatSystem {
         for id in Array(world.actors.keys) {
             guard var actor = world.actors[id] else { continue }
             actor.secondsSinceHit += dt
+            actor.secondsSincePvP += dt
             recover(&actor, in: world, dt: dt)
             world.actors[id] = actor
         }
@@ -66,7 +67,11 @@ enum CombatSystem {
     /// but tokens belong to a person - they are spent by somebody standing at a
     /// shop - so crediting a kill needs to name the individual. Both callers already
     /// carry their owner's id, so this cost nothing to tighten.
-    static func damage(_ id: ActorID, amount: Int, from attacker: ActorID?, in world: World) {
+    /// - Parameter pvp: a person did this to a person, by hand - a shot from a
+    ///   blaster or a thrown bomb. Not a turret, a trap or gas. Starts both
+    ///   sides' Actor.secondsSincePvP clocks.
+    static func damage(_ id: ActorID, amount: Int, from attacker: ActorID?,
+                       pvp: Bool = false, in world: World) {
         guard var actor = world.actors[id],
               actor.isAlive,
               actor.invulnerability <= 0 else { return }
@@ -106,6 +111,14 @@ enum CombatSystem {
             mind.suspectTimer = GameConfig.AI.suspectMemory
             mind.suspectRetarget = GameConfig.AI.suspectRetarget
             shooter.ai = mind
+            world.actors[attacker] = shooter
+        }
+
+        // A fight between two people, for whoever is keeping count of that.
+        if pvp, let attacker, attacker != id, var shooter = world.actors[attacker],
+           shooter.team != actor.team {
+            actor.secondsSincePvP = 0
+            shooter.secondsSincePvP = 0
             world.actors[attacker] = shooter
         }
 

@@ -66,7 +66,7 @@ enum ProjectileSystem {
                     world.tally(projectile.owner) { $0.shotsHit += 1 }
                 }
                 CombatSystem.damage(hit, amount: projectile.damage,
-                                    from: projectile.owner, in: world)
+                                    from: projectile.owner, pvp: !projectile.fromTurret, in: world)
                 continue
             }
 
