@@ -49,6 +49,13 @@ struct Actor {
     /// spawn does not count as having just been in a fight.
     var secondsSinceHit: Double = 999
 
+    /// How long since this actor last traded blows with another PERSON - shot
+    /// or bombed by an enemy, or shooting or bombing one (Dec 2026). Not
+    /// spikes, gas or a turret, which is the point: the player's power-ups
+    /// switch themselves on in a real fight, not for a step on a trap. See
+    /// AssistSystem.bestPerk.
+    var secondsSincePvP: Double = 999
+
     /// Seconds of spawn protection left.
     var invulnerability: Double = 0
 

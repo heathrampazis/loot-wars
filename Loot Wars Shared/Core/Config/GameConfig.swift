@@ -1174,11 +1174,24 @@ enum GameConfig {
         /// Seconds between two heals used for you.
         static let healGap: Double = 0.6
 
-        /// A power-up is switched on for you if you were hit this recently, in
-        /// seconds, or are shooting at somebody.
-        static let perkHitWithin: Double = 1.0
-        /// Health back is only switched on below this share of full health.
-        static let regenBelow: Double = 0.75
+        /// You count as in a fight - for switching a power-up on for you - if a
+        /// person shot or bombed you, or you them, this recently (Dec 2026:
+        /// people only - see Actor.secondsSincePvP - and 1 -> 2.5s, so a
+        /// fight is not over between two shots). Or if you are shooting at
+        /// somebody right now.
+        static let perkFightWithin: Double = 2.5
+        /// "Low on health" for regeneration and the disco ball: below this
+        /// share. 0.75 -> 0.5 (Dec 2026): they were going on for a scratch.
+        static let regenBelow: Double = 0.5
+        /// With no heals at all, regeneration or the disco ball go on below
+        /// this share even outside a fight - the only thing left to heal with.
+        static let strandedBelow: Double = 0.35
+        /// Speed goes on for you only when getting away: below this share of
+        /// health, within fleeWithin seconds of a fight, and moving away from
+        /// the nearest enemy within fleeRangeShare of blaster range.
+        static let speedBelow: Double = 0.45
+        static let fleeWithin: Double = 4
+        static let fleeRangeShare: Double = 1.3
 
         /// Building for you: a recommended wall tile this close to your feet, in
         /// tiles, goes up as you walk past it...

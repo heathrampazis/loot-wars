@@ -344,7 +344,7 @@ enum BombSystem {
                 : max(Double(GameConfig.Bomb.damage),
                       Double(actor.maxHealth) * GameConfig.Bomb.damageShare)
             let hurt = Int((full * share).rounded())
-            CombatSystem.damage(id, amount: max(1, hurt), from: bomb.owner, in: world)
+            CombatSystem.damage(id, amount: max(1, hurt), from: bomb.owner, pvp: true, in: world)
         }
 
         // Traps in the blast are cleared (Nov 2026) - see SpikeSystem.clear.
