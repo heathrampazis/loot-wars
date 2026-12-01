@@ -10,8 +10,9 @@
 //  results - because pausing is the moment the match stops and a menu starts.
 //
 //  Two choices and nothing else: carry on, or leave. Leaving ends the match
-//  where it stands with no XP, and the card says so, so nobody quits by
-//  accident thinking it saves anything.
+//  where it stands with no XP and as last place for your rank (Dec 2026, see
+//  Rank), and the card says so, so nobody quits by accident thinking it saves
+//  anything.
 //
 
 import SpriteKit
@@ -141,7 +142,7 @@ final class PauseMenuNode: SKNode {
         card.addChild(quit)
 
         let warning = SKLabelNode()
-        warning.attributedText = PauseMenuNode.ink("Quitting ends the match with no XP",
+        warning.attributedText = PauseMenuNode.ink("Quitting gives no XP and counts as last place",
                                                    size: 11, weight: .semibold, faint: true)
         warning.verticalAlignmentMode = .center
         warning.position = CGPoint(x: 0, y: top - 234)

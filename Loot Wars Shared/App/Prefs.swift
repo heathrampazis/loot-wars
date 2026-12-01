@@ -40,6 +40,9 @@ enum Prefs {
         static let totalXP = "totalXP"
         static let devMode = "devMode"
         static let difficulty = "difficulty"
+        static let rankPoints = "rankPoints"
+        static let rankScale = "rankScale"
+        static let rankMatchOpen = "rankMatchOpen"
         static let playerName = "playerName"
         static let recentBotNames = "recentBotNames"
         static let reviewAskedVersion = "reviewAskedVersion"
@@ -185,14 +188,69 @@ enum Prefs {
         set { store.set(PlayerNames.clean(newValue), forKey: Key.playerName) }
     }
 
-    /// How hard the bots play - see Difficulty. Hard, the game as tuned, until
-    /// somebody picks Easy in Settings.
-    static var difficulty: Difficulty {
+    /// The difficulty last picked in Settings, before ranks replaced that row
+    /// (Dec 2026). Read once, to start an existing player at the rank that
+    /// plays like it - see rankPoints. Nothing sets it any more.
+    private static var pickedDifficulty: Difficulty? {
+        guard store.object(forKey: Key.difficulty) != nil else { return nil }
+        return Difficulty(rawValue: store.integer(forKey: Key.difficulty))
+    }
+
+    /// How hard the bots play - your rank's difficulty now. See Rank.
+    static var difficulty: Difficulty { rank.difficulty }
+
+    /// Your rank points: one running total, which alone says your rank - see
+    /// Rank. Never below nought.
+    ///
+    /// A new player starts at Bronze, nought. Somebody who played before
+    /// ranks starts at the bottom of the rank that plays like the difficulty
+    /// they had picked - Hard was the default, so Gold for most. Worked out
+    /// on the first read and saved there and then, so the match counter
+    /// moving on afterwards cannot change the answer.
+    static var rankPoints: Int {
         get {
-            guard store.object(forKey: Key.difficulty) != nil else { return .hard }
-            return Difficulty(rawValue: store.integer(forKey: Key.difficulty)) ?? .hard
+            if store.object(forKey: Key.rankPoints) != nil {
+                var points = max(0, store.integer(forKey: Key.rankPoints))
+                // Saved when a rank was a different number of points wide
+                // (250 before Dec 2026): rescaled so you stay the same share
+                // of the way through the same rank.
+                let scale = store.object(forKey: Key.rankScale) != nil
+                    ? store.integer(forKey: Key.rankScale) : 250
+                if scale > 0, scale != Rank.pointsPerRank {
+                    points = Int((Double(points) * Double(Rank.pointsPerRank) / Double(scale)).rounded())
+                    store.set(points, forKey: Key.rankPoints)
+                    store.set(Rank.pointsPerRank, forKey: Key.rankScale)
+                }
+                return points
+            }
+            var start = Rank.bronze
+            if Prefs.matchesStarted > 0 {
+                switch pickedDifficulty ?? .hard {
+                case .easy:     start = .bronze
+                case .medium:   start = .silver
+                case .hard:     start = .gold
+                case .hardcore: start = .platinum
+                }
+            }
+            store.set(start.floor, forKey: Key.rankPoints)
+            store.set(Rank.pointsPerRank, forKey: Key.rankScale)
+            return start.floor
         }
-        set { store.set(newValue.rawValue, forKey: Key.difficulty) }
+        set {
+            store.set(max(0, newValue), forKey: Key.rankPoints)
+            store.set(Rank.pointsPerRank, forKey: Key.rankScale)
+        }
+    }
+
+    static var rank: Rank { Rank.rank(forPoints: rankPoints) }
+
+    /// A match that has started and not yet been settled for your rank. Set
+    /// as a match begins and cleared when it is settled, so a match walked out
+    /// of - quit, or the app closed - still counts, as last place. See
+    /// Progress.settleRank.
+    static var rankMatchOpen: Bool {
+        get { store.bool(forKey: Key.rankMatchOpen) }
+        set { store.set(newValue, forKey: Key.rankMatchOpen) }
     }
 
     /// Tips on or off - the hints that teach building, raiding, selling and

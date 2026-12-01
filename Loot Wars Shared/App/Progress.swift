@@ -48,6 +48,50 @@ enum Progress {
         Prefs.difficulty.matchLength
     }
 
+    // MARK: - Rank
+
+    /// What a match did to your rank points, for the results screen to play
+    /// out (Dec 2026) - see Rank.
+    struct RankChange {
+        let before: Int
+        let after: Int
+        var change: Int { after - before }
+        var rankBefore: Rank { Rank.rank(forPoints: before) }
+        var rankAfter: Rank { Rank.rank(forPoints: after) }
+    }
+
+    /// The match is under way: from here, walking out counts as last place.
+    /// Anything left open by the last one is settled first.
+    static func openRankedMatch() {
+        settleWalkout()
+        Prefs.rankMatchOpen = true
+    }
+
+    /// Moves your rank points for a place, once per match: nil if this match
+    /// has been settled already - when you were knocked out, say, and then
+    /// the match ran on to the end.
+    ///
+    /// - Parameters:
+    ///   - place: 0 for first.
+    ///   - players: how many were in the match.
+    @discardableResult
+    static func settleRank(place: Int, of players: Int) -> RankChange? {
+        guard Prefs.rankMatchOpen else { return nil }
+        Prefs.rankMatchOpen = false
+        let before = Prefs.rankPoints
+        let after = max(0, before + Rank.change(place: place, of: players, at: Rank.rank(forPoints: before)))
+        Prefs.rankPoints = after
+        return RankChange(before: before, after: after)
+    }
+
+    /// A match left open - quit from the pause menu, or the app closed mid-
+    /// match - counts as last place. Asked as the menu comes up and as the
+    /// next match starts.
+    @discardableResult
+    static func settleWalkout() -> RankChange? {
+        settleRank(place: TeamID.count - 1, of: TeamID.count)
+    }
+
     /// Adds a finished match to your XP and says what changed.
     ///
     /// Harder difficulties pay more - Hardcore is about half as much again as

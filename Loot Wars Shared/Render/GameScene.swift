@@ -650,6 +650,10 @@ final class GameScene: SKScene {
         // Counted here rather than at the whistle: what it gates is the tutorial,
         // and somebody who quit halfway through their first match has still seen
         // it.
+        // Your rank points are worked out on their first read, from whether you
+        // have played before - so read them before this counts the match. See
+        // Prefs.rankPoints.
+        _ = Prefs.rankPoints
         Prefs.matchesStarted += 1
 
         let scene = GameScene(size: CGSize(width: 1024, height: 768))
@@ -674,7 +678,10 @@ final class GameScene: SKScene {
         // or handed out from a fuller set.
         world.unlocks = Progress.matchUnlocks
         world.duration = Progress.matchLength
+        // Your rank's difficulty (Dec 2026) - see Rank. From here the match
+        // counts for your rank: walk out and it is last place.
         world.difficulty = Prefs.difficulty
+        Progress.openRankedMatch()
         world.setLocalName(Prefs.playerName)
         // You are a player the help is for; how MUCH help is the difficulty's
         // call - see Difficulty.assistAimCone.
@@ -3168,6 +3175,15 @@ final class GameScene: SKScene {
            let place = world.standings.firstIndex(where: { $0.team == team }) {
             award = Progress.award(score: world.score(for: team), place: place,
                                    difficulty: world.difficulty)
+        }
+
+        // And your rank (Dec 2026): where you placed, out of everybody. Out of
+        // lives, this is as the results come up early - your place is settled
+        // the moment you are knocked out. Not shown here: the shield on the
+        // menu's level badge is the rank's only display (Heath's pick).
+        if let team = world.localPlayer?.team,
+           let place = world.standings.firstIndex(where: { $0.team == team }) {
+            Progress.settleRank(place: place, of: world.standings.count)
         }
 
         results.show(with: world, award: award, fanfare: victoryAt == nil)

@@ -5,8 +5,9 @@
 //  What goes inside the menu's sheet: the settings, and the About page behind
 //  them.
 //
-//  A short list - sound, left-handed controls, difficulty, tips
-//  on or off, and About. (Dev mode no longer has a row - see Prefs.devMode.)
+//  A short list - sound, vibration, left-handed controls, tips on or off, and
+//  About. Difficulty went in Dec 2026: your rank sets it now - see Rank.
+//  (Dev mode no longer has a row - see Prefs.devMode.)
 //  A short page of things people actually change on a phone reads as finished; a
 //  long one reads as a checklist. Each row is its own tap target, the whole width
 //  of the card, because a switch thirty points tall is a small thing to aim at
@@ -60,7 +61,7 @@ final class SettingsSheetContent: MenuSheetContent {
     var onAbout: (() -> Void)?
 
     private enum Row: Int, CaseIterable {
-        case sound, vibration, leftHanded, difficulty, tips, about
+        case sound, vibration, leftHanded, tips, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -70,24 +71,10 @@ final class SettingsSheetContent: MenuSheetContent {
     private var rowHeight: CGFloat = SettingsSheetContent.rowHeight
 
     private var width: CGFloat = 0
-    private var difficultyButton: SKShapeNode?
-    private var difficultyLabel: SKLabelNode?
     private var soundToggle: MenuToggleNode?
     private var vibrationToggle: MenuToggleNode?
     private var handToggle: MenuToggleNode?
     private var tipsToggle: MenuToggleNode?
-    private var difficultyDetailLabel: SKLabelNode?
-
-    /// What the chosen difficulty means, in a few words. The help you get is
-    /// part of it now - there is no separate Assisted controls switch.
-    private var difficultyDetail: String {
-        switch Prefs.difficulty {
-        case .easy:     return "Aim help, auto heals, soft bots"
-        case .medium:   return "Some aim help, tougher bots"
-        case .hard:     return "No aim help, sharp bots"
-        case .hardcore: return "No help at all"
-        }
-    }
 
 
     func layOut(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
@@ -127,10 +114,6 @@ final class SettingsSheetContent: MenuSheetContent {
                 toggle.position = CGPoint(x: width / 2 - MenuToggleNode.trackSize.width / 2 - 4, y: centreY)
                 node.addChild(toggle)
                 handToggle = toggle
-
-            case .difficulty:
-                difficultyDetailLabel = addLabels("Difficulty", detail: difficultyDetail, y: centreY)
-                addDifficultyButton(y: centreY)
 
             case .tips:
                 addLabels("Tips", detail: "Hints while you play", y: centreY)
@@ -174,13 +157,6 @@ final class SettingsSheetContent: MenuSheetContent {
             handToggle?.set(Prefs.leftHanded)
             SoundPlayer.shared.play(.select)
 
-        case .difficulty:
-            Prefs.difficulty = Prefs.difficulty.next
-            SoundPlayer.shared.play(.select)
-            paintDifficultyButton()
-            difficultyButton?.run(.sequence([.scale(to: 0.9, duration: 0.05),
-                                             .scale(to: 1, duration: 0.12)]))
-
         case .tips:
             Prefs.tipsOn.toggle()
             tipsToggle?.set(Prefs.tipsOn)
@@ -215,46 +191,6 @@ final class SettingsSheetContent: MenuSheetContent {
         small.position = CGPoint(x: left, y: y - 10)
         node.addChild(small)
         return small
-    }
-
-    /// Easy, Medium, Hard or Hardcore, on a pill. Tapping the row steps to the
-    /// next one round; the next match is played on whichever it shows.
-    private func addDifficultyButton(y: CGFloat) {
-        let size = CGSize(width: 92, height: 30)
-        let button = SKShapeNode(rect: CGRect(x: -size.width / 2, y: -size.height / 2,
-                                              width: size.width, height: size.height),
-                                 cornerRadius: size.height / 2)
-        button.lineWidth = 2.5
-        button.position = CGPoint(x: width / 2 - size.width / 2 - 4, y: y)
-        node.addChild(button)
-
-        let label = SKLabelNode()
-        label.verticalAlignmentMode = .center
-        label.horizontalAlignmentMode = .center
-        label.zPosition = 1
-        button.addChild(label)
-
-        difficultyButton = button
-        difficultyLabel = label
-        paintDifficultyButton()
-    }
-
-    private func paintDifficultyButton() {
-        let difficulty = Prefs.difficulty
-        let tone: RenderPalette.MenuTone
-        switch difficulty {
-        case .easy:     tone = RenderPalette.menuPlay
-        case .medium:   tone = RenderPalette.menuCaution
-        case .hard:     tone = RenderPalette.menuSettings
-        case .hardcore: tone = RenderPalette.menuDanger
-        }
-        difficultyButton?.fillColor = tone.face
-        difficultyButton?.strokeColor = tone.edge
-        difficultyLabel?.attributedText = Sheet.text(difficulty.title, size: 13, weight: .bold,
-                                                     colour: .white)
-        difficultyDetailLabel?.attributedText = Sheet.text(difficultyDetail, size: 12,
-                                                           weight: .regular,
-                                                           colour: SKColor(white: 0, alpha: 0.45))
     }
 }
 

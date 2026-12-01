@@ -2,10 +2,11 @@
 //  LevelBadgeNode.swift
 //  Loot Wars
 //
-//  Your profile corner on the title screen, bottom left: a profile icon, your
-//  level and an XP bar. Built like the menu's buttons - a flat face edged in a
-//  darker shade, on a soft drop shadow - in its own purple. Tap it for the
-//  roadmap.
+//  Your profile corner on the title screen, bottom left: your rank's shield,
+//  your level and an XP bar. Built like the menu's buttons - a flat face
+//  edged in a darker shade, on a soft drop shadow - in your rank's colour
+//  (Dec 2026, see Rank and RankArt): the one place the rank shows. Tap it for
+//  the roadmap.
 //
 
 import SpriteKit
@@ -23,7 +24,7 @@ final class LevelBadgeNode: SKNode {
         super.init()
 
         let size = LevelBadgeNode.size
-        let tone = RenderPalette.menuProfile
+        let tone = RankArt.tone(for: Prefs.rank)
         let progress = Roadmap.level(forXP: Prefs.totalXP)
 
         // The button body, centred - the node's origin is its top-left corner.
@@ -52,8 +53,8 @@ final class LevelBadgeNode: SKNode {
         tile.zPosition = 1
         addChild(tile)
 
-        let icon = SKSpriteNode(texture: Glyphs.profile,
-                                size: CGSize(width: square * 0.64, height: square * 0.64))
+        let icon = SKSpriteNode(texture: RankArt.glyph(Prefs.rank),
+                                size: CGSize(width: square * 0.74, height: square * 0.74))
         icon.position = CGPoint(x: pad + square / 2, y: -size.height / 2)
         icon.zPosition = 2
         addChild(icon)

@@ -77,11 +77,21 @@ enum RenderPalette {
     /// The Skins button (Dec 2026), between Info and Settings: the game's own
     /// red, the one on the close buttons, Quit and Hardcore - see menuDanger.
     /// Pink, then yellow, then a brighter red came first; Heath wanted it
-    /// "more like the reds used in the game".
-    static let menuSkins = menuDanger
-    /// The profile banner, bottom left.
-    static let menuProfile = MenuTone(face: rgb(0x9B, 0x6B, 0xFF),
-                                      edge: rgb(0x7A, 0x4F, 0xD9))
+    /// "more like the reds used in the game". Purple since Dec 2026 - the
+    /// profile banner's old colour, freed when that took your rank's.
+    static let menuSkins = MenuTone(face: rgb(0x9B, 0x6B, 0xFF),
+                                    edge: rgb(0x7A, 0x4F, 0xD9))
+    /// The profile banner's purple, from before it took your rank's colour
+    /// (Dec 2026) - still used by the results confetti.
+    static let menuProfile = menuSkins
+
+    /// The ranks (Dec 2026), Bronze to Platinum - the profile banner wears
+    /// yours. See Rank and RankArt. Flat, a face and a darker edge like every
+    /// other button.
+    static let rankBronze = MenuTone(face: rgb(0xC2, 0x7C, 0x46), edge: rgb(0x9A, 0x5E, 0x32))
+    static let rankSilver = MenuTone(face: rgb(0x95, 0xA2, 0xB3), edge: rgb(0x6F, 0x7C, 0x8D))
+    static let rankGold = MenuTone(face: rgb(0xF2, 0xB5, 0x31), edge: rgb(0xD4, 0x95, 0x2A))
+    static let rankPlatinum = MenuTone(face: rgb(0x35, 0xC2, 0xB0), edge: rgb(0x23, 0x99, 0x8A))
 
     /// Near-black rather than black. A true black on a light ground vibrates at
     /// large sizes, which is exactly the size the wordmark is set at.
