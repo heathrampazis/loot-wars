@@ -2,9 +2,11 @@
 //  Difficulty.swift
 //  Loot Wars
 //
-//  How hard the seven bots play, picked in Settings.
+//  How hard the bots play, set by your rank (Dec 2026) - see Rank. It used
+//  to be picked in Settings; the rank replaced that row.
 //
-//  Four settings, in order: Easy, Medium, Hard, Hardcore.
+//  Four settings, in order: Easy, Medium, Hard, Hardcore - one per rank,
+//  Bronze to Platinum.
 //
 //  HARD is the game exactly as it is tuned everywhere else - every number in
 //  GameConfig.AI is the hard game, and choosing Hard changes nothing. EASY eases

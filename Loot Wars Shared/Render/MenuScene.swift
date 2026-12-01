@@ -152,6 +152,11 @@ final class MenuScene: SKScene {
     }
 
     override func didMove(to view: SKView) {
+        // A match left without finishing counts as last place for your rank -
+        // see Progress.settleWalkout. Settled before the level badge draws your
+        // rank's shield.
+        Progress.settleWalkout()
+
         // Settings to About and back, inside the one sheet.
         settingsContent.onAbout = { [weak self] in
             guard let self else { return }
@@ -451,11 +456,10 @@ final class MenuScene: SKScene {
 
         let info = MenuButtonNode(glyph: Glyphs.info, side: squareSide,
                                   tone: RenderPalette.menuInfo)
-        // Yellow rather than its old orange (Dec 2026), Heath: "the settings
-        // button should be more yellow" - the menu's yellow, so the row reads
-        // blue, red, yellow.
+        // Orange again (Dec 2026), after a spell in yellow - so the row reads
+        // blue, purple, orange.
         let settings = MenuButtonNode(glyph: Glyphs.gear, side: squareSide,
-                                      tone: RenderPalette.menuCaution)
+                                      tone: RenderPalette.menuSettings)
         let skins = MenuButtonNode(glyph: Glyphs.skin, side: squareSide,
                                    tone: RenderPalette.menuSkins)
 
