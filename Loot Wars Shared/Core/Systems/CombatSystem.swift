@@ -94,6 +94,21 @@ enum CombatSystem {
             world.tally(attacker) { $0.damageDealt += dealt }
         }
 
+        // A bot that hit somebody it could not see knows it is on them - its
+        // hit marker (Nov 2026). See AIBrain.updateSuspicion.
+        if actor.isHidden, let attacker, var shooter = world.actors[attacker],
+           var mind = shooter.ai {
+            let was = mind.suspectID == id ? mind.suspectError
+                : (actor.inFoam ? GameConfig.AI.suspectErrorFoam : GameConfig.AI.suspectErrorInvisible)
+            mind.suspectID = id
+            mind.suspectError = max(GameConfig.AI.suspectErrorFloor, was * GameConfig.AI.suspectHitTightens)
+            mind.suspectGuess = actor.position
+            mind.suspectTimer = GameConfig.AI.suspectMemory
+            mind.suspectRetarget = GameConfig.AI.suspectRetarget
+            shooter.ai = mind
+            world.actors[attacker] = shooter
+        }
+
         actor.health -= taken
         actor.secondsSinceHit = 0
         // A hit shows an invisible player's outline for a moment.

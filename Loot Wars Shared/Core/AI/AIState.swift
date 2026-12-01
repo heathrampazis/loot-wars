@@ -219,6 +219,16 @@ struct AIState {
     /// Counts down to the next strafe switch - see AI.strafeFlipEvery.
     var strafeTimer: Double = 0
 
+    /// Somebody unseen this bot thinks is there (Nov 2026) - running
+    /// invisibility, or in foam - and where it thinks they are: a guess, off
+    /// by up to suspectError, re-made every suspectRetarget seconds and
+    /// forgotten after suspectTimer runs out. See AIBrain.updateSuspicion.
+    var suspectID: ActorID?
+    var suspectGuess: Vec2?
+    var suspectError: Double = 0
+    var suspectTimer: Double = 0
+    var suspectRetarget: Double = 0
+
     /// Stepped out of a fight to grab something at its feet (Nov 2026) - see
     /// AIBrain.itemAtItsFeet. Going back to the fight then costs no reaction
     /// delay: it never stopped looking at them.

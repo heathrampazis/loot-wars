@@ -427,7 +427,10 @@ final class EffectsRenderer {
         // fractions. Random clusters; even fractions make a visible rhythm you
         // start counting; this never repeats and never bunches.
         let angle = Double(step) * 2.39996
-        let size = CGFloat.random(in: 11...16)
+        // Invisibility's glint is smaller and fainter than any other perk's
+        // (Nov 2026): Heath, "there needs to be less sparkle".
+        let faint = perk == .invisibility
+        let size = CGFloat.random(in: 11...16) * (faint ? 0.65 : 1)
 
         // Split into named steps rather than written as one expression, and not for
         // readability: Swift infers CGFloat, Double and the literals separately at
@@ -454,7 +457,7 @@ final class EffectsRenderer {
         let tone: SKColor = step % 2 == 0 ? colours.bright : colours.deep
         glow.color = tone
         glow.colorBlendFactor = 1
-        glow.alpha = 0.9
+        glow.alpha = faint ? 0.4 : 0.9
 
         // And the glint, which never takes a colour from anybody.
         let spark = SKSpriteNode(texture: EnchantArt.spark)

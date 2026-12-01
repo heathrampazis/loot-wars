@@ -48,6 +48,7 @@ enum AIBrain {
         state.healTimer = max(0, state.healTimer - dt)
         state.placeTimer = max(0, state.placeTimer - dt)
         state.fightBombTimer = max(0, state.fightBombTimer - dt)
+        updateSuspicion(&state, actor: actor, in: world, dt: dt)
 
         // Noticing the base is finished, so a gap in it later can be told apart
         // from never having built it. Checked here rather than on the decision
@@ -3856,6 +3857,99 @@ enum AIBrain {
         enemy.invulnerability <= 0 && (!enemy.isHidden || nearEnoughToSpot(enemy, by: actor))
     }
 
+    // MARK: - Somebody unseen (Nov 2026)
+    //
+    // An invisible player gives off a glint now and then, and foam is a cloud
+    // anybody can see somebody walk into. So a bot near either may come to
+    // SUSPECT who is there - a roll each tick, likelier the closer it is and
+    // likelier for foam - or simply know, when the person it was fighting
+    // vanished in front of it. It then fires at a guess: the real position
+    // off by up to suspectError, re-made every suspectRetarget, so a burst
+    // lands round about them and sometimes on them. A hit is the bot's hit
+    // marker - CombatSystem.damage tightens its error and puts its guess on
+    // the spot - so it closes in on somebody it keeps finding. Seeing them
+    // again (an invisible player's outline shows for a moment when hit) hands
+    // back to the ordinary targeting; nothing new for suspectMemory seconds
+    // and it lets it go.
+
+    private static func updateSuspicion(_ state: inout AIState, actor: Actor,
+                                        in world: World, dt: Double) {
+        state.suspectTimer = max(0, state.suspectTimer - dt)
+        state.suspectRetarget -= dt
+
+        // Gone, back in sight, or forgotten.
+        if let id = state.suspectID {
+            let enemy = world.actors[id]
+            if enemy?.isAlive != true || enemy?.isHidden != true || state.suspectTimer <= 0 {
+                state.suspectID = nil
+                state.suspectGuess = nil
+            }
+        }
+
+        // The one it was fighting vanished in front of it: it knows roughly
+        // where they went.
+        if case .fight(let id) = state.goal, state.suspectID != id,
+           let enemy = world.actors[id], enemy.isAlive, enemy.isHidden {
+            suspect(enemy, &state, in: world)
+        }
+
+        if let id = state.suspectID, let enemy = world.actors[id] {
+            // Still in view of where they are: foam stays plain to see, a
+            // glint has to be caught again.
+            let distance = (enemy.position - actor.position).length
+            if distance <= GameConfig.AI.suspectRange,
+               enemy.inFoam || Double.random(in: 0..<1, using: &world.rng)
+                    < GameConfig.AI.invisibleNoticeRate * dt,
+               hasLineOfSight(from: actor.position, to: enemy.position, in: world) {
+                state.suspectTimer = GameConfig.AI.suspectMemory
+            }
+            // A fresh guess now and then, not a lock-on.
+            if state.suspectRetarget <= 0 {
+                state.suspectGuess = guess(at: enemy.position, within: state.suspectError, in: world)
+                state.suspectRetarget = GameConfig.AI.suspectRetarget
+            }
+            return
+        }
+
+        // Catching a glint, or seeing somebody go into the foam.
+        for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let enemy = world.actors[id], enemy.team != actor.team,
+                  enemy.isAlive, enemy.isHidden else { continue }
+            let distance = (enemy.position - actor.position).length
+            guard distance <= GameConfig.AI.suspectRange else { continue }
+            let rate = enemy.inFoam ? GameConfig.AI.foamNoticeRate : GameConfig.AI.invisibleNoticeRate
+            let near = 1 - 0.5 * distance / GameConfig.AI.suspectRange
+            guard Double.random(in: 0..<1, using: &world.rng) < rate * near * dt,
+                  hasLineOfSight(from: actor.position, to: enemy.position, in: world) else { continue }
+            suspect(enemy, &state, in: world)
+            break
+        }
+    }
+
+    private static func suspect(_ enemy: Actor, _ state: inout AIState, in world: World) {
+        state.suspectID = enemy.id
+        state.suspectError = enemy.inFoam ? GameConfig.AI.suspectErrorFoam
+                                          : GameConfig.AI.suspectErrorInvisible
+        state.suspectTimer = GameConfig.AI.suspectMemory
+        state.suspectRetarget = GameConfig.AI.suspectRetarget
+        state.suspectGuess = guess(at: enemy.position, within: state.suspectError, in: world)
+    }
+
+    /// Somewhere within `error` of the truth.
+    private static func guess(at truth: Vec2, within error: Double, in world: World) -> Vec2 {
+        let angle = Double.random(in: 0..<(2 * Double.pi), using: &world.rng)
+        let reach = Double.random(in: 0...max(0.01, error), using: &world.rng)
+        return truth + Vec2(x: cos(angle) * reach, y: sin(angle) * reach)
+    }
+
+    /// Where to fire at the one it suspects, or nil.
+    private static func shotAtSuspect(state: AIState, actor: Actor, in world: World) -> Vec2? {
+        guard let id = state.suspectID, let guess = state.suspectGuess, state.suspectTimer > 0,
+              let enemy = world.actors[id], enemy.isAlive, enemy.isHidden,
+              enemy.invulnerability <= 0 else { return nil }
+        return aimAtTarget(guess, halfSpan: 0.3, from: actor, in: world)
+    }
+
     /// Whether this bot is close enough to an invisible enemy to notice it
     /// anyway - right beside it. See Perks.spotRange.
     private static func nearEnoughToSpot(_ enemy: Actor, by actor: Actor) -> Bool {
@@ -3977,6 +4071,15 @@ enum AIBrain {
         case .wander, .loot, .collect, .build, .raid, .farm, .robChest, .stash,
              .rearm, .wreck, .silence, .hunt, .mend, .capture:
             targetID = nil
+        }
+
+        // Nobody it can see to shoot at - but somebody it suspects is there,
+        // invisible or in foam (Nov 2026): it fires at its guess. See
+        // updateSuspicion.
+        let preferred = (targetID ?? defender).flatMap { world.actors[$0] }
+        if preferred.map({ !$0.isAlive || !canTarget($0, by: actor, in: world) }) ?? true,
+           let guessed = shotAtSuspect(state: state, actor: actor, in: world) {
+            return guessed
         }
 
         guard let id = targetID ?? defender,

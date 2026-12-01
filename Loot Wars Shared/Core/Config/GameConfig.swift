@@ -1652,6 +1652,33 @@ enum GameConfig {
         /// pacing at a flag or at home), so a bot dodges side to side rather
         /// than orbiting its target in one long circle.
         static let strafeFlipEvery: ClosedRange<Double> = 0.5...1.2
+
+        // Shooting at somebody you cannot see (Nov 2026). Heath: "enemies
+        // should be a bit smarter at identifying there is an invisible
+        // player. they should see the sparkles and have a bit of an idea to
+        // try and shoot the player. When in foam, the same should apply, they
+        // should try shoot through the foam, knowing the player is in there
+        // somewhere. they might not shoot in the right spot, maybe they will.
+        // A hit marker will indicate to the enemy they are shooting in roughly
+        // the right spot." See AIBrain.updateSuspicion.
+
+        /// How far away a bot can notice somebody unseen, in tiles.
+        static let suspectRange: Double = 9
+        /// Chance per second of noticing them, right beside them - half that
+        /// at suspectRange. Foam is easier: you watched them go in.
+        static let invisibleNoticeRate: Double = 0.6
+        static let foamNoticeRate: Double = 1.4
+        /// How long a suspicion lasts without anything new to go on.
+        static let suspectMemory: Double = 2.5
+        /// How far off a fresh guess can be, in tiles - and the least it ever
+        /// gets to, however many hits land.
+        static let suspectErrorInvisible: Double = 1.8
+        static let suspectErrorFoam: Double = 1.3
+        static let suspectErrorFloor: Double = 0.35
+        /// Each landed hit halves the error - the bot's hit marker.
+        static let suspectHitTightens: Double = 0.5
+        /// Seconds between fresh guesses.
+        static let suspectRetarget: Double = 0.55
         /// How far it leans in or out while strafing, to hold the middle of its
         /// fighting range instead of drifting round at whatever gap it had.
         static let strafeRangeLean: Double = 0.45
@@ -3053,7 +3080,8 @@ enum GameConfig {
         /// should appear temporarily (just while they are hit)".
         static let revealTime: Double = 0.6
         static let spotRange: Double = 1.5
-        static let sparkleInterval: Double = 1.1
+        /// 1.1 -> 1.9 (Nov 2026): Heath, "there needs to be less sparkle".
+        static let sparkleInterval: Double = 1.9
 
         /// How long a perk runs.
         ///
