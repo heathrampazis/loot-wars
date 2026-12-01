@@ -764,9 +764,11 @@ enum AIBrain {
            let wall = world.nextBuildTile(for: actor.team) {
             return .build(wall)
         }
-        // Mid-breach: keep at the wall while it stands and there is a bomb.
+        // Mid-breach: keep at the wall while it stands and there is a bomb -
+        // or, laying siege to a flag in the endgame, while the next bomb is on
+        // its way (Dec 2026, see endgameFlagRaid).
         if case .raid(let wall) = state.goal, world.map[wall].blockOwner != nil,
-           canBreach(wall, actor: actor, in: world) {
+           canBreach(wall, actor: actor, in: world) || siege(wall, actor: actor, in: world) {
             return .raid(wall)
         }
         // Through the hole: the flag, then whatever is left.
@@ -775,6 +777,15 @@ enum AIBrain {
         }
         if let next = unfinishedBusiness(for: actor, in: world) {
             return next
+        }
+        // The endgame's flags (Dec 2026), ahead of supply drops, loot, stashing
+        // and everything else voluntary. Heath: "The enemies really needs to be
+        // targetting raids of players with flags left, especially at the end of
+        // the game, regardless of whether the player is camped in the base. they
+        // shouldnt be hiding in their base". The hunt half of the push stays
+        // where it was, further down.
+        if let raid = endgameFlagRaid(for: actor, in: world) {
+            return raid
         }
         // A supply drop within reach. This high on purpose: it is the one thing
         // on the map built to start a fight, and bots that let it go would simply
@@ -1370,31 +1381,10 @@ enum AIBrain {
         let health = Double(actor.health) / Double(max(1, actor.maxHealth))
         guard health >= GameConfig.AI.endgameFightFitAt else { return nil }
         let you = world.localPlayer?.team
-        let hasBomb = actor.inventory.count(of: .bomb) > 0
-            || actor.inventory.count(of: .fireworks) > 0
 
-        var raid: (goal: AIGoal, score: Double)?
-        for (team, claim) in world.claims.sorted(by: { $0.key.raw < $1.key.raw })
-        where team != actor.team && world.raidable(team) && world.hasFlag(team)
-            && !world.isKnockedOut(team) {
-            let distance = (claim.centreTile.center - actor.position).length
-            var score = GameConfig.AI.endgameFlagRaidReach - distance
-            if team == you { score += GameConfig.AI.endgamePlayerBaseBonus }
-            guard score > 0, score > (raid?.score ?? 0) else { continue }
-
-            let goal: AIGoal?
-            if world.baseIsBreached(team) {
-                goal = raiders(on: team, except: actor.id, in: world) >= GameConfig.AI.maxRaidersPerBase
-                    ? nil : .capture(team)
-            } else if hasBomb, let wall = breachTile(into: team, for: actor, in: world),
-                      canBreach(wall, actor: actor, in: world) {
-                goal = .raid(wall)
-            } else {
-                goal = nil
-            }
-            if let goal { raid = (goal, score) }
-        }
-        if let raid { return raid.goal }
+        // Flags first - normally already answered higher up the list, see
+        // endgameFlagRaid.
+        if let raid = endgameFlagRaid(for: actor, in: world) { return raid }
 
         var quarry: (actor: Actor, felt: Double)?
         for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
@@ -1410,6 +1400,61 @@ enum AIBrain {
             if felt < (quarry?.felt ?? .greatestFiniteMagnitude) { quarry = (other, felt) }
         }
         return quarry.map { AIGoal.hunt($0.actor.id) }
+    }
+
+    /// The endgame's flag raid (Dec 2026): the best base whose flag still
+    /// stands, scored by walk (AI.endgameFlagRaidReach) with the player's own
+    /// well ahead (AI.endgamePlayerBaseBonus). Open: go for the flag, up to the
+    /// endgame's gang size at once rather than the usual two - a player
+    /// standing guard over their flag is exactly who this is for. Shut: the
+    /// wall nearest a clear walk to the flag, bombs or not. A bot short of
+    /// bombs goes and waits at that wall for the next one (see
+    /// AI.endgameBombSupplyInterval) instead of hunting the person behind it,
+    /// which is how bots used to end up circling a base they could not get
+    /// into, or drifting home.
+    private static func endgameFlagRaid(for actor: Actor, in world: World) -> AIGoal? {
+        guard world.inEndgame || world.finalBattle, !world.isOpening else { return nil }
+        let health = Double(actor.health) / Double(max(1, actor.maxHealth))
+        guard health >= GameConfig.AI.endgameFightFitAt else { return nil }
+        let you = world.localPlayer?.team
+        let crowd = world.finalBattle ? GameConfig.AI.finalGang : GameConfig.AI.endgameGang
+
+        var best: (goal: AIGoal, score: Double)?
+        for (team, claim) in world.claims.sorted(by: { $0.key.raw < $1.key.raw })
+        where team != actor.team && world.raidable(team) && world.hasFlag(team)
+            && !world.isKnockedOut(team) {
+            let distance = (claim.centreTile.center - actor.position).length
+            var score = GameConfig.AI.endgameFlagRaidReach - distance
+            if team == you { score += GameConfig.AI.endgamePlayerBaseBonus }
+            guard score > 0, score > (best?.score ?? 0) else { continue }
+
+            let goal: AIGoal?
+            if world.baseIsBreached(team) {
+                goal = raiders(on: team, except: actor.id, in: world) >= crowd ? nil : .capture(team)
+            } else if let wall = breachTile(into: team, for: actor, in: world) {
+                goal = .raid(wall)
+            } else {
+                goal = nil
+            }
+            if let goal { best = (goal, score) }
+        }
+        return best?.goal
+    }
+
+    /// Whether a raid on this wall is an endgame siege on a standing flag -
+    /// kept up while the bot waits for its next bomb (Dec 2026).
+    private static func siege(_ wall: GridPoint, actor: Actor, in world: World) -> Bool {
+        guard world.inEndgame || world.finalBattle,
+              let owner = world.map[wall].blockOwner, owner != actor.team else { return false }
+        return world.hasFlag(owner) && !world.isKnockedOut(owner)
+            && Double(actor.health) / Double(max(1, actor.maxHealth)) >= GameConfig.AI.endgameFightFitAt
+    }
+
+    /// Whether any enemy flag this bot could raid still stands.
+    private static func anyFlagToRaid(for actor: Actor, in world: World) -> Bool {
+        world.claims.keys.contains { team in
+            team != actor.team && world.raidable(team) && world.hasFlag(team) && !world.isKnockedOut(team)
+        }
     }
 
     /// Anybody close by who is a fair fight (Nov 2026): the nearest enemy
@@ -2105,15 +2150,22 @@ enum AIBrain {
         guard world.claim(for: actor.team) != nil else { return false }
         let share = Double(actor.health) / Double(max(1, actor.maxHealth))
 
+        // Shorter trips home in the endgame (Dec 2026): Heath, bots "shouldnt be
+        // hiding in their base". Only when nearly gone, and only back to a fair
+        // fighting share rather than to full - see AI.endgameMendBelow.
+        let endgame = world.inEndgame || world.finalBattle
+        let mendUntil = endgame ? GameConfig.AI.endgameMendUntil : GameConfig.AI.mendUntil
+
         if case .mend = state.goal {
-            return share < GameConfig.AI.mendUntil
+            return share < mendUntil
         }
 
-        let mendBelow = wary(actor) ? GameConfig.Lives.lastLifeMendBelow : GameConfig.AI.mendBelow
+        let mendBelow = endgame ? GameConfig.AI.endgameMendBelow
+            : wary(actor) ? GameConfig.Lives.lastLifeMendBelow : GameConfig.AI.mendBelow
         guard share < mendBelow else { return false }
         let healing = Double(actor.inventory.totalHealing(of: actor.maxHealth))
         let reachable = (Double(actor.health) + healing) / Double(max(1, actor.maxHealth))
-        return reachable < GameConfig.AI.mendUntil
+        return reachable < mendUntil
     }
 
     static func shouldEngage(_ enemy: Actor, actor: Actor, in world: World) -> Bool {
@@ -3572,8 +3624,13 @@ enum AIBrain {
         guard let slot = BombSystem.loadedSlot(of: actor),
               BombSystem.canThrow(actor, from: slot) else { return nil }
 
-        // A spare, or a last bomb that costs no raid.
-        let spare = actor.inventory.count(of: .bomb) > GameConfig.AI.fightBombReserve
+        // A spare, or a last bomb that costs no raid. In the endgame, while a
+        // flag it could go for still stands, it keeps enough back to open an
+        // upgraded wall (Dec 2026) - a siege that has thrown its bombs at people
+        // is a bot standing at a wall.
+        let reserve = (world.inEndgame || world.finalBattle) && anyFlagToRaid(for: actor, in: world)
+            ? GameConfig.AI.endgameBombReserve : GameConfig.AI.fightBombReserve
+        let spare = actor.inventory.count(of: .bomb) > reserve
         let restocking = world.bombsAtFullSupply
             && state.bombSupplyTimer <= GameConfig.AI.fightBombRestockWithin
         let desperate = Double(actor.health)
