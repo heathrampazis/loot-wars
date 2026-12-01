@@ -285,20 +285,22 @@ final class PlayerFigure {
         guard tier != .none else { return }
         helmet.removeAction(forKey: "clank")
         helmet.zRotation = 0
-        helmet.setScale(1.25)
+        // Smaller and calmer than it was (Nov 2026): Heath, "the helmets are
+        // still looking too big when first getting equipped".
+        helmet.setScale(1.06)
         helmet.alpha = 0
         helmet.position = CGPoint(x: helmetRest.x, y: helmetRest.y + (50 + 40 * weight) * ky)
         // No tint, flash or glow (Nov 2026): a rarity tint read darker, a
         // white flash and halo did not feel right either. Heath chose "keep it
         // minimal" - the drop and the squash are the moment.
         helmet.colorBlendFactor = 0
-        let squash = 0.12 + 0.08 * weight
+        let squash = 0.05 + 0.03 * weight
         helmet.run(.sequence([
             .group([.fadeIn(withDuration: 0.06),
                     Motion.eased(.move(to: helmetRest, duration: 0.16), Motion.cubicIn),
                     Motion.eased(.scale(to: 1, duration: 0.16), Motion.cubicIn)]),
             Motion.eased(.scaleX(to: 1 + squash, y: 1 - squash, duration: 0.05), Motion.cubicOut),
-            Motion.eased(.scaleX(to: 1, y: 1, duration: 0.34)) { Motion.backOut($0, overshoot: 3) }
+            Motion.eased(.scaleX(to: 1, y: 1, duration: 0.28)) { Motion.backOut($0, overshoot: 1.6) }
         ]), withKey: "clank")
         cheer()
     }

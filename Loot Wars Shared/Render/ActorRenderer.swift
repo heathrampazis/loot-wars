@@ -964,7 +964,9 @@ final class ActorRenderer {
             // A pump of its height only - the renderer owns its width, which
             // is the facing mirror.
             let gun = nodes.blaster
-            gun.yScale = 1.5 + 0.3 * weight
+            // Smaller than it was (Nov 2026): at 1.5x and up it read as the
+            // gun ballooning - Heath, "the blaster is toooo big".
+            gun.yScale = 1.18 + 0.1 * weight
             gun.run(Motion.eased(.scaleY(to: 1, duration: 0.36)) { Motion.backOut($0, overshoot: 3) },
                     withKey: "pump")
         }
@@ -1170,6 +1172,34 @@ final class ActorRenderer {
         nodes.parts?.unbeam()
     }
 
+    /// A jump for joy (Nov 2026): a quick crouch, a hop with a burst of stars
+    /// at the top, a squashy landing, happy eyes - the victory dance's leap,
+    /// small and once. For taking somebody's flag.
+    func hooray(_ id: ActorID) {
+        guard let nodes = nodesByActor[id] else { return }
+        let tile = GridGeometry.length(ofTiles: 1)
+        nodes.parts?.cheer()
+
+        let figure = nodes.figure
+        figure.removeAction(forKey: "react")
+        figure.position = .zero
+        figure.setScale(1)
+        figure.zRotation = 0
+        figure.run(.sequence([
+            Motion.eased(.scaleX(to: 1.15, y: 0.84, duration: 0.1), Motion.cubicOut),
+            .group([
+                Motion.eased(.moveTo(y: tile * 0.7, duration: 0.24), Motion.cubicOut),
+                .sequence([.scaleX(to: 0.88, y: 1.14, duration: 0.12),
+                           Motion.eased(.scaleX(to: 1, y: 1.02, duration: 0.12), Motion.cubicOut)]),
+                .sequence([.wait(forDuration: 0.2),
+                           .run { [weak self] in self?.starBurst(nodes, tile: tile) }])
+            ]),
+            Motion.eased(.moveTo(y: 0, duration: 0.2), Motion.cubicIn),
+            Motion.eased(.scaleX(to: 1.18, y: 0.82, duration: 0.06), Motion.cubicOut),
+            Motion.eased(.scaleX(to: 1, y: 1, duration: 0.26)) { Motion.backOut($0, overshoot: 3) }
+        ]), withKey: "react")
+    }
+
     /// Gold, pink and white stars flung out from over the head at the top of
     /// the victory leap.
     private func starBurst(_ nodes: ActorNodes, tile: CGFloat) {
@@ -1297,6 +1327,13 @@ final class ActorRenderer {
             nodes.lastPosition = nil
             nodes.lastShotCooldown = .greatestFiniteMagnitude
         }
+    }
+
+    /// Happy eyes only, leaving the figure's own movement alone - for when
+    /// something else is already moving it, like the power-up charge (Nov 2026).
+    func smile(_ id: ActorID) {
+        guard let nodes = nodesByActor[id], !nodes.root.isHidden else { return }
+        nodes.parts?.cheer()
     }
 
     func cheer(_ id: ActorID) {
