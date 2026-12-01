@@ -283,6 +283,18 @@ final class GameScene: SKScene {
     private let eliminated = EliminatedNode()
     /// FLAG LOST (Nov 2026) - see flagLostMoment.
     private let flagLost = FlagLostNode()
+
+    /// The elimination feed, top right (Nov 2026) - see feedLine.
+    private let killFeed = KillFeedNode()
+    /// Where the feed hangs: under the shop button, and whether it has
+    /// stepped down under the quick buy offer - see placeKillFeed.
+    private var killFeedTop: CGFloat = 0
+    private var killFeedLeft: CGFloat = 0
+    private var killFeedLow = false
+
+    /// Knockouts seen this frame, so the elimination that follows them in the
+    /// same batch of events is written as OUT.
+    private var knockedOutNow: Set<ActorID> = []
     private let hitFlash = SKSpriteNode(texture: MomentArt.hitEdge)
     private let downEdge = SKSpriteNode(texture: MomentArt.downEdge)
     private var downShown = false
@@ -820,6 +832,7 @@ final class GameScene: SKScene {
         hud.addChild(replayFrame)
         hud.addChild(eliminated)
         hud.addChild(flagLost)
+        hud.addChild(killFeed)
         for (wash, z) in [(downEdge, CGFloat(505)), (hitFlash, 506), (replayDream, 520),
                           (replayHaze, 521), (replayVeil, 522), (resultsBlur, 1490)] {
             wash.zPosition = z
@@ -946,10 +959,11 @@ final class GameScene: SKScene {
 
         // And again the moment one opens, which is when it matters: whoever gets
         // there first takes it.
+        // A sound only now (Nov 2026): the compass already counts it down to
+        // open, and "too many alerts" - Heath.
         for drop in world.supplyDrops where !drop.isLocked && !supplyDropsCalledOpen.contains(drop.id) {
             supplyDropsCalledOpen.insert(drop.id)
             SoundPlayer.shared.play(.notification)
-            hint.show("SUPPLY DROP IS OPEN", seconds: 2.2)
         }
 
         if world.supplyDropsSent > supplyDropsAnnounced {
@@ -1210,6 +1224,15 @@ final class GameScene: SKScene {
             x: corner.x + QuickBuyNode.size.width / 2,
             y: cornerBottom - 10 - QuickBuyNode.size.height / 2)
 
+        // The elimination feed hangs under the shop button, against the left
+        // edge (Nov 2026), stepping down under the quick buy offer while that
+        // is showing - see placeKillFeed.
+        killFeedTop = cornerBottom - 10
+        killFeedLeft = corner.x
+        killFeed.removeAction(forKey: "spot")
+        killFeed.position = CGPoint(x: killFeedLeft, y: killFeedTop)
+        killFeedLow = false
+
         // The strip directly under the health panel, centred: the one band of
         // screen nothing else occupies mid-match. Measured off the HUD rather than
         // off the top edge, so it follows the panel if that ever changes height -
@@ -1423,9 +1446,9 @@ final class GameScene: SKScene {
 
         // A bounty landing on you is worth one line: you are a target now.
         let bounty = world.localPlayer?.bounty ?? 0
-        if bounty > 0, lastBounty == 0, !matchDone {
-            hint.show("ON A STREAK: YOU HAVE A BOUNTY", seconds: 2.0)
-        }
+        // Not said any more (Nov 2026: too many alerts). The BOUNTY kill
+        // banner still says it when it pays.
+        _ = matchDone
         lastBounty = bounty
         // The panel fits its numbers and grows when one gains a digit, so the
         // pause button follows its left edge rather than a fixed spot.
@@ -1473,9 +1496,11 @@ final class GameScene: SKScene {
         effectsRenderer.sync(with: world)
         let events = world.takeEvents()
         replayRecorder.attach(events)
+        knockedOutNow.removeAll()
         dispatch(events, in: world)
         aimCamera(in: world)
         updateDownEdge()
+        placeKillFeed()
     }
 
     /// A short, hard screen shake for fireworks (Nov 2026), stronger the
@@ -2098,7 +2123,8 @@ final class GameScene: SKScene {
                 SoundPlayer.shared.play(.upgrade)
                 Haptics.shared.play(.success)
                 baseUpgrade.confirm()
-                hint.show("BASE LEVEL \(level)", seconds: 2.5)
+                // The tag's own animation says it (Nov 2026: too many alerts).
+                _ = level
 
             case .healed(let who):
                 guard who == world.localPlayerID else { break }
@@ -2129,6 +2155,8 @@ final class GameScene: SKScene {
                 }
 
             case .flagCaptured(let team, let taker):
+                // Every flag taken goes in the feed (Nov 2026).
+                feedLine(actor: taker, victimTeam: team, kind: .flag)
                 // The biggest moment in a match after the last elimination.
                 if team == world.localPlayer?.team {
                     // Its own moment now, slowed and big (Nov 2026) - see
@@ -2139,29 +2167,27 @@ final class GameScene: SKScene {
                     killBanner.confirm(title: "FLAG CAPTURED")
                     SoundPlayer.shared.play(.elimination)
                     Haptics.shared.play(.kill)
-                } else {
-                    // By colour, in its colour (Nov 2026).
-                    hint.show("\(RenderPalette.colourName(for: team)) LOST THEIR FLAG",
-                              seconds: 2.2, tint: RenderPalette.vibrantColour(for: team))
                 }
+                // Anybody else's is in the feed alone now (Nov 2026) - it was
+                // a hint across the middle of the screen.
 
             case .knockedOut(let victim, let killer, _):
                 // Somebody used their last life. Yours is on the respawn banner;
                 // one you did keeps the usual ELIMINATION banner; anybody
                 // else's is news.
+                // Anybody else's is the feed's now, as OUT on the elimination
+                // line that follows - see feedLine (Nov 2026). It was a hint
+                // across the middle of the screen.
+                _ = killer
                 if victim == world.localPlayerID {
                     hint.hide()
-                } else if killer == world.localPlayerID {
-                    break
-                } else if let team = world.actors[victim]?.team {
-                    // By colour, in its colour (Nov 2026).
-                    // No head count (Nov 2026): Heath, "dont bother with the
-                    // player count since we have the leaderboard".
-                    hint.show("\(RenderPalette.colourName(for: team)) IS OUT",
-                              seconds: 2.2, tint: RenderPalette.vibrantColour(for: team))
                 }
+                knockedOutNow.insert(victim)
 
             case .kill(let victim, let killer, let position, _, _):
+                // Every elimination goes in the feed (Nov 2026).
+                feedLine(actor: killer, victim: victim,
+                         kind: knockedOutNow.contains(victim) ? .knockout : .elimination)
                 // Remembered so the camera can go and watch them - see aimCamera.
                 // Taken from the EVENT rather than worked out later, because by the
                 // time anything is drawn the body has been stripped and moved home,
@@ -2209,8 +2235,8 @@ final class GameScene: SKScene {
                     // Back to the small hint (Nov 2026): the big banner is kept
                     // for losing your flag. Heath: "the big banners in your face
                     // are also very distracting".
-                    hint.show("FINAL 30: DOUBLE POINTS", seconds: 2.6)
-                    Haptics.shared.play(.warning)
+                    // Not said any more (Nov 2026: too many alerts).
+                    break
                 }
 
             case .bounty(let points, _, let hunter):
@@ -2248,9 +2274,9 @@ final class GameScene: SKScene {
 
             case .rearmed(let who, _, _):
                 // Your chest paying you back, the moment it does.
-                if who == world.localPlayerID {
-                    hint.show("GEARED UP FROM YOUR CHEST", seconds: 2.0)
-                }
+                // Not said any more: you see it go on (Nov 2026: too many
+                // alerts).
+                _ = who
             }
         }
     }
@@ -2417,6 +2443,13 @@ final class GameScene: SKScene {
     private func beginVictory(at time: TimeInterval) {
         victoryAt = time
 
+        // Nothing left hanging in the air over the dance (Nov 2026): Heath,
+        // "bullets etc should despawn as well". The shots and thrown bombs in
+        // flight when the world froze are cleared, quietly - no impact puffs.
+        world.projectiles = []
+        world.bombs = []
+        projectileRenderer.forgetHistory()
+
         chestPanel.close()
         shopPanel.close()
         moveStick.end()
@@ -2437,7 +2470,7 @@ final class GameScene: SKScene {
         let controls: [SKNode] = [moveStick, aimStick, shopButton, hotbar, openButton,
                                   throwButton, healButton, pauseButton, quickBuy,
                                   baseUpgrade, supplyCompass, baseCompass, matchPanel,
-                                  hint, announcement]
+                                  hint, announcement, killFeed]
         for control in controls {
             control.run(Motion.eased(.fadeOut(withDuration: 0.3), Motion.cubicOut), withKey: "victoryFade")
         }
@@ -2863,6 +2896,44 @@ final class GameScene: SKScene {
         eliminated.show(by: name, at: uiSize.height * 0.24, final: world.isKnockedOut(me.team))
     }
 
+    /// Steps the feed down under the quick buy offer while it is up, and
+    /// back up when it goes.
+    private func placeKillFeed() {
+        let low = !quickBuy.isHidden && quickBuy.alpha > 0.05
+        guard low != killFeedLow else { return }
+        killFeedLow = low
+        let y = killFeedTop - (low ? QuickBuyNode.size.height + 8 : 0)
+        killFeed.run(Motion.eased(.moveTo(y: y, duration: 0.25), Motion.cubicOut), withKey: "spot")
+    }
+
+    /// A line in the elimination feed. Names in their team's colour; yours
+    /// on a stronger plate.
+    private func feedLine(actor: ActorID?, victim: ActorID? = nil, victimTeam: TeamID? = nil,
+                          kind: KillFeedNode.Kind) {
+        guard matchLive, victoryAt == nil else { return }
+        func entry(_ id: ActorID) -> (name: String, colour: SKColor)? {
+            guard let who = world.actors[id] else { return nil }
+            return (who.name, RenderPalette.vibrantColour(for: who.team))
+        }
+        let loser: (name: String, colour: SKColor)?
+        if let victim {
+            loser = entry(victim)
+        } else if let victimTeam {
+            let owner = world.actors.values.sorted { $0.id.raw < $1.id.raw }
+                .first { $0.team == victimTeam }
+            loser = (owner?.name ?? RenderPalette.colourName(for: victimTeam),
+                     RenderPalette.vibrantColour(for: victimTeam))
+        } else {
+            loser = nil
+        }
+        guard let loser else { return }
+        let doer = actor.flatMap { $0 == victim ? nil : entry($0) }
+        let me = world.localPlayer
+        let mine = actor == world.localPlayerID || victim == world.localPlayerID
+            || (victimTeam != nil && victimTeam == me?.team)
+        killFeed.add(actor: doer, victim: loser, kind: kind, mine: mine)
+    }
+
     /// The dark edge, in while you are down and out again when you are back,
     /// with the controls dimmed under it - or gone, out of lives.
     private func updateDownEdge() {
@@ -2966,6 +3037,7 @@ final class GameScene: SKScene {
         killBanner.dismiss()
         eliminated.dismiss(animated: true)
         flagLost.dismiss()
+        killFeed.dismiss()
         announcement.dismiss()
         rebuildTimer.dismiss()
         baseCompass.update(offset: nil, bounds: .zero)
@@ -2982,26 +3054,13 @@ final class GameScene: SKScene {
 
     // MARK: - No base, no respawns (Nov 2026)
 
-    /// Whether each line has been said, so each is said once.
-    private var toldToSeal = false
-    private var toldRespawnsOn = false
-
-    /// Until your base is sealed you have no respawns - see FlagSystem. Said
-    /// once the countdown is done, and again when sealing switches them on.
+    /// Nothing said about having no respawns before your base is sealed
+    /// (Nov 2026). Heath: "reduce the initial alert that says that there are
+    /// no respawns until flag or something" - with too many alerts on screen,
+    /// it was one more. The respawn card says LAST LIFE / YOU'RE OUT when it
+    /// matters, and YOUR FLAG IS UP says the base is done.
     private func warnAboutNoBase(_ player: Actor) {
-        guard matchLive else { return }
-        let built = world.baseBuilt(player.team)
-
-        if !built, !toldToSeal, world.elapsed > 0.5 {
-            toldToSeal = true
-            hint.show("NO RESPAWNS UNTIL YOUR BASE IS SEALED", seconds: 3.2,
-                      tint: SKColor(red: 1, green: 0.55, blue: 0.5, alpha: 1))
-        }
-
-        if built, !toldRespawnsOn, player.livesLeft == nil {
-            toldRespawnsOn = true
-            hint.show("BASE SEALED: RESPAWNS ON", seconds: 2.6)
-        }
+        _ = player
     }
 
     /// One notice at a time, in the one spot under the match panel.
