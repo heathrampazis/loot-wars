@@ -467,6 +467,20 @@ final class ActorRenderer {
                  facingLeft: actor.facesLeft,
                  recoil: nodes.recoil)
 
+            // The weapon goes where the figure goes (Nov 2026). The figure is
+            // moved and squashed by actions - the victory dance above all, but
+            // the respawn drop, the charge and the flinch too - and the blaster,
+            // a sibling of it on the body, used to stay behind in mid-air.
+            // Heath: "the blaster shouldnt be stationary, it should move around
+            // with the player".
+            let figure = nodes.figure
+            if figure.position != .zero || figure.xScale != 1 || figure.yScale != 1 {
+                for part in [nodes.blaster, nodes.muzzle] as [SKNode] {
+                    part.position = CGPoint(x: part.position.x * figure.xScale + figure.position.x,
+                                            y: part.position.y * figure.yScale + figure.position.y)
+                }
+            }
+
             setHealth(Double(actor.health) / Double(actor.maxHealth), on: nodes)
         }
 
