@@ -1215,6 +1215,29 @@ enum GameConfig {
         static let fleeWithin: Double = 4
         static let fleeRangeShare: Double = 1.3
 
+        /// Throws for you (Dec 2026) - a popper or stink bomb goes at the
+        /// person you are shooting at. Your shot has to be within this many
+        /// radians of them (about 40 degrees either side)... 0.35 -> 0.5 (Dec
+        /// 2026): Heath, "it needs to be more effective at shooting the poppers".
+        /// 0.5 -> 0.7: "they arent really being assisted with enough".
+        static let throwCone: Double = 0.7
+        /// ...and one throw for you this many seconds after the last, so a bag
+        /// of poppers is a fight's worth, not one burst. 2.5 -> 1.6 -> 1.2
+        /// (Dec 2026).
+        static let throwGap: Double = 1.2
+        /// How far a throw made for you can go, in tiles - most of the
+        /// blaster's 10, where one thrown by hand stops at Bomb.throwRange (6).
+        /// Most fights happen past six tiles, so on the hand range most of them
+        /// never got a throw (Dec 2026).
+        static let throwReach: Double = 9
+        /// A popper needs them at least this far off, in tiles: any closer and
+        /// it is a point-blank lob the blaster does better.
+        static let popperFrom: Double = 1.2
+        /// A stink bomb needs them - and where it lands, on them - at least
+        /// this far off. The cloud is seven tiles across, so any nearer and you
+        /// would be stood in your own gas - it hurts the thrower too.
+        static let stinkFrom: Double = GameConfig.Stink.radius + 0.6
+
         /// Building for you: a recommended wall tile this close to your feet, in
         /// tiles, goes up as you walk past it...
         static let buildReach: Double = 1.6
@@ -1717,6 +1740,19 @@ enum GameConfig {
         /// without ending the siege.
         static let endgameBombSupplyInterval: Double = 6
         static let endgameBombSupplyCap = 3
+        /// The endgame top-up is slowed by the difficulty's bombSupplyScale no
+        /// more than this (Dec 2026). Easy's 5x made it thirty seconds a bomb,
+        /// so a bot waiting at a wall for its next one just stood there - Heath:
+        /// "enemies are hovering around my base without bombs and just staying
+        /// there". Nine seconds on Easy and Medium now; Hard and Hardcore as
+        /// they were.
+        static let endgameBombScaleCap: Double = 1.5
+        /// A bot short of bombs for a wall waits at it - or sets off for it, or
+        /// for somebody shut in behind it - only if enough will have come in
+        /// within this many seconds of getting there (Dec 2026). Otherwise it
+        /// moves on: another base, another person, a crate. See
+        /// AIBrain.secondsToBreach.
+        static let siegePatience: Double = 10
         /// How many bombs a bot keeps back from fights in the endgame while any
         /// flag it could raid still stands - enough to open an upgraded wall.
         static let endgameBombReserve = 2
@@ -2558,8 +2594,13 @@ enum GameConfig {
     /// (Nov 2026) - see
     /// BaseUpgrade. Bots buy them too (AIBrain.wantsBaseUpgrade).
     enum Upgrades {
-        /// Levels per upgrade.
-        static let maxLevel = 3
+        /// Levels per upgrade. 3 -> 0 (Dec 2026): Heath, "remove the base
+        /// upgrades so its all just the 1 level for now". With no level to buy,
+        /// ShopSystem.basePrice is nil, so the sign outside your base never
+        /// shows, bots never buy, and every base plays at level 0 - plain walls
+        /// (one bomb), base arcade rate, base turrets. Everything below is kept
+        /// as it was: set this back to 3 to bring upgrades back.
+        static let maxLevel = 0
 
         /// What the NEXT base level costs: to reach level 1, 2 and 3. Each
         /// buys all three upgrades at once, so dearer than one used to be

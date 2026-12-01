@@ -16,12 +16,15 @@
 //
 //  For a player being helped (Actor.assisted), as much as the match's
 //  difficulty gives - see Difficulty.assistAimCone and friends. Easy gets all
-//  of it, Medium less, Hard only the last-ditch heal, Hardcore none:
+//  of it, Medium less, Hard only the last-ditch heal and the throws,
+//  Hardcore none:
 //  - A shot fired roughly at somebody is bent onto them (aim assist).
 //  - A heal you are carrying is used when your health drops low. Never bought
 //    for you: spending tokens is your call (Oct 2026).
 //  - A power-up you are carrying switches on when it is needed in a fight -
 //    see bestPerk for which, and when.
+//  - A popper or stink bomb you are carrying is thrown at whoever you are
+//    shooting at - see throwToUse. Never a bomb or fireworks.
 //
 //  Actor.assisted only says whether this actor is a player the help is for
 //  (the How to Play puppets are not); how much help comes from the difficulty.
@@ -38,6 +41,8 @@ enum AssistSystem {
 
             actor.assistHealWait = max(0, actor.assistHealWait - dt)
             actor.assistBuildWait = max(0, actor.assistBuildWait - dt)
+            actor.assistThrowWait = max(0, actor.assistThrowWait - dt)
+            actor.assistThrowAim = nil
             defer { world.actors[id] = actor }
             guard actor.isAlive else { continue }
 
@@ -106,6 +111,20 @@ enum AssistSystem {
                 added.append(.useItem(slot: slot))
             }
 
+            // Throws: a popper or stink bomb at the person you are shooting at,
+            // in a fight - see throwToUse. Only when nothing else is being used
+            // this tick: the simulation throws one thing a tick, and a bomb you
+            // pressed yourself must go where you pointed it, not where this
+            // would have sent a popper.
+            if actor.assisted, level.assistThrows, actor.assistThrowWait <= 0,
+               !((commands[id] ?? []) + added).contains(where: isItemUse),
+               let pick = throwToUse(for: actor, shooting: shotDirection(in: commands[id] ?? []),
+                                     inFight: inFight, in: world) {
+                added.append(.useItem(slot: pick.slot))
+                actor.assistThrowAim = pick.aim
+                actor.assistThrowWait = GameConfig.Assist.throwGap
+            }
+
             if !added.isEmpty {
                 commands[id, default: []].append(contentsOf: added)
             }
@@ -153,6 +172,134 @@ enum AssistSystem {
         guard let target = best?.point else { return nil }
         let turned = target - actor.position
         return turned.length > 0.01 ? turned.normalized() : nil
+    }
+
+    // MARK: - Throws
+
+    /// The popper or stink bomb to throw for you, and where, or nil (Dec 2026).
+    /// Heath: "automatically throw a popper in battle or stink bomb, to make
+    /// these items more usable... dont do it for regular bombs or fireworks. it
+    /// should make sense." Bombs are for walls and fireworks are a moment you
+    /// pick, so those stay yours to throw. These two are fight items, and so:
+    ///
+    /// - At someone you are shooting at: your shot within throwCone of them,
+    ///   within throwReach, in plain sight, not hidden. Or, mid-fight and not
+    ///   shooting - running, say - at the nearest enemy that fits.
+    /// - Further than a throw by hand (Dec 2026): throwReach is about the
+    ///   blaster's, where a hand throw stops at Bomb.throwRange. Heath: "i
+    ///   feel like they arent really being assisted with enough" - most fights
+    ///   happen past six tiles, so most never got a throw at all.
+    /// - Aimed where they will be when it gets there, the way aim help leads a
+    ///   shot - the throw goes there, not along the walking stick, and lands
+    ///   right there rather than sailing on past (see Actor.assistThrowAim).
+    /// - Stink first when it fits: they are far enough off that the cloud
+    ///   lands on them and not you, they are not already in gas, and you are
+    ///   not charging at them - a cloud you are about to run into is a cloud
+    ///   for you. Holding your ground or backing off, it is the wall of gas
+    ///   between you and them.
+    /// - Otherwise a popper, which goes off on them.
+    /// - One every throwGap seconds, so a bag of them lasts a fight.
+    private static func throwToUse(for actor: Actor, shooting shot: Vec2?, inFight: Bool,
+                                   in world: World) -> (slot: Int, aim: Vec2)? {
+        func ready(_ type: ItemType) -> Int? {
+            guard let slot = actor.inventory.firstSlot(holding: type),
+                  BombSystem.canThrow(actor, from: slot) else { return nil }
+            return slot
+        }
+        let stink = ready(.stink)
+        let popper = ready(.popper)
+        guard stink != nil || popper != nil else { return nil }
+        // Who you are shooting at; or mid-fight, whoever is nearest.
+        let aimed = shot.flatMap { throwTarget(for: actor, along: $0, in: world) }
+        guard let enemy = aimed ?? (inFight ? throwTarget(for: actor, along: nil, in: world) : nil) else {
+            return nil
+        }
+        let reach = GameConfig.Assist.throwReach
+
+        let towards = enemy.position - actor.position
+        let distance = towards.length
+
+        // Where they will be when it arrives - worked out twice, since where
+        // they will be changes how long it takes to get there. The throw
+        // lands right there (see BombSystem.throwBomb), so even a popper that
+        // does not touch them goes off on top of them.
+        let pace = enemy.moveInput.clampedToUnit() * (GameConfig.Player.moveSpeed * enemy.speedMultiplier)
+        var lead = towards
+        for _ in 0..<2 {
+            let flightTime = max(0, lead.length - GameConfig.Bomb.launchOffset) / GameConfig.Bomb.speed
+            lead = towards + pace * flightTime
+        }
+        // Running out of reach: as far as it goes, along the same line - the
+        // burst still catches somebody a step short of it.
+        if lead.length > reach { lead = lead.normalized() * reach }
+        guard lead.length > 0.01,
+              AIBrain.hasLineOfSight(from: actor.position, to: actor.position + lead, in: world) else {
+            return nil
+        }
+        let aim = lead
+
+        if let slot = stink, min(distance, lead.length) >= GameConfig.Assist.stinkFrom,
+           !world.gasAt(enemy.feet), !world.gasAt(actor.feet),
+           !closingIn(actor, along: towards) {
+            return (slot, aim)
+        }
+        if let slot = popper, min(distance, lead.length) >= GameConfig.Assist.popperFrom {
+            return (slot, aim)
+        }
+        return nil
+    }
+
+    /// The enemy your shot is pointed at, within throwReach and in plain
+    /// sight: the one nearest the line of the shot, and of two in line, the
+    /// nearer. With no shot, simply the nearest. Nil if nobody is.
+    private static func throwTarget(for actor: Actor, along shot: Vec2?,
+                                    in world: World) -> Actor? {
+        let aim = shot?.normalized() ?? Vec2(x: 1, y: 0)
+        guard aim.length > 0 else { return nil }
+        let cone = shot == nil ? Double.pi : GameConfig.Assist.throwCone
+        let range = GameConfig.Assist.throwReach
+
+        var best: (enemy: Actor, score: Double)?
+        for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let enemy = world.actors[id], enemy.team != actor.team,
+                  enemy.isAlive, enemy.invulnerability <= 0, !enemy.isHidden else { continue }
+            let towards = enemy.position - actor.position
+            let distance = towards.length
+            guard distance > 0.01, distance <= range else { continue }
+            let dot = max(-1, min(1, (aim.x * towards.x + aim.y * towards.y) / distance))
+            let angle = acos(dot)
+            guard angle <= cone else { continue }
+            let score = angle / cone + distance / range * 0.35
+            guard score < (best?.score ?? .greatestFiniteMagnitude),
+                  AIBrain.hasLineOfSight(from: actor.position, to: enemy.position, in: world) else {
+                continue
+            }
+            best = (enemy, score)
+        }
+        return best?.enemy
+    }
+
+    /// The direction of the last shot in this tick's commands - after aim
+    /// help has turned it - or nil if you are not shooting.
+    private static func shotDirection(in commands: [Command]) -> Vec2? {
+        for command in commands.reversed() {
+            if case .shoot(let direction) = command, direction.length > 0.01 { return direction }
+        }
+        return nil
+    }
+
+    private static func isItemUse(_ command: Command) -> Bool {
+        if case .useItem = command { return true }
+        return false
+    }
+
+    /// Walking towards them, near enough head on.
+    private static func closingIn(_ actor: Actor, along towards: Vec2) -> Bool {
+        let input = actor.moveInput
+        guard input.length > 0.3, towards.length > 0.01 else { return false }
+        let heading = input.normalized()
+        let at = towards.normalized()
+        return heading.x * at.x + heading.y * at.y > 0.3
     }
 
     // MARK: - Power-ups
