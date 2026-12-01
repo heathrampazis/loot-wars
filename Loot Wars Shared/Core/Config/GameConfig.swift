@@ -685,7 +685,12 @@ enum GameConfig {
         /// Everything paced by the match - loot bands, bombs, raid chests, bot
         /// upgrades, the late sharpening - arrives an eighth sooner.
         /// 210 -> 190 (Nov 2026): "the game duration to be a bit faster".
-        static let duration: Double = 190
+        /// 190 -> 140 (Dec 2026): Heath, "Its taking upwards of 10 minutes to
+        /// complete a game. It should be almost halved." Everything paced by the
+        /// match - supply drops, the bots' second bomb, base upgrades, the late
+        /// sharpening and so the endgame push - comes about a quarter sooner.
+        /// 140 -> 120 (Dec 2026): "games should be slightly faster".
+        static let duration: Double = 120
 
         /// How long into a match before bombs start turning up, in seconds.
         ///
@@ -863,14 +868,24 @@ enum GameConfig {
         /// map machines are the one exception and are left at four: they are
         /// contested landmarks rather than scenery, and a quarter fewer jackpots is
         /// an economy change wearing a map change's clothes.
-        static let width = 56
-        static let height = 56
+        ///
+        /// 56 -> 52 (Dec 2026): Heath, "maybe the map could be a bit smaller,
+        /// just a bit" - alongside the shorter-matches pass. About a seventh
+        /// less ground; trees, crates and the claim band scaled with it.
+        /// 52 -> 48 (Dec 2026): "make the map a tad smaller now that there is
+        /// less players" - six teams rather than eight (TeamID.count).
+        /// 48 -> 46 (Dec 2026): "make the map a tad tad smaller".
+        static let width = 46
+        static let height = 46
 
         /// How many tree clumps to try to place. Placement can fail when a spot is
         /// already taken, so treat this as a target rather than a guarantee.
         /// Thirty-five, down from forty-five with the map, so cover stays exactly
         /// as thick per tile of ground as it was.
-        static let treePatchCount = 35
+        /// 35 -> 30 (Dec 2026) with the 52-tile map, the same density again.
+        /// 30 -> 26 (Dec 2026) with the 48-tile map.
+        /// 26 -> 24 (Dec 2026) with the 46-tile map.
+        static let treePatchCount = 24
 
         /// Clumps are square, and either of these sizes.
         static let treePatchSizes = [2, 3]
@@ -907,7 +922,14 @@ enum GameConfig {
         /// the one it replaces: 3.6% of maps need the spacing relaxed against
         /// 4.9% before, none ever reach the floor, and the outermost claim
         /// overshoots the clamp by one tile rather than two.
-        static let claimRadius: ClosedRange<Double> = 18...23
+        /// 17...21 (Dec 2026) with the 52-tile map: the same one-tile overshoot
+        /// of claimMargin, and neighbours about thirteen tiles apart at the
+        /// inner edge of the band, still clear of claimSpacing.
+        /// 15...19 (Dec 2026) with the 48-tile map and six claims: the same
+        /// one-tile overshoot of claimMargin, and neighbours about fifteen tiles
+        /// apart at the inner edge (six sectors, not eight).
+        /// 14...18 (Dec 2026) with the 46-tile map, the same overshoot.
+        static let claimRadius: ClosedRange<Double> = 14...18
 
         /// How far round its own eighth of the map a claim may wander, as a share
         /// of that sector.
@@ -1226,9 +1248,10 @@ enum GameConfig {
         /// Master switch. Off gives you the quiet map back for testing anything else.
         static let enabled = true
 
-        /// How many of the seven other actors get a brain. Drop it to 1 while
-        /// watching a single bot's behaviour.
-        static let botCount = 7
+        /// How many of the other actors get a brain. Drop it to 1 while
+        /// watching a single bot's behaviour. 7 -> 5 (Dec 2026) with
+        /// TeamID.count 8 -> 6: six players a match, for shorter games.
+        static let botCount = 5
 
         /// How long a bot holds a direction before picking a new one. Randomised
         /// per decision, so seven bots never change their minds in unison.
@@ -1462,8 +1485,9 @@ enum GameConfig {
         /// raid another player". Open once the player has carried a bomb for
         /// playerRaidHeadStart seconds, or at playerRaidBy whatever happens.
         /// 20 / 150 -> 15 / 110 -> 10 / 90 (Nov 2026): games had slowed down.
+        /// 90 -> 60 (Dec 2026, shorter matches).
         static let playerRaidHeadStart: Double = 10
-        static let playerRaidBy: Double = 90
+        static let playerRaidBy: Double = 60
 
         /// Where a fight sits inside whatever range is available, as fractions of
         /// it. Fractions rather than tile counts so they can never again drift out
@@ -1600,7 +1624,8 @@ enum GameConfig {
         /// 1 = off. Was 0.4 (Nov 2026); Heath then: "i dont mind them going ham
         /// at each other". Back to 0.4 later the same day, climbing to
         /// botVsBotDamage, when the field was emptying too early.
-        static let botTruceDamage: Double = 0.4
+        /// 0.4 -> 0.55 (Dec 2026), with botVsBotDamage, for shorter matches.
+        static let botTruceDamage: Double = 0.55
 
         /// And for the rest of the match, bot on bot lands at this share (Nov
         /// 2026, one life). Bots were wiping each other out and leaving a 1v1
@@ -1613,7 +1638,11 @@ enum GameConfig {
         /// still fight each other all match, at full aggression; each fight
         /// just takes nearly twice as long to finish, so more of them are
         /// still standing for the end. The player is never part of it.
-        static let botVsBotDamage: Double = 0.55
+        /// 0.55 -> 0.8 (Dec 2026): matches were running past ten minutes, and
+        /// bots taking twice as long to finish each other off was a large part
+        /// of it - Heath wanted them "almost halved".
+        /// 0.8 -> 0.9 (Dec 2026): "games should be slightly faster".
+        static let botVsBotDamage: Double = 0.9
 
         /// Bots sharpen up towards the end (Nov 2026). From lateFrom of the way
         /// through the match to the whistle, their aim spread tightens by up to
@@ -1638,7 +1667,10 @@ enum GameConfig {
         /// eight at the start: 6 left is halfway there, 5 is three quarters).
         static let endgameAt = 4
         /// The endgame push starts once World.endgame reaches this.
-        static let endgameFrom: Double = 0.55
+        /// 0.55 -> 0.4 (Dec 2026, shorter matches): with eight starting, the
+        /// push is on once two are out (was three), or as the late stretch
+        /// begins to bite.
+        static let endgameFrom: Double = 0.4
         /// Health share a bot needs to join the push. Lower than fightFitAt and
         /// with no heals asked: at the end it is win or go home.
         /// 0.45 -> 0.3 (Dec 2026): Heath, bots "shouldnt be hiding in their
@@ -2698,7 +2730,9 @@ enum GameConfig {
         /// hole and two seconds at the flag before the owner can wall it shut.
         /// 12 -> 15 (Nov 2026): a raid gets a little longer before the hole
         /// can be walled up, so more of them finish.
-        static let raidGrace: Double = 15
+        /// 15 -> 20 (Dec 2026, shorter matches): flags falling sooner is what
+        /// brings the end of a match forward.
+        static let raidGrace: Double = 20
 
         /// Walls laid per trip while patching a breach.
         ///
@@ -3714,7 +3748,10 @@ enum GameConfig {
         /// smaller map was for.
         /// 34 -> 24 -> 20 (Nov 2026): Heath wants fewer crates, so loot is
         /// something you fight over rather than trip over.
-        static let lootboxCount = 20
+        /// 20 -> 18 (Dec 2026) with the 52-tile map, density held.
+        /// 18 -> 15 (Dec 2026) with the 48-tile map and six players.
+        /// 15 -> 14 (Dec 2026) with the 46-tile map.
+        static let lootboxCount = 14
 
         /// Minimum distance between two lootboxes, in tiles, so they do not cluster.
         static let lootboxSpacing: Double = 4

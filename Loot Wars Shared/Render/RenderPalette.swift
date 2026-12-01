@@ -145,8 +145,10 @@ enum RenderPalette {
         rgb(0x4F, 0x92, 0xDC),   // 2 blue
         rgb(0x7B, 0x5B, 0xD6),   // 3 purple
         rgb(0xF2, 0x91, 0x3D),   // 4 orange
-        rgb(0xE8, 0x6B, 0xB0),   // 5 pink
-        rgb(0xF0, 0xC9, 0x4A),   // 6 yellow
+        // Yellow ahead of pink (Dec 2026): with six teams only the first six
+        // colours are used, and Heath wanted yellow in and pink out.
+        rgb(0xF0, 0xC9, 0x4A),   // 5 yellow
+        rgb(0xE8, 0x6B, 0xB0),   // 6 pink
         rgb(0x3A, 0xB8, 0xD2)    // 7 cyan - was a slate blue-grey that read as "nobody's"
     ]
 
@@ -164,15 +166,15 @@ enum RenderPalette {
         rgb(0x3E, 0x7C, 0xFF),   // 2 blue
         rgb(0x9B, 0x5C, 0xFF),   // 3 purple
         rgb(0xFF, 0x8A, 0x1F),   // 4 orange
-        rgb(0xFF, 0x5F, 0xC4),   // 5 pink
-        rgb(0xFF, 0xD2, 0x1F),   // 6 yellow
+        rgb(0xFF, 0xD2, 0x1F),   // 5 yellow
+        rgb(0xFF, 0x5F, 0xC4),   // 6 pink
         rgb(0x2F, 0xD4, 0xF0)    // 7 cyan
     ]
 
     /// What each team is called on screen, by its colour (Nov 2026): the
     /// teams panel and the alerts say "RED", not a player's name.
     private static let colourNames = ["GREEN", "RED", "BLUE", "PURPLE",
-                                      "ORANGE", "PINK", "YELLOW", "CYAN"]
+                                      "ORANGE", "YELLOW", "PINK", "CYAN"]
 
     static func colourName(for team: TeamID) -> String {
         colourNames[team.raw % colourNames.count]
