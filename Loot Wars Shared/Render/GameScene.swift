@@ -281,6 +281,8 @@ final class GameScene: SKScene {
     /// Going down (Nov 2026): ELIMINATED, a red flash, and a dark edge that
     /// stays while you are down - see downMoment.
     private let eliminated = EliminatedNode()
+    /// FLAG LOST (Nov 2026) - see flagLostMoment.
+    private let flagLost = FlagLostNode()
     private let hitFlash = SKSpriteNode(texture: MomentArt.hitEdge)
     private let downEdge = SKSpriteNode(texture: MomentArt.downEdge)
     private var downShown = false
@@ -817,6 +819,7 @@ final class GameScene: SKScene {
         hud.addChild(countdown)
         hud.addChild(replayFrame)
         hud.addChild(eliminated)
+        hud.addChild(flagLost)
         for (wash, z) in [(downEdge, CGFloat(505)), (hitFlash, 506), (replayDream, 520),
                           (replayHaze, 521), (replayVeil, 522), (resultsBlur, 1490)] {
             wash.zPosition = z
@@ -1285,6 +1288,17 @@ final class GameScene: SKScene {
         } else {
             // The effects slow with the world, so a slow moment is slow all over.
             worldLayer.speed = CGFloat(scale)
+            if scale < 1 {
+                // Slowed: one small step every frame, sized to the slowed
+                // clock, so the world glides rather than holding each tick
+                // for several frames and jumping (Nov 2026).
+                accumulator = 0
+                let dt = min(GameConfig.fixedTimeStep, frameDelta * scale)
+                if dt > 0, !world.isOver {
+                    world.step(commands: gatherCommands(), dt: dt)
+                    replayRecorder.record(world)
+                }
+            }
             while accumulator >= GameConfig.fixedTimeStep, !world.isOver {
                 world.step(commands: gatherCommands(), dt: GameConfig.fixedTimeStep)
                 // Kept for the win replay - see ReplayRecorder.
@@ -2117,11 +2131,9 @@ final class GameScene: SKScene {
             case .flagCaptured(let team, let taker):
                 // The biggest moment in a match after the last elimination.
                 if team == world.localPlayer?.team {
-                    // The one moment that gets the banner (Nov 2026): Heath,
-                    // "only have that when you like lose your flag".
-                    announcement.show("FLAG LOST", subtitle: "NO MORE RESPAWNS",
-                                      accent: SKColor(red: 1, green: 0.45, blue: 0.42, alpha: 1))
-                    Haptics.shared.play(.warning)
+                    // Its own moment now, slowed and big (Nov 2026) - see
+                    // flagLostMoment. It was the small announcement banner.
+                    flagLostMoment()
                 } else if taker == world.localPlayerID {
                     hint.hide()
                     killBanner.confirm(title: "FLAG CAPTURED")
@@ -2706,21 +2718,100 @@ final class GameScene: SKScene {
     // (Nov 2026: "no stutter / slow motion for eliminations"). The HUD never
     // stops.
     //
-    // Slow motion mid-match - half a second at a third speed for your flag
-    // being taken and for a clutch kill - was here too and went: Heath, "it
-    // does feel a bit weird mid game, maybe remove there". Slow motion is the
-    // win replay's alone now.
+    // Slow motion mid-match went for a while (Heath, "it does feel a bit
+    // weird mid game") and came back for one moment only: your flag being
+    // taken (Nov 2026: "This is a serious moment in the game, it should
+    // slomo"). It glides rather than steps - see the step loop in update,
+    // which runs one small step a frame while the clock is slowed, so nothing
+    // jumps the way whole ticks held for several frames did in the replay.
 
     private var hitStopUntil: TimeInterval = 0
     private var lastHitStop: TimeInterval = -10
+    private var slowMo: (start: TimeInterval, length: TimeInterval)?
 
     private static let hitStopScale = 0.04
     /// A hit taking at least this share of its target's health is heavy.
     private static let heavyHit = 0.3
+    /// How slow the flag moment runs, and how it eases in and out.
+    private static let slowMoFloor = 0.3
+    private static let slowMoIn: TimeInterval = 0.18
+    private static let slowMoOut: TimeInterval = 0.55
 
     /// How fast the world's clock runs this frame, nought to one.
     private func timeScale(at now: TimeInterval) -> Double {
-        now < hitStopUntil ? GameScene.hitStopScale : 1
+        if now < hitStopUntil { return GameScene.hitStopScale }
+        guard let slow = slowMo else { return 1 }
+        let into = now - slow.start
+        guard into < slow.length else {
+            slowMo = nil
+            return 1
+        }
+        let low = GameScene.slowMoFloor
+        if into < GameScene.slowMoIn {
+            let t = into / GameScene.slowMoIn
+            return 1 + (low - 1) * t * (2 - t)
+        }
+        let outFrom = slow.length - GameScene.slowMoOut
+        if into > outFrom {
+            let t = (into - outFrom) / GameScene.slowMoOut
+            return low + (1 - low) * t * t
+        }
+        return low
+    }
+
+    /// Slows the world, and leans the camera in, for `length` real seconds.
+    private func slowMotion(for length: TimeInterval) {
+        guard momentsAllowed else { return }
+        slowMo = (lastUpdateTime, length)
+        let base = GridGeometry.zoom(for: size)
+        cameraController.node.run(.sequence([
+            Motion.eased(.scale(to: base * 0.86, duration: 0.3), Motion.cubicOut),
+            .wait(forDuration: max(0, length - 0.8)),
+            Motion.eased(.scale(to: base, duration: 0.5), Motion.inOut)
+        ]), withKey: "cameraZoom")
+    }
+
+    // MARK: - Flag lost (Nov 2026)
+    //
+    // Heath: "The banner when your flag gets stolen needs to be more
+    // impactful... it should slomo" and "There is also a glitch where the flag
+    // gets taken while the respawn screen is displayed, it overlaps and looks
+    // wrong. Both are important to display though."
+    //
+    // The world slows to a third for a second and a half and the camera leans
+    // in, a red edge flashes, and FLAG LOST lands big in the upper middle with
+    // NO MORE RESPAWNS under it. If you are down when it happens, ELIMINATED
+    // makes way for it (it takes the same spot) and the respawn card eases
+    // down a little so the two stack cleanly - FLAG LOST above, the card,
+    // now saying LAST LIFE or YOU'RE OUT, below. Going down while it is still
+    // up shows the card under it the same way, without ELIMINATED on top.
+
+    /// Where the respawn card sits while FLAG LOST is above it.
+    private static let cardUnderFlagLost: CGFloat = -40
+
+    private func flagLostMoment() {
+        guard matchLive, victoryAt == nil, replayClip == nil else { return }
+        slowMotion(for: 1.5)
+
+        hitFlash.size = size
+        hitFlash.removeAllActions()
+        hitFlash.alpha = 1
+        hitFlash.run(Motion.eased(.fadeOut(withDuration: 0.9), Motion.cubicOut))
+
+        SoundPlayer.shared.play(.notification)
+        Haptics.shared.play(.died)
+
+        flagLost.show(at: uiSize.height * 0.24)
+        if downShown {
+            eliminated.dismiss(animated: true)
+            makeRoomUnderFlagLost()
+        }
+    }
+
+    /// Eases the respawn card down out of FLAG LOST's way.
+    private func makeRoomUnderFlagLost() {
+        respawnBanner.run(Motion.eased(.moveTo(y: GameScene.cardUnderFlagLost, duration: 0.35),
+                                       Motion.cubicOut), withKey: "room")
     }
 
     /// Only mid-match: never in the countdown, the win or a replay.
@@ -2758,6 +2849,15 @@ final class GameScene: SKScene {
         hitFlash.removeAllActions()
         hitFlash.alpha = 1
         hitFlash.run(Motion.eased(.fadeOut(withDuration: 0.55), Motion.cubicOut))
+
+        // The card starts in the middle, or under FLAG LOST if that is up -
+        // and then ELIMINATED does not go on top of it (Nov 2026).
+        respawnBanner.removeAction(forKey: "room")
+        if flagLost.isShowing {
+            respawnBanner.position = CGPoint(x: 0, y: GameScene.cardUnderFlagLost)
+            return
+        }
+        respawnBanner.position = .zero
 
         let name = killer.flatMap { $0 == me.id ? nil : world.actors[$0]?.name }
         eliminated.show(by: name, at: uiSize.height * 0.24, final: world.isKnockedOut(me.team))
@@ -2865,6 +2965,7 @@ final class GameScene: SKScene {
         respawnBanner.dismiss()
         killBanner.dismiss()
         eliminated.dismiss(animated: true)
+        flagLost.dismiss()
         announcement.dismiss()
         rebuildTimer.dismiss()
         baseCompass.update(offset: nil, bounds: .zero)
