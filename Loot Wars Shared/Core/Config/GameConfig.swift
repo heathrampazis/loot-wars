@@ -1628,7 +1628,10 @@ enum GameConfig {
         static let endgameFrom: Double = 0.55
         /// Health share a bot needs to join the push. Lower than fightFitAt and
         /// with no heals asked: at the end it is win or go home.
-        static let endgameFightFitAt: Double = 0.45
+        /// 0.45 -> 0.3 (Dec 2026): Heath, bots "shouldnt be hiding in their
+        /// base" at the end. Matches endgameMendBelow, so there is no band of
+        /// health in which a bot neither pushes nor mends and just loiters.
+        static let endgameFightFitAt: Double = 0.3
         /// In the endgame a bot breaks off a fight only below this share.
         static let endgameRetreatAt: Double = 0.28
         /// How many bots at once go after one person in the endgame.
@@ -1652,7 +1655,32 @@ enum GameConfig {
         /// And a base whose flag still stands is worth this many tiles of walk
         /// to raid - more again for the player's.
         static let endgameFlagRaidReach: Double = 60
-        static let endgamePlayerBaseBonus: Double = 10
+        /// 10 -> 25 (Dec 2026): Heath, "the enemies really needs to be
+        /// targetting raids of players with flags left, especially at the end
+        /// of the game, regardless of whether the player is camped in the base".
+        static let endgamePlayerBaseBonus: Double = 25
+
+        // MARK: Endgame sieges (Dec 2026)
+        //
+        // Flag raids come before anything voluntary in the endgame - see
+        // AIBrain.endgameFlagRaid - and a bot short of bombs no longer goes off
+        // hunting the person behind the wall instead: it goes to the wall and
+        // waits for the next one, which comes quickly now.
+
+        /// The free bomb top-up in the endgame: this often, and up to this many.
+        /// Two opens any upgraded wall; three lets one bomb go in a fight
+        /// without ending the siege.
+        static let endgameBombSupplyInterval: Double = 6
+        static let endgameBombSupplyCap = 3
+        /// How many bombs a bot keeps back from fights in the endgame while any
+        /// flag it could raid still stands - enough to open an upgraded wall.
+        static let endgameBombReserve = 2
+        /// Going home to mend in the endgame: only this low, and only back up
+        /// to this. On the old numbers a bot on its last life went home below
+        /// 70% and stayed until 90%, so late in a match half the bots were
+        /// sitting in their bases.
+        static let endgameMendBelow: Double = 0.3
+        static let endgameMendUntil: Double = 0.6
 
         // MARK: Moving without circling or wedging (Nov 2026)
         //

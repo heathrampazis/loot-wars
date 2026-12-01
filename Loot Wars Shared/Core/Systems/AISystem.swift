@@ -63,12 +63,20 @@ enum AISystem {
 
         state.bombSupplyTimer -= dt
 
+        // Quicker and deeper in the endgame (Dec 2026), so a bot laying siege
+        // to a flag is never long without the bombs to open the wall - see
+        // AI.endgameBombSupplyInterval.
+        let endgame = world.inEndgame || world.finalBattle
+
         if state.bombSupplyTimer <= 0 {
-            state.bombSupplyTimer = GameConfig.AI.bombSupplyInterval
+            state.bombSupplyTimer = (endgame ? GameConfig.AI.endgameBombSupplyInterval
+                                             : GameConfig.AI.bombSupplyInterval)
                 * world.difficulty.bombSupplyScale
 
-            // Up to one, or two later on - see AI.bombSupplyCapLate.
-            let cap = world.matchProgress >= GameConfig.AI.bombSupplyCapLateFrom
+            // Up to one, or two later on - see AI.bombSupplyCapLate - and three
+            // in the endgame.
+            let cap = endgame ? GameConfig.AI.endgameBombSupplyCap
+                : world.matchProgress >= GameConfig.AI.bombSupplyCapLateFrom
                 ? GameConfig.AI.bombSupplyCapLate : GameConfig.AI.bombSupplyCap
             if actor.inventory.count(of: .bomb) < cap {
                 _ = actor.inventory.add(.bomb)
