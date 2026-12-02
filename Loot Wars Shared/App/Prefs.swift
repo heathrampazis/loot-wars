@@ -42,6 +42,7 @@ enum Prefs {
         static let difficulty = "difficulty"
         static let rankPoints = "rankPoints"
         static let rankScale = "rankScale"
+        static let rankBest = "rankBest"
         static let rankMatchOpen = "rankMatchOpen"
         static let playerName = "playerName"
         static let recentBotNames = "recentBotNames"
@@ -217,11 +218,17 @@ enum Prefs {
                 let scale = store.object(forKey: Key.rankScale) != nil
                     ? store.integer(forKey: Key.rankScale) : 250
                 if scale > 0, scale != Rank.pointsPerRank {
-                    points = Int((Double(points) * Double(Rank.pointsPerRank) / Double(scale)).rounded())
+                    let factor = Double(Rank.pointsPerRank) / Double(scale)
+                    points = min(Rank.maxPoints, Int((Double(points) * factor).rounded()))
                     store.set(points, forKey: Key.rankPoints)
                     store.set(Rank.pointsPerRank, forKey: Key.rankScale)
+                    // Your best moves with it.
+                    if store.object(forKey: Key.rankBest) != nil {
+                        let best = Int((Double(store.integer(forKey: Key.rankBest)) * factor).rounded())
+                        store.set(min(Rank.maxPoints, best), forKey: Key.rankBest)
+                    }
                 }
-                return points
+                return min(Rank.maxPoints, points)
             }
             var start = Rank.bronze
             if Prefs.matchesStarted > 0 {
@@ -243,6 +250,18 @@ enum Prefs {
     }
 
     static var rank: Rank { Rank.rank(forPoints: rankPoints) }
+
+    /// The most ELO you have ever had (Dec 2026), which sets the checkpoint you
+    /// cannot drop below - see Rank.floor(forBest:). Starts at what you have
+    /// now, and is rescaled along with rankPoints.
+    static var rankBest: Int {
+        get {
+            let now = rankPoints   // first, so any rescale has happened
+            guard store.object(forKey: Key.rankBest) != nil else { return now }
+            return max(now, store.integer(forKey: Key.rankBest))
+        }
+        set { store.set(max(0, newValue), forKey: Key.rankBest) }
+    }
 
     /// A match that has started and not yet been settled for your rank. Set
     /// as a match begins and cleared when it is settled, so a match walked out

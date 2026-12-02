@@ -72,13 +72,20 @@ enum PanelArt {
         shadow.zPosition = -1
         card.addChild(shadow)
 
-        let picture = SKSpriteNode(texture: SKTexture(image: image(size: size, corner: corner,
-                                                                  band: band, tone: tone)),
-                                   size: size)
+        // Drawn once per size (Dec 2026) - see pictureCache.
+        let key = "\(size.width)x\(size.height)|\(corner)|\(band ?? -1)|\(tone.face.description)"
+        let texture = pictureCache[key] ?? SKTexture(image: image(size: size, corner: corner,
+                                                                  band: band, tone: tone))
+        pictureCache[key] = texture
+        let picture = SKSpriteNode(texture: texture, size: size)
         picture.name = dressName
         picture.zPosition = 0.1
         card.addChild(picture)
     }
+
+    /// Card pictures already drawn, by size and look, so a sheet changing page
+    /// back to a height it has had before draws nothing new.
+    private static var pictureCache: [String: SKTexture] = [:]
 
     /// The card as a picture: dark border, light face, and the band across the
     /// top clipped to the inside of the border.

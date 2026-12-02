@@ -79,8 +79,12 @@ enum Progress {
         guard Prefs.rankMatchOpen else { return nil }
         Prefs.rankMatchOpen = false
         let before = Prefs.rankPoints
-        let after = max(0, before + Rank.change(place: place, of: players, at: Rank.rank(forPoints: before)))
+        let change = Rank.change(place: place, of: players, at: Rank.rank(forPoints: before))
+        // Kept off the last checkpoint you reached, and under the top - see
+        // Rank.apply.
+        let after = Rank.apply(change, to: before, best: Prefs.rankBest)
         Prefs.rankPoints = after
+        Prefs.rankBest = max(Prefs.rankBest, after)
         return RankChange(before: before, after: after)
     }
 

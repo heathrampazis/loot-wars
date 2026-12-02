@@ -21,6 +21,9 @@ final class RoadmapSheetContent: MenuSheetContent {
     /// Called when a card is tapped, with what it unlocks and at which level.
     var onSelect: ((Feature, Int) -> Void)?
 
+    /// Called when the RANK tab is tapped (Dec 2026) - see SheetTabs.
+    var onTab: ((SheetTab) -> Void)?
+
     /// Where the row was scrolled to when a card was opened, so coming back from
     /// its page puts you where you were rather than back at the start.
     private var returnTo: CGFloat?
@@ -52,7 +55,24 @@ final class RoadmapSheetContent: MenuSheetContent {
         min(screen.width * 0.9, 720)
     }
 
+    /// How tall the page is - and the RANK page beside it, so changing tab
+    /// does not resize the sheet (Dec 2026).
+    static var pageHeight: CGFloat {
+        SheetTabs.height + headerHeight + cardSize.height + 8 + 18
+    }
+
+    /// What the page was last drawn for. Drawn the same again - the usual case,
+    /// flicking between ROADMAP and RANK - it is kept rather than rebuilt (Dec
+    /// 2026): seventeen cards and their picture are the stutter otherwise.
+    private var laidOutFor: (width: CGFloat, xp: Int, dev: Bool)?
+
     func layOut(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
+        if let last = laidOutFor, last.width == width, last.xp == Prefs.totalXP,
+           last.dev == Prefs.devMode, returnTo == nil, !node.children.isEmpty {
+            return RoadmapSheetContent.pageHeight
+        }
+        laidOutFor = (width, Prefs.totalXP, Prefs.devMode)
+
         self.width = width
         node.removeAllChildren()
         crop.removeAllChildren()
@@ -62,6 +82,10 @@ final class RoadmapSheetContent: MenuSheetContent {
         let level = Progress.level
         let progress = Roadmap.level(forXP: Prefs.totalXP)
 
+        // ROADMAP | RANK across the top, and everything else under it.
+        node.addChild(SheetTabs.make(selected: .roadmap))
+        let below = -SheetTabs.height
+
         // MARK: Your level
 
         let title = SKLabelNode()
@@ -69,7 +93,7 @@ final class RoadmapSheetContent: MenuSheetContent {
                                           colour: RenderPalette.menuInk)
         title.horizontalAlignmentMode = .left
         title.verticalAlignmentMode = .center
-        title.position = CGPoint(x: -width / 2 + 4, y: -14)
+        title.position = CGPoint(x: -width / 2 + 4, y: below - 14)
         node.addChild(title)
 
         let xp = SKLabelNode()
@@ -79,7 +103,7 @@ final class RoadmapSheetContent: MenuSheetContent {
                                        weight: .semibold, colour: SKColor(white: 0, alpha: 0.5))
         xp.horizontalAlignmentMode = .right
         xp.verticalAlignmentMode = .center
-        xp.position = CGPoint(x: width / 2 - 4, y: -14)
+        xp.position = CGPoint(x: width / 2 - 4, y: below - 14)
         node.addChild(xp)
 
         // The bar runs between the title and the XP count, with a clear gap
@@ -88,7 +112,7 @@ final class RoadmapSheetContent: MenuSheetContent {
         let barRight = xp.position.x - xp.frame.width - 12
         let barWidth = max(40, barRight - barLeft)
         let track = SKShapeNode(path: CGPath(
-            roundedRect: CGRect(x: barLeft, y: -20, width: barWidth, height: 12),
+            roundedRect: CGRect(x: barLeft, y: below - 20, width: barWidth, height: 12),
             cornerWidth: 6, cornerHeight: 6, transform: nil))
         track.fillColor = SKColor(white: 0.88, alpha: 1)
         track.strokeColor = .clear
@@ -96,7 +120,7 @@ final class RoadmapSheetContent: MenuSheetContent {
 
         let share = CGFloat(progress.into) / CGFloat(max(1, progress.needed))
         let fill = SKShapeNode(path: CGPath(
-            roundedRect: CGRect(x: barLeft, y: -20, width: max(12, barWidth * share), height: 12),
+            roundedRect: CGRect(x: barLeft, y: below - 20, width: max(12, barWidth * share), height: 12),
             cornerWidth: 6, cornerHeight: 6, transform: nil))
         fill.fillColor = RenderPalette.menuPlay.face
         fill.strokeColor = .clear
@@ -108,7 +132,7 @@ final class RoadmapSheetContent: MenuSheetContent {
             dev.attributedText = MenuButtonNode.text("Dev mode: everything unlocked", size: 11,
                                             weight: .bold, colour: RenderPalette.menuSettings.edge)
             dev.verticalAlignmentMode = .center
-            dev.position = CGPoint(x: 0, y: -38)
+            dev.position = CGPoint(x: 0, y: below - 38)
             node.addChild(dev)
         }
 
@@ -116,7 +140,7 @@ final class RoadmapSheetContent: MenuSheetContent {
 
         let card = RoadmapSheetContent.cardSize
         let gap = RoadmapSheetContent.gap
-        let top = -RoadmapSheetContent.headerHeight - 6
+        let top = below - RoadmapSheetContent.headerHeight - 6
         let stripHeight = card.height + 8
 
         let window = SKSpriteNode(color: .white, size: CGSize(width: width, height: stripHeight))
@@ -159,7 +183,7 @@ final class RoadmapSheetContent: MenuSheetContent {
         strip.position.x = clamp(returnTo ?? wanted)
         returnTo = nil
 
-        return RoadmapSheetContent.headerHeight + stripHeight + 18
+        return RoadmapSheetContent.pageHeight
     }
 
     private func makeCard(_ feature: Feature, level: Int, unlocked: Bool,
@@ -259,7 +283,9 @@ final class RoadmapSheetContent: MenuSheetContent {
 
     // MARK: - Scrolling
 
-    func tap(at point: CGPoint) {}
+    func tap(at point: CGPoint) {
+        if let tab = SheetTabs.tab(at: point), tab != .roadmap { onTab?(tab) }
+    }
 
     func dragBegan(at point: CGPoint) {
         strip.removeAction(forKey: "settle")
