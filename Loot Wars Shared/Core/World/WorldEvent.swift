@@ -93,6 +93,10 @@ enum WorldEvent {
 
     /// A turret taking a hit and surviving it. The machine's event, for a turret.
     case turretHit(TurretID, at: Vec2)
+
+    /// The player's own arcade or turret, shot loose to be moved (Dec 2026) -
+    /// it is the item on the ground now. See ProjectileSystem.packUp.
+    case packedUp(at: Vec2)
     /// A player has shot their own wall without breaking it yet - see WallSystem.
     case wallHit(GridPoint, at: Vec2)
 

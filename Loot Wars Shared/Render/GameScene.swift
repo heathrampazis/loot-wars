@@ -2098,6 +2098,12 @@ final class GameScene: SKScene {
                 effectsRenderer.machineStruck(at: position)
                 SoundPlayer.shared.play(.objectHit, at: position, heardFrom: ears)
 
+            case .packedUp(let position):
+                // Your own arcade or turret, shot loose to be moved (Dec 2026):
+                // a little burst and a pop, and the item is on the ground.
+                effectsRenderer.machineStruck(at: position)
+                SoundPlayer.shared.play(.pop, at: position, heardFrom: ears)
+
             case .wallHit(let tile, let position):
                 // Your own wall, being shot down on purpose.
                 blockRenderer.hit(at: tile)

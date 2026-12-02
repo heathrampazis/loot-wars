@@ -64,6 +64,11 @@ struct Arcade {
     /// touched is not, for its first few seconds, a machine that was just shot.
     var secondsSinceHit: Double = 999
 
+    /// Its owner's shots so far towards picking it up, and when the last one
+    /// landed (Dec 2026) - see ProjectileSystem.packUp.
+    var packUp: Int = 0
+    var packUpAt: Double = -999
+
     /// Counts down to the next portion of health coming back.
     var mendTimer: Double = 0
 

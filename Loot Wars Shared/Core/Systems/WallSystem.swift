@@ -46,6 +46,9 @@ enum WallSystem {
     /// A shot has hit the wall on this tile. Hurts it only when it is the
     /// shooter's own wall and the shooter is a player.
     static func shot(_ tile: GridPoint, by projectile: Projectile, in world: World) {
+        // Your own walls stand up to your shots now (Dec 2026) - see
+        // Build.ownWallsShootable.
+        guard GameConfig.Build.ownWallsShootable else { return }
         guard world.map.contains(tile),
               let owner = world.map[tile].blockOwner,
               owner == projectile.team,

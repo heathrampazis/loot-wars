@@ -126,6 +126,16 @@ final class ActorRenderer {
     private final class ActorNodes {
         let root = SKNode()
 
+        /// The whole figure - body, helmet, head pieces, blaster - drawn as ONE
+        /// picture while it is see-through (Dec 2026), so it fades as a single
+        /// shape. Faded part by part, every layer showed through the one in
+        /// front of it: the helmet's back through its front, the head piece
+        /// through the head. Heath: "when using an invisbility item, the head
+        /// piece, helmet etc look a bit funky when everthing goes see through".
+        /// Only switched on while the figure is faded - see `ghosted` - since
+        /// drawing off screen every frame costs something.
+        let group = SKEffectNode()
+
         /// Carries the walk. Written every frame, which is exactly why it is its
         /// own node: the bob would otherwise have to share yScale and zRotation
         /// with the flinch and the heal, and a value rewritten sixty times a second
@@ -323,6 +333,13 @@ final class ActorRenderer {
                 nodes.root.alpha += (wanted - nodes.root.alpha) * ease
             } else {
                 nodes.root.alpha = wanted
+            }
+
+            // Faded: flattened into one picture first, so it fades as a whole -
+            // see ActorNodes.group.
+            let ghosted = nodes.root.alpha < 0.995 && nodes.root.alpha > 0.005
+            if nodes.group.shouldEnableEffects != ghosted {
+                nodes.group.shouldEnableEffects = ghosted
             }
 
             nodes.ring.position = nodes.root.position
@@ -648,7 +665,10 @@ final class ActorRenderer {
         nodes.body.addChild(nodes.figure)
         nodes.body.addChild(blaster)
         nodes.body.addChild(nodes.muzzle)
-        nodes.root.addChild(nodes.body)
+        nodes.group.shouldEnableEffects = false
+        nodes.group.shouldRasterize = false
+        nodes.group.addChild(nodes.body)
+        nodes.root.addChild(nodes.group)
         nodes.root.addChild(bar)
         if let goalLabel { nodes.root.addChild(goalLabel) }
 

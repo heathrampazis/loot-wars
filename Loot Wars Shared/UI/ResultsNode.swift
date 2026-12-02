@@ -168,6 +168,10 @@ final class ResultsNode: SKNode {
         xpFill.zPosition = 1
         levelRow.addChild(xpFill)
 
+        let border = BarArt.border(CGRect(x: -width / 2, y: -6, width: width, height: 12), corner: 6)
+        border.zPosition = 2
+        levelRow.addChild(border)
+
         xpGained.horizontalAlignmentMode = .left
         xpGained.verticalAlignmentMode = .center
         xpGained.position = CGPoint(x: width / 2 + 10, y: 0)

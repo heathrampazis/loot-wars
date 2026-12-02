@@ -2711,6 +2711,24 @@ enum GameConfig {
         /// blaster, two from the best, so it is quick when you mean it.
         static let wallShotHealth = 60
 
+        /// Whether a player's own walls can be shot down at all. Off since Dec
+        /// 2026: Heath, "I want to make it so that the player cannot break their
+        /// own walls by shooting them." Your shots still stop at them.
+        static let ownWallsShootable = false
+
+        /// Your OWN arcade or turret, shot by you, comes loose instead (Dec
+        /// 2026): it is picked up off its spot and drops at your feet as the
+        /// item, ready to stand up somewhere else. Heath: "they can however
+        /// break arcades and turrets to place them in a new spot by shooting
+        /// them. Chests shouldnt be broken though." This much blaster damage
+        /// does it - five shots from a starter blaster, as a wall was...
+        static let packUpHealth = 60
+        /// ...each within this many seconds of the last, or it starts over...
+        static let packUpWindow: Double = 3
+        /// ...and only with no enemy this close, so stray shots at a raider
+        /// standing behind your turret never pack it away mid-fight.
+        static let packUpSafeRange: Double = 9
+
         /// Seconds without a shot before a damaged wall is whole again, so stray
         /// shots in a fight never add up to a hole you did not mean to make. The
         /// health bar goes with it. Two, down from four: the bar was hanging about

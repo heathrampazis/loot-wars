@@ -126,6 +126,8 @@ final class RoadmapSheetContent: MenuSheetContent {
         fill.strokeColor = .clear
         fill.isHidden = share <= 0
         node.addChild(fill)
+        node.addChild(BarArt.border(CGRect(x: barLeft, y: below - 20, width: barWidth, height: 12),
+                                    corner: 6))
 
         if Prefs.devMode {
             let dev = SKLabelNode()
