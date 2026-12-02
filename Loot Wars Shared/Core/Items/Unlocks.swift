@@ -159,8 +159,12 @@ enum Roadmap {
         // accordingly. It will be the last unlockable item." The first four are
         // where they were; from there it is one every three levels, in the same
         // order. Skins sit on the levels in between - see Skin.level.
+        // Turrets 35 -> 6 (Dec 2026): Heath, "Spikes and base defenses need to
+        // be accessible earlier". The Disco Ball and Fireworks moved up a little
+        // into the gap it left.
         (3, .spikes),
         (4, .strength),
+        (6, .turrets),
         (7, .confettiPoppers),
         (10, .miniArcade),
         (13, .speed),
@@ -170,9 +174,8 @@ enum Roadmap {
         (26, .fullArcade),
         (29, .resistance),
         (32, .invisibility),
-        (35, .turrets),
-        (38, .discoBall),
-        (41, .fireworks),
+        (36, .discoBall),
+        (40, .fireworks),
         (44, .cosmicHelmet),
         (47, .cosmicBlaster),
         (50, .mythicalDiscoBall)

@@ -827,6 +827,10 @@ enum GameConfig {
         /// Then instant again, then 1 (Nov 2026): "it takes 1 second to raid a
         /// flag". The owner standing by it holds the capture again.
         static let captureTime: Double = 1
+        /// How long a bot takes to take the PLAYER's flag (Dec 2026): two
+        /// seconds rather than one, so a player who gets home in time can
+        /// stop it. Heath: "it should just be a tad easier to defend".
+        static let playerCaptureTime: Double = 2
 
         /// How close, in tiles from the flag, counts as standing by it.
         static let captureRadius: Double = 1.4
@@ -1512,8 +1516,30 @@ enum GameConfig {
         /// playerRaidHeadStart seconds, or at playerRaidBy whatever happens.
         /// 20 / 150 -> 15 / 110 -> 10 / 90 (Nov 2026): games had slowed down.
         /// 90 -> 60 (Dec 2026, shorter matches).
-        static let playerRaidHeadStart: Double = 10
-        static let playerRaidBy: Double = 60
+        /// 10 / 60 -> 25 / 110 (Dec 2026): Heath, "it feels like enemies just
+        /// infiltrate bases before the player even gets the opportunity to
+        /// even get a bomb. It needs to be balanced a bit." Bots' free bombs
+        /// start at 45 seconds; a player finds theirs in crates, and a minute
+        /// was often before the first one. Until then the player's flag cannot
+        /// be taken by a bot either - see FlagSystem.
+        /// 25 / 110 -> 15 / 80 (Dec 2026): Heath, "now the player isnt being
+        /// raided at all. im happy with getting raided, it should just be a tad
+        /// easier to defend". Raids come back sooner; how MANY come at once is
+        /// what was cut - see playerBaseRaiders.
+        static let playerRaidHeadStart: Double = 15
+        static let playerRaidBy: Double = 80
+
+        /// At most this many bots raiding the PLAYER's base at once, by any
+        /// route - a raid of their own, a third party, a raid party on the
+        /// leader, the endgame's flag raids (Dec 2026). Heath: "theres a lot of
+        /// 3rd partying etc. it just needs to be more balanced, im still happy
+        /// with it being hard". Two, and three in the final battle. A raid
+        /// already under way is never called off by this.
+        static let playerBaseRaiders = 2
+        static let finalPlayerBaseRaiders = 3
+        /// A third party joins a raid on the player's base only if nobody else
+        /// is raiding it yet - so a raid on you is one raid, not a pile-on.
+        static let playerThirdPartyRaiders = 1
 
         /// Where a fight sits inside whatever range is available, as fractions of
         /// it. Fractions rather than tile counts so they can never again drift out
@@ -1755,7 +1781,9 @@ enum GameConfig {
         /// within this many seconds of getting there (Dec 2026). Otherwise it
         /// moves on: another base, another person, a crate. See
         /// AIBrain.secondsToBreach.
-        static let siegePatience: Double = 10
+        /// 10 -> 5 (Dec 2026): a bot waiting at a wall reads as hovering, and
+        /// it holds one of the places on the player's base while it waits.
+        static let siegePatience: Double = 5
         /// How many bombs a bot keeps back from fights in the endgame while any
         /// flag it could raid still stands - enough to open an upgraded wall.
         static let endgameBombReserve = 2
@@ -2864,8 +2892,9 @@ enum GameConfig {
         /// again (standing on it keeps hurting).
         static let revealTime: Double = 4
         static let rearmTime: Double = 2
-        /// Most a base can hold.
-        static let maxPerBase = 6
+        /// Most a base can hold. 6 -> 3 (Dec 2026): Heath, "You should only be
+        /// able to place 3 spikes in a base".
+        static let maxPerBase = 3
         /// How many come out of a crate.
         static let perCrate = 2
         /// How close to the base's walls a bot sets them - see
@@ -3662,7 +3691,18 @@ enum GameConfig {
         /// in thirty-five - roughly one every other match for somebody opening
         /// crates steadily. Bots still get theirs on seal, so this is what makes a
         /// turret in YOUR base something you earned.
-        static let turretWeight = 9
+        ///
+        /// By match progress since Dec 2026, commonest early: Heath, "Spikes and
+        /// base defenses need to be accessible earlier". About one crate in
+        /// fifteen in the first third, when a base most needs one, falling back
+        /// to the old rate late on.
+        static func turretWeight(at progress: Double) -> Int {
+            switch progress {
+            case ..<0.35: return 22
+            case ..<0.70: return 14
+            default:      return 9
+            }
+        }
 
         /// Share of crates on the map that are the good ones.
         ///

@@ -719,6 +719,18 @@ enum AIBrain {
 
             if !(raiding && !underFire), !committed,
                rival || shouldEngage(enemy, actor: actor, in: world) {
+                // Shut in their own base, and this bot is carrying the way in:
+                // blow the wall and go for the flag, rather than trade shots
+                // with somebody behind a wall (Dec 2026). Heath: "enemies are
+                // hovering the base and not raiding, they can raid me and they
+                // should!"
+                if holedUp(enemy, in: world), world.raidable(enemy.team),
+                   roomToRaid(enemy.team, cap: GameConfig.AI.maxRaidersPerBase,
+                              except: actor.id, in: world),
+                   let wall = breachTile(into: enemy.team, for: actor, in: world),
+                   canBreach(wall, actor: actor, in: world) {
+                    return .raid(wall)
+                }
                 return .fight(enemy.id)
             }
         }
@@ -1432,8 +1444,12 @@ enum AIBrain {
             guard score > 0, score > (best?.score ?? 0) else { continue }
 
             let goal: AIGoal?
+            let room = roomToRaid(team, cap: crowd, except: actor.id, in: world)
             if world.baseIsBreached(team) {
-                goal = raiders(on: team, except: actor.id, in: world) >= crowd ? nil : .capture(team)
+                goal = room ? .capture(team) : nil
+            } else if team == you, !room {
+                // The player's base already has its raiders (Dec 2026).
+                goal = nil
             } else if let wall = breachTile(into: team, for: actor, in: world),
                       breachInReach(wall, actor: actor, in: world) {
                 goal = .raid(wall)
@@ -1501,6 +1517,7 @@ enum AIBrain {
     private static func chase(_ quarry: Actor, for actor: Actor, in world: World) -> AIGoal? {
         guard holedUp(quarry, in: world) else { return .hunt(quarry.id) }
         guard world.raidable(quarry.team),
+              roomToRaid(quarry.team, cap: GameConfig.AI.endgameGang, except: actor.id, in: world),
               let wall = breachTile(into: quarry.team, for: actor, in: world),
               breachInReach(wall, actor: actor, in: world) else { return nil }
         return .raid(wall)
@@ -1654,7 +1671,10 @@ enum AIBrain {
             raiders += 1
         }
 
-        guard raiders > 0, raiders < world.difficulty.gangSize else { return nil }
+        guard raiders > 0, raiders < world.difficulty.gangSize,
+              // On the player's base, no more than AI.playerBaseRaiders (Dec 2026).
+              roomToRaid(runaway, cap: world.difficulty.gangSize, except: actor.id, in: world)
+        else { return nil }
 
         if world.baseIsBreached(runaway) {
             return remaining(at: runaway, for: actor, in: world)
@@ -1707,13 +1727,13 @@ enum AIBrain {
         // whose wall is shut has not broken in, it is trespassing on the lawn.
         guard world.baseIsBreached(team), world.raidable(team) else { return nil }
 
-        // Its turret, then the flag - see remaining(at:). The base is already
-        // open here.
+        // The flag first, then its turret - see remaining(at:). The base is
+        // already open here.
+        if world.flagsCapturable, world.hasFlag(team) { return .capture(team) }
+
         if let turret = turretStanding(at: team, nearest: actor.position, in: world) {
             return .silence(turret.id)
         }
-
-        if world.flagsCapturable, world.hasFlag(team) { return .capture(team) }
 
         if let chest = chestToBreak(at: team, for: actor, in: world) {
             return .robChest(chest.id)
@@ -1817,11 +1837,15 @@ enum AIBrain {
         // raidGoal picks the wall. Then its turret, then the flag (Nov 2026,
         // flags). Heath: "infiltrate the base, take out turrets and FOCUS on
         // taking the flag".
+        //
+        // The flag FIRST now, turret or no turret (Dec 2026): Heath, "enemies
+        // need to go for the flag when raiding, not just blow the wall and
+        // attack a turret?? thats not the goal". The gun still goes to the
+        // turret on the way in and while the flag comes down - see
+        // shotToTake - but the feet go to the flag. The turret is dealt with
+        // after, with the chests and machines.
         if world.flagsCapturable, world.hasFlag(victim) {
             guard world.baseIsBreached(victim) else { return nil }
-            if let turret = turretStanding(at: victim, nearest: actor.position, in: world) {
-                return .silence(turret.id)
-            }
             return .capture(victim)
         }
 
@@ -1937,7 +1961,11 @@ enum AIBrain {
             // An open base that already has its share of raiders is left to
             // them (Nov 2026) - see AI.maxRaidersPerBase.
             if world.baseIsBreached(team),
-               raiders(on: team, except: actor.id, in: world) >= GameConfig.AI.maxRaidersPerBase {
+               !roomToRaid(team, cap: GameConfig.AI.maxRaidersPerBase, except: actor.id, in: world) {
+                goal = nil
+            } else if team == world.localPlayer?.team,
+                      !roomToRaid(team, cap: GameConfig.AI.maxRaidersPerBase, except: actor.id, in: world) {
+                // The player's base already has its raiders (Dec 2026).
                 goal = nil
             } else if world.baseIsBreached(team) {
                 goal = remaining(at: team, for: actor, in: world)
@@ -2436,8 +2464,12 @@ enum AIBrain {
             // Only a bot already in the area, and only while the raid is not
             // already crowded (Nov 2026): "not every player should swarm a
             // base in a raid".
+            // The player's base, only while nobody else is at it (Dec 2026) -
+            // see AI.playerThirdPartyRaiders.
+            let cap = team == world.localPlayer?.team ? GameConfig.AI.playerThirdPartyRaiders
+                                                      : GameConfig.AI.maxRaidersPerBase
             guard distance <= GameConfig.AI.thirdPartyRange,
-                  raiders(on: team, except: actor.id, in: world) < GameConfig.AI.maxRaidersPerBase,
+                  roomToRaid(team, cap: cap, except: actor.id, in: world),
                   distance < (best?.distance ?? .greatestFiniteMagnitude) else { continue }
             best = (team, distance)
         }
@@ -2446,11 +2478,34 @@ enum AIBrain {
         return remaining(at: team, for: actor, in: world)
     }
 
+    /// Whether one more bot may raid this base: fewer than `cap` already at
+    /// it - and for the PLAYER's base, never more than AI.playerBaseRaiders
+    /// (three in the final battle) by any route (Dec 2026).
+    private static func roomToRaid(_ team: TeamID, cap: Int, except id: ActorID,
+                                   in world: World) -> Bool {
+        var limit = cap
+        if team == world.localPlayer?.team {
+            limit = min(cap, world.finalBattle ? GameConfig.AI.finalPlayerBaseRaiders
+                                               : GameConfig.AI.playerBaseRaiders)
+        }
+        return raiders(on: team, except: id, in: world) < limit
+    }
+
     /// How many other bots are raiding this base right now - see
     /// AI.maxRaidersPerBase.
+    ///
+    /// Right NOW: a bot whose current goal is a raid on it - its wall, its
+    /// flag, its turret, a chest or a machine in it (Dec 2026). It used to be
+    /// any bot that still REMEMBERED raiding it (AIState.raidingBase, held for
+    /// AI.raidHold seconds), so a raider that had backed off, gone to mend or
+    /// started a fight outside still filled a place - and with the player's
+    /// base capped at two, raids on the player stalled while bots hovered
+    /// round it. Heath: "enemies are hovering the base and not raiding".
     private static func raiders(on team: TeamID, except id: ActorID, in world: World) -> Int {
-        world.actors.values.filter {
-            $0.id != id && $0.isAlive && $0.team != team && $0.ai?.raidingBase == team
+        world.actors.keys.sorted(by: { $0.raw < $1.raw }).filter { other in
+            guard other != id, let bot = world.actors[other], bot.isAlive, bot.team != team,
+                  let goal = bot.ai?.goal, goal.isRaiding else { return false }
+            return base(of: goal, in: world) == team
         }.count
     }
 
@@ -4180,6 +4235,16 @@ enum AIBrain {
         // A turret is furniture that shoots back, and aimed at the same way: at
         // the box, with no lead, because it does not move.
         if defender == nil, case .silence(let id) = state.goal, let turret = world.turrets[id] {
+            return aimAtTarget(turret.centre, halfSpan: AIBrain.turretFaceInset,
+                               from: actor, in: world)
+        }
+
+        // Going for the flag, nobody to shoot: the base's turret, if it is in
+        // range, so it is not free to pick the raider off while the flag comes
+        // down (Dec 2026). The feet stay on the flag.
+        if defender == nil, case .capture(let team) = state.goal,
+           let turret = turretStanding(at: team, nearest: actor.position, in: world),
+           (turret.centre - actor.position).length <= GameConfig.Blaster.range {
             return aimAtTarget(turret.centre, halfSpan: AIBrain.turretFaceInset,
                                from: actor, in: world)
         }
