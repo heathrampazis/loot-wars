@@ -1018,7 +1018,9 @@ final class GameScene: SKScene {
     /// while they are hidden, invisible or in foam. The bots are coming for you
     /// meanwhile - see AIBrain.endgamePush.
     private func updateEnemyCompass() {
-        guard world.finalBattle, !matchDone, matchLive, let me = world.localPlayer else {
+        // Only for the last few (Dec 2026) - see AI.enemyMarkersAt.
+        guard world.finalBattle, world.stillIn <= GameConfig.AI.enemyMarkersAt,
+              !matchDone, matchLive, let me = world.localPlayer else {
             enemyCompass.update(targets: [], bounds: .zero)
             return
         }

@@ -1747,6 +1747,13 @@ enum GameConfig {
         /// once, no wandering off after loot - and the player's screen shows
         /// where everybody is (GameScene.updateEnemyCompass).
         static let finalBattleAt = 4
+        /// The enemy markers on the edge of the player's screen come later
+        /// than the final battle itself (Dec 2026): only once this many are
+        /// left in, you included - you and the last two. Heath: "make the
+        /// enemy UAV indicators appear later, like last couple of players left
+        /// type of thing, they are appearing way too early". With six players
+        /// the final battle starts at four left, which was half the match.
+        static let enemyMarkersAt = 3
         static let finalPlayerPull: Double = 0.45
         static let finalGang = 4
         /// And a base whose flag still stands is worth this many tiles of walk
