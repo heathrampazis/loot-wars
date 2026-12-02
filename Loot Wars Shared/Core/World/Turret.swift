@@ -51,6 +51,11 @@ struct Turret {
     /// Set by World when the turret goes down and when the upgrade is bought.
     var level: Int = 0
 
+    /// Its owner's shots so far towards picking it up, and when the last one
+    /// landed (Dec 2026) - see ProjectileSystem.packUp.
+    var packUp: Int = 0
+    var packUpAt: Double = -999
+
     var maxHealth: Int {
         let base = fortified ? GameConfig.Turret.botHealth : GameConfig.Turret.health
         return scaled(base, by: GameConfig.Upgrades.turretHealth)

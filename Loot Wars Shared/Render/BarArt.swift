@@ -72,3 +72,21 @@ enum BarArt {
         return (bar, fill)
     }
 }
+
+
+// MARK: - Progress bar border (Dec 2026)
+
+extension BarArt {
+    /// A dark border round a progress bar - the XP and rank bars on the menu,
+    /// the roadmap and the results - drawn over the fill so the fill's ends
+    /// never cover it. Heath: "i want an border outline on progress bars". The
+    /// game's own near-black, as the health bars and every outline have.
+    static func border(_ rect: CGRect, corner: CGFloat, width: CGFloat = 2.5) -> SKShapeNode {
+        let edge = SKShapeNode(path: CGPath(roundedRect: rect, cornerWidth: corner,
+                                            cornerHeight: corner, transform: nil))
+        edge.fillColor = .clear
+        edge.strokeColor = RenderPalette.menuInk
+        edge.lineWidth = width
+        return edge
+    }
+}

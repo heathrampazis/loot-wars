@@ -97,9 +97,24 @@ enum ProjectileSystem {
             guard var machine = world.arcades[id],
                   machine.hitbox.contains(projectile.position) else { continue }
 
-            // Not the map's, and not your own - you cannot shoot your own furniture
-            // apart, which would only ever be an accident.
-            guard let owner = machine.owner, owner != projectile.team else { return true }
+            // Not the map's. Your own comes loose rather than breaking, to be
+            // stood up somewhere else (Dec 2026) - see packUp.
+            guard let owner = machine.owner else { return true }
+            if owner == projectile.team {
+                if let total = packUp(&machine.packUp, at: &machine.packUpAt,
+                                      by: projectile, in: world) {
+                    if total >= GameConfig.Build.packUpHealth {
+                        world.removeArcade(id)
+                        world.spawnGroundItem(.item(.arcade(machine.kind)), at: machine.centre,
+                                              from: machine.centre)
+                        world.record(.packedUp(at: machine.centre))
+                    } else {
+                        world.arcades[id] = machine
+                        world.record(.machineHit(id, at: machine.centre))
+                    }
+                }
+                return true
+            }
 
             machine.health -= projectile.damage
 
@@ -151,8 +166,24 @@ enum ProjectileSystem {
     /// Sorted, because this hands out damage and damage decides who scores.
     private static func hitTurret(by projectile: Projectile, in world: World) -> Bool {
         for id in world.turrets.keys.sorted(by: { $0.raw < $1.raw }) {
-            guard let turret = world.turrets[id],
+            guard var turret = world.turrets[id],
                   turret.hitbox.contains(projectile.position) else { continue }
+
+            // Your own comes loose rather than breaking (Dec 2026) - see packUp.
+            if turret.owner == projectile.team {
+                if let total = packUp(&turret.packUp, at: &turret.packUpAt,
+                                      by: projectile, in: world) {
+                    if total >= GameConfig.Build.packUpHealth {
+                        world.removeTurret(id)
+                        world.spawnGroundItem(.item(.turret), at: turret.centre, from: turret.centre)
+                        world.record(.packedUp(at: turret.centre))
+                    } else {
+                        world.turrets[id] = turret
+                        world.record(.turretHit(id, at: turret.centre))
+                    }
+                }
+                return true
+            }
 
             TurretSystem.hit(id, for: projectile.damage,
                              by: projectile.owner, of: projectile.team, in: world)
@@ -160,6 +191,24 @@ enum ProjectileSystem {
         }
 
         return false
+    }
+
+    /// A player's shot on their own arcade or turret (Dec 2026): counts towards
+    /// picking it up - Build.packUpHealth of damage, each shot within
+    /// Build.packUpWindow of the last. Returns the running total, or nil when
+    /// the shot does not count: a turret's own shot, a bot's (bots never move
+    /// their furniture), or an enemy close enough that this is a fight and the
+    /// shot a stray (Build.packUpSafeRange). Chests are never picked up this
+    /// way - a chest holds things.
+    private static func packUp(_ total: inout Int, at last: inout Double,
+                               by projectile: Projectile, in world: World) -> Int? {
+        guard !projectile.fromTurret,
+              let shooter = world.actors[projectile.owner], shooter.ai == nil,
+              !world.enemyNear(shooter, within: GameConfig.Build.packUpSafeRange) else { return nil }
+        if world.elapsed - last > GameConfig.Build.packUpWindow { total = 0 }
+        total += projectile.damage
+        last = world.elapsed
+        return total
     }
 
     private static func actorHit(by projectile: Projectile,

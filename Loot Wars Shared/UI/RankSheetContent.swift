@@ -111,6 +111,9 @@ final class RankSheetContent: MenuSheetContent {
             fill.strokeColor = .clear
             flat.addChild(fill)
         }
+        flat.addChild(BarArt.border(CGRect(x: -barWidth / 2, y: rowY - barHeight / 2,
+                                           width: barWidth, height: barHeight),
+                                    corner: barHeight / 2, width: 3))
 
         // MARK: How far along
 
