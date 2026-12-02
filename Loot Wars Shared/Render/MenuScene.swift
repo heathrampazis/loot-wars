@@ -137,6 +137,8 @@ final class MenuScene: SKScene {
     /// Settings redraws it.
     private var badgeDevMode = false
     private let roadmap = RoadmapSheetContent()
+    /// Your rank in full, the RANK tab beside the roadmap (Dec 2026).
+    private let rankPage = RankSheetContent()
     /// The skins picker, behind the Skins button (Dec 2026).
     private let skins = SkinsSheetContent()
     private let featureDetail = FeatureDetailContent()
@@ -176,6 +178,18 @@ final class MenuScene: SKScene {
         legalContent.onBack = { [weak self] in
             guard let self else { return }
             self.sheet.show(title: "ABOUT", content: self.aboutContent)
+        }
+
+        // ROADMAP | RANK, the two tabs of the profile sheet (Dec 2026).
+        roadmap.onTab = { [weak self] _ in
+            guard let self else { return }
+            SoundPlayer.shared.play(.select)
+            self.sheet.show(title: "RANK", content: self.rankPage)
+        }
+        rankPage.onTab = { [weak self] _ in
+            guard let self else { return }
+            SoundPlayer.shared.play(.select)
+            self.sheet.show(title: "ROADMAP", content: self.roadmap)
         }
 
         // A roadmap card to its own page, and back.

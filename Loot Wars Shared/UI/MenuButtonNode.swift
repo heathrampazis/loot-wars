@@ -240,6 +240,14 @@ final class MenuButtonNode: SKNode {
         let pad = blur * 3
         let canvas = CGSize(width: width + pad * 2, height: height + pad * 2)
 
+        // Made once per size (Dec 2026). A Core Image blur on a card-sized
+        // canvas is slow, and the menu sheet asked for a fresh one every time
+        // it changed page - the stutter switching ROADMAP and RANK.
+        let key = "\(width)x\(height)|\(corner)|\(blur)"
+        if let held = shadowCache[key] {
+            return SKSpriteNode(texture: held, size: canvas)
+        }
+
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = false
         format.scale = 2
@@ -264,8 +272,11 @@ final class MenuButtonNode: SKNode {
             }
         }
 
+        shadowCache[key] = texture
         return SKSpriteNode(texture: texture, size: canvas)
     }
+
+    private static var shadowCache: [String: SKTexture] = [:]
 
     /// One Core Image context for every shadow on the screen - they are
     /// expensive to make and there is no reason to make more than one.

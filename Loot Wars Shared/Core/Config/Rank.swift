@@ -18,8 +18,15 @@
 //  The rank IS the difficulty: it replaced the Easy / Medium / Hard /
 //  Hardcore setting, one rank each - see difficulty.
 //
-//  Shown on the menu as the shield on your level badge, and nowhere else
-//  (Heath: no separate rank screen) - see RankArt.
+//  Shown on the menu as the shield on your level badge, and in full on the
+//  RANK page behind it (Dec 2026) - see RankArt and RankSheetContent.
+//
+//  ELO (Dec 2026): Heath, "I want to see ELO, how much ELO to next rank etc...
+//  I want to see checkpoints for different ranks". The points are shown as
+//  ELO, ten times what they were so the numbers read like a rating, and
+//  climbing is just as quick. Capped at maxPoints. Every checkpointEvery
+//  there is a CHECKPOINT: once you have reached one you can never drop below
+//  it, so a bad run never undoes everything - see floor(forBest:).
 //
 //  The rules live here in Core, beside Roadmap's. Remembering the total is
 //  the app's job - see Prefs.rankPoints and Progress.settleRank.
@@ -52,7 +59,32 @@ enum Rank: Int, CaseIterable {
     /// faster rate". About four good matches up a rank at Gold, and about
     /// four bad ones down. A total saved on the old width is rescaled the
     /// first time it is read - see Prefs.rankPoints.
-    static let pointsPerRank = 100
+    /// 100 -> 1000 (Dec 2026), with every match's points ten times bigger,
+    /// for ELO: the same pace, numbers that read like a rating.
+    static let pointsPerRank = 1000
+
+    /// The most ELO there is (Dec 2026): two ranks' worth of Platinum to climb.
+    /// Heath: "it should just have a limit at a reasonable number".
+    static let maxPoints = 5000
+
+    /// A checkpoint every this much ELO (Dec 2026) - 500, 1000, 1500... Once you
+    /// have reached one, you cannot fall below it.
+    static let checkpointEvery = 500
+
+    /// Every checkpoint there is, lowest first.
+    static let checkpoints: [Int] = Array(stride(from: checkpointEvery, to: maxPoints, by: checkpointEvery))
+
+    /// The lowest your ELO can go, given the most you have ever had: the
+    /// highest checkpoint you have reached, or nought.
+    static func floor(forBest best: Int) -> Int {
+        checkpoints.last { $0 <= best } ?? 0
+    }
+
+    /// Where a match leaves you: moved by the change, kept off the floor your
+    /// best has earned, and under the top.
+    static func apply(_ change: Int, to points: Int, best: Int) -> Int {
+        min(maxPoints, max(floor(forBest: max(best, points)), points + change))
+    }
 
     /// Where this rank starts, in rank points.
     var floor: Int { rawValue * Rank.pointsPerRank }
@@ -76,7 +108,8 @@ enum Rank: Int, CaseIterable {
 
     /// What each place is worth in a six-player match, first to last. Other
     /// sizes read the same curve stretched to fit - see change.
-    static let placePoints: [Double] = [30, 20, 10, -5, -15, -25]
+    /// Ten times what they were since ELO (Dec 2026).
+    static let placePoints: [Double] = [300, 200, 100, -50, -150, -250]
 
     /// Gains shrink and losses grow as you climb: Bronze is quick to get out
     /// of and easy to stay out of; Platinum has to be held.
