@@ -55,8 +55,12 @@ final class FlagRenderer {
 
             // The capture ring, redrawn only when it moves. None when capture
             // is instant (captureTime 0).
-            guard GameConfig.Flag.captureTime > 0 else { continue }
-            let share = min(1, flag.progress / GameConfig.Flag.captureTime)
+            // The player's own flag takes longer to take (Dec 2026) - see
+            // Flag.playerCaptureTime.
+            let full = team == world.localPlayer?.team ? GameConfig.Flag.playerCaptureTime
+                                                        : GameConfig.Flag.captureTime
+            guard full > 0 else { continue }
+            let share = min(1, flag.progress / full)
             guard abs(share - (drawnProgress[team] ?? -1)) > 0.01 else { continue }
             drawnProgress[team] = share
             drawn.ring.isHidden = share <= 0

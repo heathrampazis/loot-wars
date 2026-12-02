@@ -101,7 +101,8 @@ enum LootTable {
             (.item(.stink),   18),
             (.item(.foam),    9),
             (.item(.popper),  40),
-            (.item(.spikes),  16),
+            // Up from 16 (Dec 2026): base defences earlier in a match.
+            (.item(.spikes),  26),
 
             // Three helmet rows became two, at the same total weight, so gear is
             // exactly as likely to come out of an early crate as it was - there is
@@ -118,7 +119,7 @@ enum LootTable {
             (.item(.stink),   16),
             (.item(.foam),    8),
             (.item(.popper),  40),
-            (.item(.spikes),  16),
+            (.item(.spikes),  22),
 
             // The Blaster 2 is gone: by now everybody has better, so that row was a
             // roll that produced nothing.
@@ -397,7 +398,7 @@ enum LootTable {
         // rather than go looking for. The bots are handed one on seal most of the
         // time; this is how everybody else gets theirs.
         rows.append((pickup: .item(.turret),
-                     weight: GameConfig.Loot.turretWeight))
+                     weight: GameConfig.Loot.turretWeight(at: progress)))
 
         // A rare crate cannot hand you a bandage.
         //

@@ -54,7 +54,7 @@ enum Skin: String, CaseIterable {
     }
 
     /// The level it unlocks at, threaded between the roadmap's features (3, 4,
-    /// 7, 10, 13, 16, 20, 23, 26, 29, 32, 35, 38, 41, 44, 47, 50 since Dec 2026)
+    /// 6, 7, 10, 13, 16, 20, 23, 26, 29, 32, 36, 40, 44, 47, 50 since Dec 2026)
     /// so that no level hands out two things at once.
     var level: Int {
         switch self {

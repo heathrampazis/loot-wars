@@ -41,16 +41,23 @@ enum FlagSystem {
 
         guard world.flagsCapturable else { return }
         let reach = GameConfig.Flag.captureRadius
-        let full = GameConfig.Flag.captureTime
-
         for team in world.flags.keys.sorted(by: { $0.raw < $1.raw }) {
+            // Slower to take the player's own flag (Dec 2026) - see
+            // Flag.playerCaptureTime.
+            let full = team == world.localPlayer?.team ? GameConfig.Flag.playerCaptureTime
+                                                        : GameConfig.Flag.captureTime
             guard var flag = world.flags[team], flag.placed, flag.standing,
                   let spot = world.flagPosition(of: team) else { continue }
 
             let near = world.actors.keys.sorted(by: { $0.raw < $1.raw })
                 .compactMap { world.actors[$0] }
                 .filter { $0.isAlive && ($0.position - spot).length <= reach }
-            let takers = near.filter { $0.team != team }
+            // A bot cannot take the PLAYER's flag before the player's base is
+            // open to raids (Dec 2026) - see World.raidable and
+            // AI.playerRaidBy. Before that, one chasing you home is just a
+            // fight, not a flag lost.
+            let raidable = world.raidable(team)
+            let takers = near.filter { $0.team != team && ($0.ai == nil || raidable) }
             let defended = near.contains { $0.team == team }
 
             if let taker = takers.first {
