@@ -24,7 +24,7 @@ enum ItemArt {
 
     static func texture(for pickup: Pickup) -> SKTexture {
         // In a 3D match, the 3D items' own pictures - see ToonIcons.
-        if Stage3D.shared.isActive, let icon = ToonIcons.texture(for: pickup) { return icon }
+        if Stage3D.shared.isActive || Stage3D.pictures > 0, let icon = ToonIcons.texture(for: pickup) { return icon }
 
         if let cached = cache[pickup] { return cached }
 
