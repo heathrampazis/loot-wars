@@ -23,6 +23,9 @@ enum ItemArt {
     static var viewer: TeamID?
 
     static func texture(for pickup: Pickup) -> SKTexture {
+        // In a 3D match, the 3D items' own pictures - see ToonIcons.
+        if Stage3D.shared.isActive, let icon = ToonIcons.texture(for: pickup) { return icon }
+
         if let cached = cache[pickup] { return cached }
 
         // Drawn in code, in the viewer's colour - see TurretArt.icon. Not kept in

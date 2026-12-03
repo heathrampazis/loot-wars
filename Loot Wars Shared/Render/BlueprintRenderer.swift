@@ -113,9 +113,13 @@ final class BlueprintRenderer {
     /// text hint, so nobody is told to tap something that is not there.
     private(set) var hasSlots = false
 
+    /// What is showing, for the 3D world to draw the same squares - see Stage3D.
+    private(set) var markers: [(tile: GridPoint, alpha: CGFloat, scale: CGFloat)] = []
+
     // MARK: - Drawing
 
     func sync(with world: World, dt: TimeInterval) {
+        markers.removeAll()
         guard let player = world.localPlayer, player.isAlive, !world.isOver,
               world.canBuild(player.team),
               world.claim(for: player.team)?
@@ -180,6 +184,7 @@ final class BlueprintRenderer {
             let closeness = 1 - min(1, entry.away / BlueprintRenderer.reach)
             ghost.alpha = breathe * CGFloat(0.35 + 0.65 * closeness)
             ghost.setScale(0.9 + 0.1 * CGFloat(beat * 0.5 + 0.5))
+            markers.append((tile: entry.tile, alpha: ghost.alpha, scale: ghost.xScale))
         }
     }
 

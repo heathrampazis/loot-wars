@@ -68,6 +68,11 @@ struct Unlocks: Equatable {
     /// LootTable and Roadmap.unlocks(atLevel:).
     var featured: Set<Feature> = []
 
+    /// Features this match goes without whatever else says - the testing
+    /// switches included. The 3D world (Dec 2026) has no models for some
+    /// things yet, so it holds them back.
+    var withheld: Set<Feature> = []
+
     /// Everything - dev mode, the menu's backdrop, the How to Play pictures, and
     /// any World nobody has said otherwise about. Nothing featured.
     static let all = Unlocks(features: Set(Feature.allCases))
@@ -94,6 +99,7 @@ struct Unlocks: Equatable {
 
     /// Whether this item may exist in a match.
     func allows(_ type: ItemType) -> Bool {
+        if let feature = Unlocks.feature(of: type), withheld.contains(feature) { return false }
         switch type {
         case .perk(.strength):     return has(.strength)
         case .perk(.speed):        return has(.speed)

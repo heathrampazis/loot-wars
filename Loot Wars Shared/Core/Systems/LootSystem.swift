@@ -270,13 +270,22 @@ enum LootSystem {
     /// over wondering about.
     static func blockedPickup(for actor: Actor, in world: World) -> Bool {
         guard actor.isAlive else { return false }
-        let reach = actor.hitbox
+        let reach = pickupReach(of: actor)
 
         return world.groundItems.values.contains { item in
             guard reach.contains(item.position) else { return false }
             guard case .item(let type) = item.pickup else { return false }
             return !actor.canAcquire(type)
         }
+    }
+
+    /// Where an actor picks things up: its hitbox. In a 3D match (Dec 2026:
+    /// "a weird delay when picking up items") the body is a slimmer box and
+    /// the items are drawn bigger, so you stood visibly on top of something
+    /// before your box reached its middle - the reach grows by about an item's
+    /// half-width there.
+    private static func pickupReach(of actor: Actor) -> Box {
+        Bodies.solid ? actor.hitbox.expanded(by: Bodies.pickupReach) : actor.hitbox
     }
 
     private static func sweepUpItems(_ world: World) {
@@ -287,7 +296,7 @@ enum LootSystem {
         for actorID in Array(world.actors.keys) {
             guard var actor = world.actors[actorID], actor.isAlive else { continue }
 
-            let reach = actor.hitbox
+            let reach = pickupReach(of: actor)
 
             for item in world.groundItems.values {
                 guard !collected.contains(item.id) else { continue }

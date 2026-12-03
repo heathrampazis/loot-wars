@@ -22,7 +22,8 @@ final class TileMapRenderer {
     let node = SKNode()
 
     // Tiles of ground drawn past each map edge, so the camera never shows empty space.
-    private static let overhang = 24
+    // Internal so the 3D ground (Stage3D) is the same picture.
+    static let overhang = 24
 
     // How dark the ground beyond the edge is: just past it, and at the far end of the overhang.
     private static let outsideNear: CGFloat = 0.8
@@ -51,7 +52,7 @@ final class TileMapRenderer {
     }
 
     // One pixel per tile, including the overhang.
-    private func bakeImage(of map: TileMap, biomes: BiomeMap) -> UIImage {
+    func bakeImage(of map: TileMap, biomes: BiomeMap) -> UIImage {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true

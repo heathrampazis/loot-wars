@@ -361,9 +361,12 @@ final class ResultsNode: SKNode {
 
         trophy.isHidden = !podium
         if let place, podium {
-            let texture = ResultsNode.trophyTexture(place: place)
+            let texture = (Stage3D.shared.isActive ? ToonIcons.trophy(place: place) : nil)
+                ?? ResultsNode.trophyTexture(place: place)
             trophy.texture = texture
-            trophy.size = CGSize(width: ResultsNode.trophySide, height: ResultsNode.trophySide)
+            trophy.size = Stage3D.shared.isActive
+                ? ItemArt.size(of: texture, fittingInto: ResultsNode.trophySide)
+                : CGSize(width: ResultsNode.trophySide, height: ResultsNode.trophySide)
         }
         setPoints(0)
 
