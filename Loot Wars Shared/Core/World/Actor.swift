@@ -217,7 +217,9 @@ struct Actor {
 
     /// The bottom edge of the hitbox, which is where the sprite is anchored.
     var feet: Vec2 {
-        Vec2(x: position.x, y: position.y - GameConfig.Player.halfDepth)
+        // In 3D the figure stands on the middle of its footprint - see Bodies.
+        if Bodies.solid { return position }
+        return Vec2(x: position.x, y: position.y - GameConfig.Player.halfDepth)
     }
 
     /// Whether the item in this hotbar slot can be used right now.

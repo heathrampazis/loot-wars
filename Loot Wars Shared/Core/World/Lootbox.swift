@@ -40,6 +40,6 @@ struct Lootbox {
     /// the sprite at exactly these dimensions, so the crate you see is the crate you
     /// bump into.
     var hitbox: Box {
-        Box(centre: position, size: GameConfig.Loot.lootboxSize)
+        Box(centre: position, size: Bodies.solid ? Bodies.lootboxSize : GameConfig.Loot.lootboxSize)
     }
 }

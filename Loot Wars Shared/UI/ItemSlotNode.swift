@@ -463,8 +463,43 @@ final class ItemSlotNode: SKNode {
     /// exactly like one you can, and says so when it is tapped - see
     /// Actor.canUse for what a tap is allowed to do, and refuse() above for what a
     /// tap it will not allow gets.
+    /// A gentle idle float for an item's picture in a 3D match (Dec 2026:
+    /// "items in hotbar should animate a bit ... dont overdo it"): a slow bob
+    /// of a point and a half and a slight rock, each picture on its own beat.
+    static func float(_ node: SKNode, phase: Double) {
+        guard node.action(forKey: "float") == nil else { return }
+        let up = SKAction.moveBy(x: 0, y: 1.6, duration: 1.15)
+        up.timingMode = .easeInEaseOut
+        let rockLeft = SKAction.rotate(toAngle: 0.045, duration: 1.7)
+        rockLeft.timingMode = .easeInEaseOut
+        let rockRight = SKAction.rotate(toAngle: -0.045, duration: 1.7)
+        rockRight.timingMode = .easeInEaseOut
+        let bob = SKAction.repeatForever(.sequence([up, up.reversed()]))
+        let rock = SKAction.repeatForever(.sequence([rockLeft, rockRight]))
+        node.run(.sequence([.wait(forDuration: phase), .group([bob, rock])]), withKey: "float")
+    }
+
+    /// The helmet whose eyes are glancing about, if any.
+    private var lookingTier: HelmetTier?
+
+    /// Now and then: a look left, a look right, and back.
+    private static func lookAround(_ frames: [SKTexture]) -> SKAction {
+        let glance = SKAction.sequence([
+            .wait(forDuration: 3.4, withRange: 2.4),
+            .setTexture(frames[0]), .wait(forDuration: 0.55),
+            .setTexture(frames[1]), .wait(forDuration: 0.18),
+            .setTexture(frames[2]), .wait(forDuration: 0.55),
+            .setTexture(frames[1])
+        ])
+        return .repeatForever(glance)
+    }
+
     func show(_ stack: ItemStack?) {
         guard let stack else {
+            if lookingTier != nil {
+                lookingTier = nil
+                icon.removeAction(forKey: "look")
+            }
             icon.isHidden = true
             enchant.isHidden = true
             badge.isHidden = true
@@ -491,7 +526,28 @@ final class ItemSlotNode: SKNode {
         breathe(for: stack.type.rarity)
 
         let texture = ItemArt.texture(for: stack.type)
-        icon.texture = texture
+        // In a 3D match a helmet's eyes glance about now and then - the only
+        // thing that moves in the bar (Dec 2026).
+        var glances: [SKTexture]?
+        var glancing: HelmetTier?
+        if Stage3D.shared.isActive, case .helmet(let tier) = stack.type {
+            glances = ToonIcons.helmetLooks(tier)
+            glancing = tier
+        }
+        if let glances, let glancing {
+            if lookingTier != glancing {
+                lookingTier = glancing
+                icon.removeAction(forKey: "look")
+                icon.texture = texture
+                icon.run(ItemSlotNode.lookAround(glances), withKey: "look")
+            }
+        } else {
+            if lookingTier != nil {
+                lookingTier = nil
+                icon.removeAction(forKey: "look")
+            }
+            icon.texture = texture
+        }
         icon.size = ItemArt.size(of: texture, fittingInto: side - side * 0.152)
         icon.isHidden = false
         icon.alpha = awaitingArrival ? 0 : 1.0

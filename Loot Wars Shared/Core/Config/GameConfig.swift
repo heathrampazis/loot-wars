@@ -1147,10 +1147,12 @@ enum GameConfig {
         /// to get you killed.
         static let instantHealBelow: Double = 0.5
 
-        static let halfWidth: Double = 0.45
+        /// In a 3D match, half the round body's footprint instead - see Bodies.
+        static var halfWidth: Double { Bodies.solid ? Bodies.figureHalf : 0.45 }
 
-        /// Half the figure's height, in tiles.
-        static let halfDepth: Double = 0.86
+        /// Half the figure's height, in tiles. In a 3D match, half the round
+        /// body's footprint - see Bodies.
+        static var halfDepth: Double { Bodies.solid ? Bodies.figureHalf : 0.86 }
     }
 
     // How the map is split into plains, forest, snow and desert regions.

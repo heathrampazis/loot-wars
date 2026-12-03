@@ -1295,6 +1295,7 @@ final class ShopPanelNode: SKNode {
             card.name.text = ItemArt.name(for: item.type)
             card.icon.texture = texture
             card.icon.size = ItemArt.size(of: texture, fittingInto: 48)
+            if Stage3D.shared.isActive { ItemSlotNode.float(card.icon, phase: Double(index) * 0.23) }
             card.glow.color = RenderPalette.colour(of: item.type.rarity)
             card.glow.alpha = 0.7 * RenderPalette.glowStrength(of: item.type.rarity)
             card.price.text = "\(item.price)"
@@ -1367,6 +1368,7 @@ final class ShopPanelNode: SKNode {
                 : ItemArt.name(for: type)
             card.icon.texture = texture
             card.icon.size = ItemArt.size(of: texture, fittingInto: 48)
+            if Stage3D.shared.isActive { ItemSlotNode.float(card.icon, phase: Double(index) * 0.23) }
             card.glow.color = RenderPalette.colour(of: type.rarity)
             card.glow.alpha = 0.7 * RenderPalette.glowStrength(of: type.rarity)
 

@@ -47,11 +47,13 @@ enum ToonModels {
 
     /// A model, built the first time it is asked for and cloned after that.
     /// `scale` is the size it will be shown at, which sets its outline width.
-    static func cached(_ key: String, scale: Float, _ build: (TG) -> Void) -> SCNNode {
+    /// `shadow` false for effect pieces: dozens of sparks and scraps of paper
+    /// each casting a shadow was the shadow pass's biggest cost.
+    static func cached(_ key: String, scale: Float, shadow: Bool = true, _ build: (TG) -> Void) -> SCNNode {
         if let made = cache[key] { return made.clone() }
         let builder = ToonBuilder(scale: scale)
         build(builder.root)
-        let node = builder.node()
+        let node = builder.node(castsShadow: shadow)
         cache[key] = node
         return node.clone()
     }
@@ -87,67 +89,358 @@ enum ToonModels {
         g.add(Toon.rcyl(0.075, len, 0.075, 24, 8), Toon.X(F3(x, y - len / 2 + 0.05, 0), F3(0, 0, ang)), col)
     }
 
-    // MARK: - Blasters (pointing +x, standing on y = 0)
+    // MARK: - Blasters (Dec 2026 v2: 1-1 with the 2D sprites Blaster1...6)
+    //
+    // Built in the sprites' own pixels: the art is 1146 px to a tile, and the
+    // hand is the sprite's anchor (0.30, 0.32 from the bottom left), so the
+    // model's origin is the grip and it is the 2D gun's size in tiles. x along
+    // the barrel, y up, z out of the picture. Every part is the sprite's own
+    // shape measured off the art: pills for its rounded bars, tubes for its
+    // pipes, balls, boxes and one slab (the tier 4 stock). Ink collars are the
+    // lines the sprite draws where one part goes into another.
 
-    static func gunItem(_ tier: BlasterTier, _ root: TG) {
+    private enum BC {
+        static let yellow = Toon.h("#FFC462")
+        static let teal = Toon.h("#3EA27E")
+        static let pink = Toon.h("#FF517B")
+        static let blue = Toon.h("#69B2FF")
+        static let lblue = Toon.h("#95C7FF")
+        static let lilac = Toon.h("#8B91FF")
+        static let indigo = Toon.h("#5059A1")
+        static let dindigo = Toon.h("#353D80")
+        static let tip = Toon.h("#CABEFF")
+        static let ink = Col(0.09, 0.09, 0.12)
+    }
+
+    /// Sprite pixels to model units, round the hand.
+    private struct GunPx {
+        let g: TG
+        let ax: Float
+        let ay: Float
+        let s: Float = 1 / 1146
+        /// The width of an ink line, in model units.
+        let line: Float
+        init(_ g: TG, _ w: Float, _ h: Float, line: Float) {
+            self.g = g
+            ax = 0.30 * w
+            ay = (1 - 0.32) * h
+            self.line = line
+        }
+        func p(_ x: Float, _ y: Float) -> F2 { F2((x - ax) * s, (ay - y) * s) }
+    }
+
+    /// A tube with rounded ends between two points, radius r px, ends rounded by e px.
+    private static func gTube(_ b: GunPx, _ from: F2, _ to: F2, _ r: Float, _ col: Col, _ e: Float? = nil) {
+        let p0 = b.p(from.x, from.y), p1 = b.p(to.x, to.y)
+        let radius = r * b.s
+        let length = simd_length(p1 - p0)
+        let ends = (e ?? r) * b.s
+        let angle = atan2(p1.y - p0.y, p1.x - p0.x) * 180 / .pi
+        let mid = (p0 + p1) / 2
+        b.g.add(Toon.rcyl(radius, length + 2 * ends, ends, 40, 10), Toon.X(F3(mid.x, mid.y, 0), F3(0, 0, angle - 90)), col)
+    }
+
+    /// A pill lying along x, from its box in the sprite, ends rounded by e px.
+    private static func gPill(_ b: GunPx, _ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float, _ col: Col, _ e: Float? = nil) {
+        let r = (y1 - y0) / 2, cy = (y0 + y1) / 2
+        let ends = e ?? r
+        let a = b.p(x0, cy), c = b.p(x1, cy)
+        b.g.add(Toon.rcyl(r * b.s, (x1 - x0) * b.s, ends * b.s, 44, 10),
+                Toon.X(F3((a.x + c.x) / 2, c.y, 0), F3(0, 0, 90)), col)
+    }
+
+    /// A capsule from its centre, length, thickness and angle (degrees, anticlockwise from +x).
+    private static func gCapsule(_ b: GunPx, _ cx: Float, _ cy: Float, _ length: Float, _ thick: Float,
+                                 _ angle: Float, _ col: Col) {
+        let r = thick / 2, h = length / 2 - r, a = angle * .pi / 180
+        gTube(b, F2(cx - cos(a) * h, cy + sin(a) * h), F2(cx + cos(a) * h, cy - sin(a) * h), r, col)
+    }
+
+    private static func gBox(_ b: GunPx, _ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float,
+                             _ depth: Float, _ r: Float, _ col: Col) {
+        let a = b.p(x0, y1), c = b.p(x1, y0)
+        b.g.add(Toon.rbox((x1 - x0) * b.s, (y1 - y0) * b.s, depth * b.s, r * b.s, 10),
+                Toon.X(F3((a.x + c.x) / 2, (a.y + c.y) / 2, 0)), col)
+    }
+
+    private static func gBall(_ b: GunPx, _ cx: Float, _ cy: Float, _ r: Float, _ col: Col) {
+        let p = b.p(cx, cy)
+        b.g.add(Toon.sphere(r * b.s, 40), Toon.X(F3(p.x, p.y, 0)), col)
+    }
+
+    /// A grip: the visible capsule (centre, length, thickness) running up at
+    /// `angle` into the body, to sprite y `top`.
+    private static func gGrip(_ b: GunPx, _ cx: Float, _ cy: Float, _ length: Float, _ thick: Float,
+                              _ angle: Float, _ top: Float, _ col: Col) {
+        let r = thick / 2, a = angle * .pi / 180
+        let dx = cos(a), dy = -sin(a)
+        let bottom = F2(cx - dx * (length / 2 - r), cy - dy * (length / 2 - r))
+        let t = (bottom.y - top) / (-dy)
+        gTube(b, bottom, F2(bottom.x + dx * t, bottom.y + dy * t), r, col)
+    }
+
+    /// An ink ring round a tube where it goes into something. `face` is the
+    /// direction of that surface's normal: round a tube going in at a slant
+    /// the ring is an ellipse.
+    private static func gCollar(_ b: GunPx, _ at: F2, _ angle: Float, _ r: Float, _ face: Float? = nil) {
+        let q = b.p(at.x, at.y)
+        let f = face ?? angle
+        let k = 1 / max(0.3, abs(sin((angle - f + 90) * .pi / 180)))
+        b.g.add(Toon.torus(r * b.s + b.line * 0.2, b.line * 0.5, .pi * 2, 40, 8),
+                Toon.X(F3(q.x, q.y, 0), F3(0, 90, f), F3(1, k, 1)), BC.ink, 3)
+    }
+
+    /// A flat piece cut from an outline in sprite px, every corner rounded by
+    /// its own radius, `depth` thick with its edges rounded by `bevel`.
+    private static func gSlab(_ b: GunPx, _ pts: [F2], _ radii: [Float], _ depth: Float, _ bevel: Float, _ col: Col) {
+        var model = pts.map { b.p($0.x, $0.y) }
+        var r = radii
+        var area: Float = 0
+        for i in 0..<model.count {
+            let p = model[i], q = model[(i + 1) % model.count]
+            area += p.x * q.y - q.x * p.y
+        }
+        if area < 0 {
+            model.reverse()
+            r.reverse()
+        }
+        let outline = fillet(model, r.map { $0 * b.s }, 8)
+        b.g.add(slab(outline, depth * b.s, bevel * b.s, 6), Toon.X(), col)
+    }
+
+    /// An outline with every corner rounded. Anticlockwise.
+    private static func fillet(_ pts: [F2], _ radii: [Float], _ k: Int) -> [F2] {
+        var out: [F2] = []
+        let n = pts.count
+        for i in 0..<n {
+            let p = pts[i], before = pts[(i + n - 1) % n], after = pts[(i + 1) % n]
+            let rr = radii[i]
+            let u = simd_normalize(before - p), v = simd_normalize(after - p)
+            let cosine = max(-1, min(1, simd_dot(u, v)))
+            let half = acos(cosine) / 2
+            if rr <= 0 || half < 1e-3 || half > .pi / 2 - 1e-3 {
+                out.append(p)
+                continue
+            }
+            let t = rr / tan(half)
+            let bisector = simd_normalize(u + v)
+            let centre = p + bisector * (rr / sin(half))
+            let p0 = p + u * t, p1 = p + v * t
+            let a0 = atan2(p0.y - centre.y, p0.x - centre.x)
+            let a1 = atan2(p1.y - centre.y, p1.x - centre.x)
+            var sweep = a1 - a0
+            while sweep > .pi { sweep -= 2 * .pi }
+            while sweep < -.pi { sweep += 2 * .pi }
+            for j in 0...k {
+                let a = a0 + sweep * Float(j) / Float(k)
+                out.append(centre + F2(cos(a), sin(a)) * rr)
+            }
+        }
+        return out
+    }
+
+    /// Ear clipping, for an anticlockwise outline. Done in Double: the rounded
+    /// corners put many points nearly in line.
+    private static func earcut(_ points: [F2]) -> [(Int, Int, Int)] {
+        let pts = points.map { SIMD2<Double>(Double($0.x), Double($0.y)) }
+        func area2(_ a: SIMD2<Double>, _ b: SIMD2<Double>, _ c: SIMD2<Double>) -> Double {
+            (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        }
+        func inside(_ p: SIMD2<Double>, _ a: SIMD2<Double>, _ b: SIMD2<Double>, _ c: SIMD2<Double>) -> Bool {
+            area2(a, b, p) >= 0 && area2(b, c, p) >= 0 && area2(c, a, p) >= 0
+        }
+        var idx = Array(0..<pts.count)
+        var tris: [(Int, Int, Int)] = []
+        var tries = 0
+        while idx.count > 3 && tries < 10000 {
+            tries += 1
+            var cut = false
+            for i in 0..<idx.count {
+                let ia = idx[(i + idx.count - 1) % idx.count], ib = idx[i], ic = idx[(i + 1) % idx.count]
+                let a = pts[ia], b = pts[ib], c = pts[ic]
+                if area2(a, b, c) <= 1e-14 { continue }
+                var ok = true
+                for j in idx where j != ia && j != ib && j != ic {
+                    if inside(pts[j], a, b, c) {
+                        ok = false
+                        break
+                    }
+                }
+                if !ok { continue }
+                tris.append((ia, ib, ic))
+                idx.remove(at: i)
+                cut = true
+                break
+            }
+            if !cut { break }
+        }
+        if idx.count == 3 { tris.append((idx[0], idx[1], idx[2])) }
+        return tris
+    }
+
+    /// The outline extruded `depth` along z, its edges rounded by `bevel`.
+    private static func slab(_ pts: [F2], _ depth: Float, _ bevel: Float, _ k: Int) -> Mesh {
+        var m = Mesh()
+        let n = pts.count
+        let normals: [F2] = (0..<n).map { i in
+            let p = pts[i], a = pts[(i + n - 1) % n], c = pts[(i + 1) % n]
+            let e1 = simd_normalize(p - a), e2 = simd_normalize(c - p)
+            return simd_normalize(F2(e1.y + e2.y, -(e1.x + e2.x)))
+        }
+        let hz = depth / 2 - bevel
+        var rings: [(c: Float, s: Float, z: Float)] = []
+        for j in 0...k {
+            let ph = -Float.pi / 2 + (Float.pi / 2) * Float(j) / Float(k)
+            rings.append((c: cos(ph), s: sin(ph), z: -hz))
+        }
+        for j in 0...k {
+            let ph = (Float.pi / 2) * Float(j) / Float(k)
+            rings.append((c: cos(ph), s: sin(ph), z: hz))
+        }
+        for ring in rings {
+            for i in 0..<n {
+                let inset = bevel * (1 - ring.c)
+                let x = pts[i].x - normals[i].x * inset
+                let y = pts[i].y - normals[i].y * inset
+                m.P.append(F3(x, y, ring.z + bevel * ring.s))
+                m.N.append(simd_normalize(F3(normals[i].x * ring.c, normals[i].y * ring.c, ring.s)))
+            }
+        }
+        for r in 0..<(rings.count - 1) {
+            for i in 0..<n {
+                let a = r * n + i, b = r * n + (i + 1) % n
+                let c = (r + 1) * n + i, d = (r + 1) * n + (i + 1) % n
+                m.I.append(contentsOf: [a, b, d, a, d, c])
+            }
+        }
+        let inner: [F2] = (0..<n).map { pts[$0] - normals[$0] * bevel }
+        let tris = earcut(inner)
+        let front = m.P.count
+        for p in inner {
+            m.P.append(F3(p.x, p.y, depth / 2))
+            m.N.append(F3(0, 0, 1))
+        }
+        let back = m.P.count
+        for p in inner {
+            m.P.append(F3(p.x, p.y, -depth / 2))
+            m.N.append(F3(0, 0, -1))
+        }
+        for t in tris {
+            m.I.append(contentsOf: [front + t.0, front + t.1, front + t.2])
+            m.I.append(contentsOf: [back + t.0, back + t.2, back + t.1])
+        }
+        return m
+    }
+
+    /// The blaster, grip at the origin, in tiles - the 2D gun's own size.
+    /// `line` is how wide an ink line is in these units.
+    static func gunItem(_ tier: BlasterTier, _ root: TG, line: Float = Toon.line) {
         switch tier {
         case .one:
-            let g = root.sub(Toon.X(F3(-0.1, 0.55, 0)))
-            capX(g, 0.95, 0.15, Toon.X(), IC.yellow)
-            nozzle(g, 0.55, 0.0)
-            handle(g, -0.18, -0.12, IC.teal)
-            knob(g, -0.38, 0.13)
+            let b = GunPx(root, 1146, 1150, line: line)
+            gPill(b, 356, 479, 765, 620, BC.yellow, 58)
+            gGrip(b, 406, 702, 144, 69, 66.4, 560, BC.teal)
+            gTube(b, F2(757, 550), F2(823, 550), 18, BC.blue)
+            gCapsule(b, 373, 477, 67, 36, 35, BC.pink)
+            gCollar(b, F2(442, 616), 66.4, 34.5, 90)
+            gCollar(b, F2(768, 550), 0, 18)
         case .two:
-            let g = root.sub(Toon.X(F3(-0.05, 0.5, 0)))
-            capX(g, 1.0, 0.13, Toon.X(), IC.teal)
-            capX(g, 0.62, 0.08, Toon.X(F3(-0.12, 0.23, 0)), IC.yellow)
-            for px: Float in [-0.3, 0.05] {
-                g.add(Toon.rcyl(0.025, 0.14, 0.01, 12, 4), Toon.X(F3(px, 0.13, 0)), IC.ink, 0)
+            let b = GunPx(root, 1146, 1150, line: line)
+            gPill(b, 257, 366, 788, 445, BC.yellow, 34)
+            for x: Float in [385, 698] { gTube(b, F2(x, 440), F2(x, 530), 12, BC.teal, 4) }
+            gPill(b, 221, 526, 856, 625, BC.teal, 44)
+            gGrip(b, 333, 721, 189, 98, 66.4, 576, BC.teal)
+            gTube(b, F2(850, 576), F2(912, 576), 14.5, BC.blue)
+            gCapsule(b, 280, 345, 57, 29, 18.4, BC.pink)
+            for x: Float in [385, 698] {
+                gCollar(b, F2(x, 447), 90, 12)
+                gCollar(b, F2(x, 524), 90, 12)
             }
-            nozzle(g, 0.57, 0)
-            handle(g, -0.25, -0.1, IC.teal)
-            knob(g, -0.43, 0.27)
+            gCollar(b, F2(375, 625), 66.4, 49, 90)
+            gCollar(b, F2(858, 576), 0, 14.5)
         case .three:
-            let g = root.sub(Toon.X(F3(0, 0.5, 0)))
-            g.add(Toon.sphere(0.24, 32), Toon.X(F3(-0.38, 0, 0)), IC.orange)
-            capX(g, 0.72, 0.09, Toon.X(F3(0.12, 0.14, 0)), IC.teal)
-            capX(g, 0.62, 0.09, Toon.X(F3(0.07, -0.14, 0)), IC.teal)
-            g.add(Toon.rcyl(0.035, 0.32, 0.03, 16, 4), Toon.X(F3(0.06, 0, 0), F3(0, 0, -35)), IC.teal)
-            g.add(Toon.rcyl(0.035, 0.32, 0.03, 16, 4), Toon.X(F3(0.2, 0, 0), F3(0, 0, -35)), IC.teal)
-            nozzle(g, 0.52, 0.14, IC.blue, 0.05)
+            let b = GunPx(root, 1146, 1148, line: line)
+            gBall(b, 329.5, 602.5, 182, BC.yellow)
+            gPill(b, 330, 421, 930, 516, BC.teal, 42)
+            gPill(b, 330, 688, 863, 784, BC.teal, 42)
+            gTube(b, F2(685, 500), F2(597, 705), 24, BC.teal)
+            gTube(b, F2(920, 468), F2(986, 468), 11.5, BC.blue)
+            gCapsule(b, 191, 462, 48, 23, 45, BC.pink)
+            gCollar(b, F2(678, 516), 66.8, 24, 90)
+            gCollar(b, F2(604, 688), 66.8, 24, 90)
+            gCollar(b, F2(932, 468), 0, 11.5)
         case .four:
-            let g = root.sub(Toon.X(F3(0, 0.55, 0)))
-            g.add(Toon.rbox(0.5, 0.22, 0.22, 0.06, 8), Toon.X(), IC.teal)
-            capX(g, 0.4, 0.07, Toon.X(F3(0.42, 0.02, 0)), IC.lblue)
-            capX(g, 0.36, 0.08, Toon.X(F3(-0.05, 0.2, 0)), IC.yellow)
-            knob(g, -0.22, 0.27)
-            g.add(Toon.rcyl(0.06, 0.34, 0.06, 20, 6), Toon.X(F3(-0.16, -0.26, 0), F3(0, 0, 18)), IC.teal)
-            g.add(Toon.rcyl(0.06, 0.34, 0.06, 20, 6), Toon.X(F3(0.14, -0.26, 0), F3(0, 0, -12)), IC.lblue)
+            let b = GunPx(root, 1146, 1148, line: line)
+            gBox(b, 376, 246, 613, 399, 150, 62, BC.yellow)
+            gTube(b, F2(495, 390), F2(495, 485), 11, BC.teal, 3)
+            let stock: [F2] = [F2(119, 475), F2(689, 475), F2(689, 678), F2(332, 678),
+                               F2(332, 553), F2(305, 553), F2(119, 640)]
+            gSlab(b, stock, [32, 8, 32, 32, 24, 0, 34], 140, 22, BC.teal)
+            gPill(b, 640, 475, 976, 554, BC.blue, 34)
+            gTube(b, F2(965, 514), F2(1018, 514), 9, BC.tip)
+            gGrip(b, 380, 759, 145, 73, 66.4, 600, BC.teal)
+            gGrip(b, 632, 858, 245, 73, 102, 640, BC.lblue)
+            gCapsule(b, 393, 244, 39, 17, 33.7, BC.pink)
+            gCollar(b, F2(495, 401), 90, 11)
+            gCollar(b, F2(495, 473), 90, 11)
+            gCollar(b, F2(691, 514), 0, 39.5)
+            gCollar(b, F2(978, 514), 0, 9)
+            gCollar(b, F2(415, 678), 66.4, 36.5, 90)
+            gCollar(b, F2(594, 678), 102, 36.5, 90)
         case .five:
-            let g = root.sub(Toon.X(F3(0, 0.55, 0)))
-            g.add(Toon.rbox(0.22, 0.24, 0.22, 0.06, 8), Toon.X(F3(-0.46, 0, 0)), IC.lilac)
-            capX(g, 0.2, 0.04, Toon.X(F3(-0.3, 0, 0)), IC.ink)
-            g.add(Toon.rbox(0.36, 0.2, 0.2, 0.06, 8), Toon.X(F3(-0.08, 0, 0)), IC.teal)
-            capX(g, 0.14, 0.04, Toon.X(F3(0.17, 0, 0)), IC.ink)
-            g.add(Toon.sphere(0.15, 28), Toon.X(F3(0.33, 0, 0)), IC.orange)
-            nozzle(g, 0.5, 0, IC.blue, 0.045)
-            g.add(Toon.torus(0.09, 0.025, .pi, 24, 8), Toon.X(F3(-0.08, 0.1, 0)), IC.ink, 1)
-            g.add(Toon.rcyl(0.055, 0.3, 0.055, 20, 6), Toon.X(F3(-0.18, -0.22, 0), F3(0, 0, 10)), IC.teal)
-            g.add(Toon.rcyl(0.055, 0.3, 0.055, 20, 6), Toon.X(F3(0.06, -0.22, 0), F3(0, 0, -10)), IC.lblue)
+            let b = GunPx(root, 1146, 1148, line: line)
+            gBox(b, 52, 420, 261, 628, 190, 40, BC.lilac)
+            gTube(b, F2(250, 524), F2(370, 524), 9, BC.teal)
+            gBox(b, 355, 420, 718, 628, 190, 40, BC.teal)
+            let arch = b.p(541.5, 428)
+            b.g.add(Toon.torus(80.5 * b.s, 9.5 * b.s, .pi, 32, 10), Toon.X(F3(arch.x, arch.y, 0)), BC.teal)
+            gTube(b, F2(705, 524), F2(830, 524), 9, BC.teal)
+            gBall(b, 918, 524, 104, BC.yellow)
+            gTube(b, F2(1010, 524), F2(1084, 524), 9, BC.blue)
+            gGrip(b, 405, 718, 165, 75, 66.4, 560, BC.teal)
+            gGrip(b, 650, 804, 251, 75, 102, 580, BC.lblue)
+            for x: Float in [263, 353, 720, 816, 1020] { gCollar(b, F2(x, 524), 0, 9) }
+            gCollar(b, F2(461, 421), 90, 9.5)
+            gCollar(b, F2(622, 421), 90, 9.5)
+            gCollar(b, F2(444, 628), 66.4, 37.5, 90)
+            gCollar(b, F2(612, 628), 102, 37.5, 90)
         case .six:
-            let g = root.sub(Toon.X(F3(0, 0.55, 0)))
-            capX(g, 0.5, 0.1, Toon.X(F3(-0.18, 0.12, 0)), IC.lblue)
-            capX(g, 0.62, 0.1, Toon.X(F3(0.18, 0.1, 0)), IC.indigo)
-            capX(g, 0.4, 0.07, Toon.X(F3(0.18, -0.07, 0)), IC.indigo)
-            nozzle(g, 0.55, 0.1, IC.pink, 0.045)
-            knob(g, -0.42, 0.2)
-            g.add(Toon.rcyl(0.06, 0.34, 0.06, 20, 6), Toon.X(F3(-0.02, -0.2, 0), F3(0, 0, 18)), IC.indigo)
+            let b = GunPx(root, 1154, 1156, line: line)
+            gPill(b, 420, 437, 1038, 548, BC.indigo, 48)
+            gPill(b, 74, 408, 526, 576, BC.lblue, 72)
+            gTube(b, F2(216, 630), F2(700, 630), 26, BC.indigo)
+            gTube(b, F2(622, 532), F2(575, 615), 14, BC.indigo)
+            gPill(b, 704, 580, 963, 686, BC.dindigo, 46)
+            gTube(b, F2(280, 792), F2(339, 630), 37, BC.indigo)
+            gTube(b, F2(1030, 492), F2(1091, 492), 9, BC.pink)
+            gCapsule(b, 87, 408, 52, 32, 24, BC.pink)
+            gCollar(b, F2(1040, 492), 0, 9)
         }
+    }
+
+    /// How a blaster lies as a pickup: centred, standing on the ground, and
+    /// scaled up from its in-hand size to about a tile long - a little longer
+    /// for the bigger guns. (centre x, bottom y, scale.)
+    private static func gunPickupFit(_ tier: BlasterTier) -> (cx: Float, bottom: Float, k: Float) {
+        switch tier {
+        case .one:   return (0.217, -0.021, 1.81)
+        case .two:   return (0.202, -0.056, 1.40)
+        case .three: return (0.200, -0.034, 1.24)
+        case .four:  return (0.200, -0.204, 1.23)
+        case .five:  return (0.200, -0.159, 1.13)
+        case .six:   return (0.206, -0.067, 1.19)
+        }
+    }
+
+    static func gunPickup(_ tier: BlasterTier, _ root: TG, shownAt s: Float) {
+        let fit = gunPickupFit(tier)
+        let g = root.sub(Toon.X(F3(-fit.cx * fit.k, -fit.bottom * fit.k + 0.02, 0), F3(0, 0, 0), fit.k))
+        gunItem(tier, g, line: Toon.line / (s * fit.k))
     }
 
     // MARK: - Helmet item: the figure's head wearing it, tipped over
 
-    static func helmetItem(_ col: Col, _ root: TG) {
+    static func helmetItem(_ col: Col, _ root: TG, look: Float = 0) {
         let g = root.sub(Toon.X(F3(0, 0.5, 0), F3(0, 0, -14)))
         g.add(Toon.lathe([F2(0, -0.62), F2(0.5, -0.62), F2(0.52, -0.6), F2(0.52, 0.05), F2(0, 0.05)], 48),
               Toon.X(), IC.teal)
@@ -157,7 +450,7 @@ enum ToonModels {
         g.add(Toon.torus(0.585, 0.035, .pi * 2, 64, 10), Toon.X(F3(0, 0, 0), F3(90, 0, 0)), IC.ink, 3)
         for ex: Float in [-0.2, 0.2] {
             g.add(Toon.sphere(0.13, 24), Toon.X(F3(ex, -0.26, 0.47), F3(0, ex * 90, 0), F3(1, 1, 0.4)), IC.white, 0)
-            g.add(Toon.sphere(0.05, 16), Toon.X(F3(ex + 0.03, -0.26, 0.52), F3(0, ex * 90, 0), F3(1, 1, 0.4)), IC.ink, 0)
+            g.add(Toon.sphere(0.05, 16), Toon.X(F3(ex + 0.03 + look * 0.045, -0.26, 0.52), F3(0, ex * 90, 0), F3(1, 1, 0.4)), IC.ink, 0)
         }
     }
 
@@ -168,6 +461,30 @@ enum ToonModels {
         g.add(Toon.sphere(0.42, 40), Toon.X(F3(0, 0.44, 0)), IC.bomb)
         g.add(Toon.rcyl(0.1, 0.12, 0.03, 24, 6), Toon.X(F3(0.2, 0.83, 0), F3(0, 0, -30)), IC.bombCap)
         fuse(g, F3(0.27, 0.9, 0), F3(0.4, 0.9, 0), 8, 0.26, 0.03)
+    }
+
+    /// The stink bomb (Dec 2026): the foam bomb's can, in greens.
+    static func stinkItem(_ root: TG) {
+        canItem(root, body: Toon.h("#7FD86A"), trim: Toon.h("#3E8E4E"), puff: Toon.h("#C8F59A"))
+    }
+
+    /// The foam bomb, after the 2D art (Dec 2026): a pink can with a purple
+    /// band and cap, a yellow ring pull, and a puff of foam out of the top.
+    static func foamItem(_ root: TG) {
+        canItem(root, body: Toon.h("#FF6FB5"), trim: Toon.h("#7E4CE0"), puff: Toon.h("#E7C6FF"))
+    }
+
+    private static func canItem(_ root: TG, body pink: Col, trim purple: Col, puff foam: Col) {
+        let yellow = Toon.h("#FFC45E")
+        let g = root.sub(Toon.X(F3(0, 0.04, 0), F3(0, 0, -25), 1))
+        g.add(Toon.rcyl(0.24, 0.58, 0.09, 32, 6), Toon.X(F3(0, 0.33, 0)), pink)
+        g.add(Toon.rcyl(0.248, 0.09, 0.01, 32, 2), Toon.X(F3(0, 0.24, 0)), purple, 0)
+        g.add(Toon.rcyl(0.2, 0.13, 0.04, 28, 4), Toon.X(F3(0, 0.66, 0)), purple)
+        g.add(Toon.torus(0.07, 0.022, .pi * 2, 20, 6), Toon.X(F3(-0.14, 0.79, 0)), yellow)
+        let puffs: [(F3, Float)] = [(F3(0.06, 0.86, 0), 0.11), (F3(0.2, 0.96, 0.02), 0.13), (F3(0.35, 0.9, 0), 0.1)]
+        for puff in puffs {
+            g.add(Toon.sphere(puff.1, 20), Toon.X(puff.0), foam)
+        }
     }
 
     static func fireworkItem(_ root: TG) {
@@ -224,8 +541,9 @@ enum ToonModels {
         }
     }
 
-    static func candy(_ col: Col, _ root: TG) {
-        let g = root.sub(Toon.X(F3(0, 0.5, 0), F3(-20, 0, -18)))
+    /// `tilted` false is the icon's version: straight on, as icon_front.html had it.
+    static func candy(_ col: Col, _ root: TG, tilted: Bool = true) {
+        let g = root.sub(tilted ? Toon.X(F3(0, 0.5, 0), F3(-20, 0, -18)) : Toon.X(F3(0, 0.5, 0)))
         let R: Float = 0.34
         let light = Toon.lighten(col, 0.45)
         g.add(Toon.sphere(R, 48), Toon.X(), col)
@@ -501,6 +819,52 @@ enum ToonModels {
         g.add(Toon.rbox(0.032, 0.065, 0.01, 0.016, 4), Toon.X(F3(0, H - 0.012, D / 2 + 0.026)), IC.ink, 0)
     }
 
+    /// The chest in two parts that open (Dec 2026): the box, and the lid on
+    /// its hinge. The same shape as chest(), cut at the joint, with a dark
+    /// inside to the box, an underside to the lid, and the lock on the lid
+    /// hanging over the box like a hasp.
+    static let chestHeight: Float = 0.42
+    static let chestDepth: Float = 0.6
+
+    private static func chestPart(_ g: TG, lid: Bool) {
+        let L = Toon.line
+        let W: Float = 0.86, H: Float = chestHeight, D: Float = chestDepth, AH: Float = 0.21, BEV: Float = 0.075
+        func cut(_ m: Mesh) -> Mesh {
+            var part = Mesh()
+            part.P = m.P
+            part.N = m.N
+            var k = 0
+            while k + 2 < m.I.count {
+                let a = m.I[k], b = m.I[k + 1], c = m.I[k + 2]
+                let y = (m.P[a].y + m.P[b].y + m.P[c].y) / 3
+                if (y > H) == lid { part.I.append(contentsOf: [a, b, c]) }
+                k += 3
+            }
+            return part
+        }
+        g.add(cut(chestShape(W, H, D, AH, 0.08, BEV)), Toon.X(), lid ? Toon.h("#B4836A") : Toon.h("#A97962"))
+        for bx: Float in [-0.25, 0.25] {
+            g.add(cut(chestShape(0.085, H, D, AH, 0.08, 0, 0.006)), Toon.X(F3(bx, 0, 0)), Toon.h("#4A4F5C"), 0)
+        }
+        let outline = octagon(W - 0.02, D - 0.02, BEV)
+        if lid {
+            g.add(Toon.extrudePoly(outline, 0.01), Toon.X(F3(0, H + 0.006, 0), F3(90, 0, 0)), Toon.h("#8E6450"), 0)
+            platePainted(g, 0.15, 0.17, 0, H, D / 2 + 0.01, 0.045, Toon.h("#C4DBFF"), L)
+            g.add(Toon.rbox(0.032, 0.065, 0.01, 0.016, 4), Toon.X(F3(0, H - 0.012, D / 2 + 0.026)), IC.ink, 0)
+        } else {
+            g.add(Toon.extrudePoly(outline, 0.01), Toon.X(F3(0, H - 0.03, 0), F3(90, 0, 0)), Toon.h("#4A3024"), 0)
+            g.add(ringBand(octagon(W, D, BEV), H - L / 2, L, 0.012), Toon.X(), IC.ink, 0)
+        }
+    }
+
+    static func chestBase() -> SCNNode {
+        cached("chest-base", scale: 1) { chestPart($0, lid: false) }
+    }
+
+    static func chestLid() -> SCNNode {
+        cached("chest-lid", scale: 1) { chestPart($0, lid: true) }
+    }
+
     enum EskyKind { case ordinary, rare, supply }
 
     static func esky(_ g: TG, kind: EskyKind, scale s: Float) {
@@ -514,7 +878,6 @@ enum ToonModels {
         }
         addSplit(g, Toon.rbox(W, H, D, R, 18), Toon.X(F3(0, H / 2, 0)), cut - H / 2, tub, IC.white)
         g.add(ringBand(roundRect(W, D, R), cut, L, 0.004), Toon.X(), IC.ink, 0)
-        g.add(Toon.rbox(W - 0.3, 0.006, D - 0.28, 0.06, 6), Toon.X(F3(0, H + 0.002, 0)), Toon.h("#E4E9F1"), 0)
         for lx: Float in [-0.27, 0.27] {
             platePainted(g, 0.075, 0.19, lx, cut, D / 2 + 0.008, 0.0375, Toon.h("#C4DBFF"), L)
         }
@@ -753,15 +1116,20 @@ enum ToonModels {
         }
     }
 
-    /// Body, helmet and its rim: the part of the figure that never animates apart.
-    static func figureBody(_ tier: HelmetTier) -> SCNNode {
-        cached("figure-\(tier)", scale: figureScale) { root in
+    /// The body on its own.
+    static func figureBody() -> SCNNode {
+        cached("figure-body", scale: figureScale) { root in
             root.add(Toon.lathe(bodyProfile(), 64), Toon.X(), Toon.col(PlayerArt.bodyColour))
-            if tier != .none {
-                root.add(Toon.lathe(helmetProfile(), 64), Toon.X(), Toon.col(PlayerArt.colour(of: tier)))
-                root.add(Toon.torus(helmetR - 0.01, 0.075, .pi * 2, 64, 12),
-                         Toon.X(F3(0, helmetY, 0), F3(90, 0, 0)), Toon.h("#111214"), 3)
-            }
+        }
+    }
+
+    /// The helmet and its rim, apart from the body so a new one can drop on.
+    static func helmetNode(_ tier: HelmetTier) -> SCNNode? {
+        guard tier != .none else { return nil }
+        return cached("helmet-\(tier)", scale: figureScale) { root in
+            root.add(Toon.lathe(helmetProfile(), 64), Toon.X(), Toon.col(PlayerArt.colour(of: tier)))
+            root.add(Toon.torus(helmetR - 0.01, 0.075, .pi * 2, 64, 12),
+                     Toon.X(F3(0, helmetY, 0), F3(90, 0, 0)), Toon.h("#111214"), 3)
         }
     }
 
@@ -775,11 +1143,12 @@ enum ToonModels {
         }
     }
 
-    /// The pupils, looking left or right as the 2D figure does, centred on the eye height.
-    static func pupils(helmet: Bool, lookRight: Bool) -> SCNNode {
+    /// The pupils, centred on the eye height. Straight ahead: the whole figure
+    /// turns to look where it is going (Stage3D), and the pupils lead it.
+    static func pupils(helmet: Bool) -> SCNNode {
         let ey = eyeY(helmet: helmet)
-        let look: Float = lookRight ? 1 : -1
-        return cached("pupils-\(helmet)-\(lookRight)", scale: figureScale) { root in
+        let look: Float = 0
+        return cached("pupils-\(helmet)", scale: figureScale) { root in
             for sx in [-eyeX, eyeX] {
                 root.add(decal(sx + look * pupilRest, ey, pupilR, 0.009, 0.012), Toon.X(F3(0, -ey, 0)),
                          Toon.h("#111214"), 2)
@@ -787,12 +1156,13 @@ enum ToonModels {
         }
     }
 
-    /// The blaster in the hand: the pickup model, centred on its grip.
-    static let heldGunScale: Float = 0.38
+    /// The blaster in the hand: built round its grip at the 2D gun's own size
+    /// in tiles, so it is shown as it is.
+    static let heldGunScale: Float = 1
 
     static func heldGun(_ tier: BlasterTier) -> SCNNode {
-        cached("held-\(tier)", scale: heldGunScale) { root in
-            gunItem(tier, root.sub(Toon.X(F3(0, -0.55, 0))))
+        cached("held-v2-\(tier)", scale: heldGunScale) { root in
+            gunItem(tier, root, line: Toon.line / heldGunScale)
         }
     }
 
@@ -803,20 +1173,26 @@ enum ToonModels {
         let key = "item-\(type)"
         switch type {
         case .helmet(let tier):
-            let s: Float = 0.53
+            // A touch smaller than the HTML's 0.53 (Dec 2026: Heath).
+            let s: Float = 0.47
             let shown = tier == .none ? HelmetTier.common : tier
             return (cached(key, scale: s) { helmetItem(Toon.col(PlayerArt.colour(of: shown)), $0) }, s)
         case .blaster(let tier):
             let s: Float = 0.9
-            return (cached(key, scale: s) { gunItem(tier, $0) }, s)
+            return (cached(key, scale: s) { gunPickup(tier, $0, shownAt: s) }, s)
         case .bomb:
             return (cached(key, scale: 0.66) { bombItem($0) }, 0.66)
+        case .stink:
+            return (cached(key, scale: 0.66) { stinkItem($0) }, 0.66)
+        case .foam:
+            return (cached(key, scale: 0.64) { foamItem($0) }, 0.64)
         case .fireworks:
             return (cached(key, scale: 0.7) { fireworkItem($0) }, 0.7)
+        // Bigger than the HTML's 0.6 and 0.56 (Dec 2026: Heath, "need to be bigger").
         case .bandage:
-            return (cached(key, scale: 0.6) { bandageItem($0) }, 0.6)
+            return (cached(key, scale: 0.78) { bandageItem($0) }, 0.78)
         case .medkit:
-            return (cached(key, scale: 0.56) { medkitItem($0) }, 0.56)
+            return (cached(key, scale: 0.74) { medkitItem($0) }, 0.74)
         case .perk(.overdrive):
             return (cached(key, scale: 0.78) { discoItem(discoSilver, IC.grey, Toon.h("#3C4252"), $0) }, 0.78)
         case .perk(.ultimate):
@@ -825,6 +1201,13 @@ enum ToonModels {
             return (cached(key, scale: 0.62) { candy(candyColour(perk), $0) }, 0.62)
         case .chest:
             return (cached(key, scale: 0.6) { chest($0, scale: 0.6) }, 0.6)
+        case .turret:
+            return (turret(ItemArt.viewer ?? TeamID.all[0]), 0.42)
+        case .spikes:
+            let node = SCNNode()
+            node.addChildNode(spikePlate(ItemArt.viewer ?? TeamID.all[0]))
+            node.addChildNode(spikeTeeth())
+            return (node, 0.42)
         case .arcade:
             return (cached(key, scale: 0.45) { arcade($0, scale: 0.45) }, 0.45)
         default:
@@ -851,10 +1234,14 @@ enum ToonModels {
         cached("arcade-\(scale)", scale: scale) { arcade($0, scale: scale) }
     }
 
-    /// A bullet: a small pale ball, outlined like everything else.
+    /// A shot: a pale ball with a white band round it, so you can see it roll,
+    /// outlined like everything else - as big as the simulation thinks it is
+    /// (Bodies.ballRadius). It rolls about z; the band's plane holds that axis.
     static func projectileNode() -> SCNNode {
         cached("projectile", scale: 1) { g in
-            g.add(Toon.sphere(0.09, 20), Toon.X(), Toon.col(RenderPalette.projectile))
+            let r = Float(Bodies.ballRadius)
+            g.add(Toon.sphere(r, 28), Toon.X(), Toon.col(RenderPalette.projectile))
+            g.add(Toon.torus(r * 1.005, 0.022, .pi * 2, 40, 6), Toon.X(F3(0, 0, 0), F3(90, 0, 0)), IC.white, 0)
         }
     }
 
@@ -877,17 +1264,122 @@ enum ToonModels {
             g.add(Toon.sphere(0.06, 16), Toon.X(F3(0, 1.28, 0)), grey)
         }
         holder.addChildNode(pole)
-        let w: Float = 0.68, h: Float = 0.44, notch: Float = 0.16
-        let pennant = cached("flag-pennant-\(team.raw)", scale: 1) { g in
-            let hh: Float = h / 2
-            let pts: [F2] = [F2(0, -hh), F2(w, -hh), F2(w - notch, 0), F2(w, hh), F2(0, hh)]
-            g.add(Toon.extrudePoly(pts, 0.04), Toon.X(), Toon.col(RenderPalette.vibrantColour(for: team)))
-        }
+        // The cloth itself is rebuilt every frame by Stage3D - see cloth().
         let swing = SCNNode()
         swing.position = SCNVector3(0.03, 1.02, 0)
-        swing.addChildNode(pennant)
         holder.addChildNode(swing)
         return (holder, swing)
+    }
+
+    /// The flag's cloth at this moment (Dec 2026: "flow around like a real
+    /// flag"): the notched pennant, 0.68 x 0.44, held at the pole and rippling
+    /// out from it, the waves growing towards the free end, sagging a touch.
+    /// Two-sided and outlined like everything else.
+    static func cloth(time: Double, phase: Double, colour: Col) -> (body: SCNGeometry, hull: SCNGeometry) {
+        let w: Float = 0.68, h: Float = 0.44, notch: Float = 0.16
+        let half: Float = 0.015
+        let line: Float = Toon.line
+        let nu = 14, nv = 6
+        let t = Float(time), ph = Float(phase)
+
+        var grid: [F3] = []
+        for j in 0...nv {
+            for i in 0...nu {
+                let u: Float = Float(i) / Float(nu)
+                let v: Float = Float(j) / Float(nv)
+                let edge: Float = w - notch * (1 - abs(v - 0.5) * 2)
+                let ripple: Float = sin(u * 7.0 - t * 6.5 + v * 0.9 + ph)
+                let swell: Float = 0.5 + 0.5 * sin(t * 1.7 + ph)
+                let reach: Float = pow(u, 1.15)
+                let z: Float = (0.06 + 0.04 * swell) * reach * ripple
+                let x: Float = u * edge * (1 - 0.05 * reach * abs(ripple))
+                let y: Float = (v - 0.5) * h - 0.035 * u * u
+                grid.append(F3(x, y, z))
+            }
+        }
+        func at(_ i: Int, _ j: Int) -> F3 { grid[j * (nu + 1) + i] }
+
+        var normals: [F3] = []
+        var outward: [F3] = []
+        for j in 0...nv {
+            for i in 0...nu {
+                let du: F3 = at(min(nu, i + 1), j) - at(max(0, i - 1), j)
+                let dv: F3 = at(i, min(nv, j + 1)) - at(i, max(0, j - 1))
+                normals.append(Toon.norm(simd_cross(du, dv)))
+                var e = F3(0, 0, 0)
+                if i == 0 { e -= Toon.norm(du) }
+                if i == nu { e += Toon.norm(du) }
+                if j == 0 { e -= Toon.norm(dv) }
+                if j == nv { e += Toon.norm(dv) }
+                outward.append(simd_length(e) > 0 ? Toon.norm(e) : e)
+            }
+        }
+
+        // Front and back sheets `thick` either side of the cloth, pushed `grow`
+        // out past its edges, joined by a rim all round.
+        func shell(_ thick: Float, _ grow: Float) -> (P: [SCNVector3], N: [SCNVector3], I: [UInt32]) {
+            var P: [SCNVector3] = []
+            var N: [SCNVector3] = []
+            var I: [UInt32] = []
+            let count = grid.count
+            for side: Float in [1, -1] {
+                for k in 0..<count {
+                    let p: F3 = grid[k] + normals[k] * (side * thick) + outward[k] * grow
+                    let n: F3 = normals[k] * side
+                    P.append(SCNVector3(p.x, p.y, p.z))
+                    N.append(SCNVector3(n.x, n.y, n.z))
+                }
+            }
+            let back = UInt32(count)
+            for j in 0..<nv {
+                for i in 0..<nu {
+                    let a = UInt32(j * (nu + 1) + i)
+                    let b: UInt32 = a + 1
+                    let c: UInt32 = a + UInt32(nu + 1)
+                    let d: UInt32 = c + 1
+                    I.append(contentsOf: [a, b, d, a, d, c])
+                    I.append(contentsOf: [back + a, back + d, back + b, back + a, back + c, back + d])
+                }
+            }
+            var loop: [Int] = []
+            for i in 0...nu { loop.append(i) }
+            for j in 1...nv { loop.append(j * (nu + 1) + nu) }
+            for i in stride(from: nu - 1, through: 0, by: -1) { loop.append(nv * (nu + 1) + i) }
+            for j in stride(from: nv - 1, through: 1, by: -1) { loop.append(j * (nu + 1)) }
+            for k in 0..<loop.count {
+                let a = loop[k], b = loop[(k + 1) % loop.count]
+                let fa = UInt32(a), fb = UInt32(b)
+                let ba: UInt32 = back + fa, bb: UInt32 = back + fb
+                let pa: F3 = grid[a] + normals[a] * thick
+                let pb: F3 = grid[b] + normals[b] * thick
+                let qa: F3 = grid[a] - normals[a] * thick
+                let fn: F3 = simd_cross(pb - pa, qa - pa)
+                let out: F3 = outward[a] + outward[b]
+                if simd_dot(fn, out) >= 0 {
+                    I.append(contentsOf: [fa, fb, bb, fa, bb, ba])
+                } else {
+                    I.append(contentsOf: [fa, bb, fb, fa, ba, bb])
+                }
+            }
+            return (P, N, I)
+        }
+
+        let body = shell(half, 0)
+        let uv = ToonPalette.uv(colour)
+        ToonPalette.publish()
+        let uvs = [CGPoint](repeating: uv, count: body.P.count)
+        let bodyGeo = SCNGeometry(sources: [SCNGeometrySource(vertices: body.P),
+                                            SCNGeometrySource(normals: body.N),
+                                            SCNGeometrySource(textureCoordinates: uvs)],
+                                  elements: [SCNGeometryElement(indices: body.I, primitiveType: .triangles)])
+        bodyGeo.materials = [ToonMaterials.shared(0)]
+
+        let shellOut = shell(half + line, line)
+        let hullGeo = SCNGeometry(sources: [SCNGeometrySource(vertices: shellOut.P),
+                                            SCNGeometrySource(normals: shellOut.N)],
+                                  elements: [SCNGeometryElement(indices: shellOut.I, primitiveType: .triangles)])
+        hullGeo.materials = [ToonMaterials.outline]
+        return (bodyGeo, hullGeo)
     }
 
     // MARK: - Walls
@@ -895,11 +1387,24 @@ enum ToonModels {
     /// Every block a team owns as ONE model: tops, exposed sides, and ink along
     /// the exposed edges and up the corners - the HTML's ringWall and ringInk,
     /// made from tiles instead of a rectangle. Rebuilt when the map changes.
-    static func walls(of team: TeamID, in map: TileMap) -> SCNNode? {
+    ///
+    /// `rising` gives some tiles a share of the full height - blocks coming up
+    /// out of the ground (Stage3D). They are part of the one wall while they
+    /// rise, so there is no seam or outline between a new block and the wall
+    /// it is joining: the wall itself grows.
+    ///
+    /// `include` limits which tiles are drawn, while the sides still know about
+    /// every tile - for drawing a stretch of wall apart from the rest with no
+    /// seam where they meet (Stage3D's fade).
+    static func walls(of team: TeamID, in map: TileMap, rising: [GridPoint: Float] = [:],
+                      include: ((GridPoint) -> Bool)? = nil) -> SCNNode? {
         let h: Float = 0.9
         let w: Float = 0.045
-        func mine(_ c: Int, _ r: Int) -> Bool {
-            map[GridPoint(col: c, row: r)].blockOwner == team
+        /// How tall the wall is on a tile: nothing where it is not this team's.
+        func height(_ c: Int, _ r: Int) -> Float {
+            let tile = GridPoint(col: c, row: r)
+            guard map[tile].blockOwner == team else { return 0 }
+            return h * (rising[tile] ?? 1)
         }
         var body = Mesh()
         var ink = Mesh()
@@ -915,44 +1420,54 @@ enum ToonModels {
         }
         var any = false
         for row in 0..<map.height {
-            for col in 0..<map.width where mine(col, row) {
+            for col in 0..<map.width {
+                let top = height(col, row)
+                guard top > 0.004 else { continue }
+                if let include, !include(GridPoint(col: col, row: row)) { continue }
                 any = true
                 // Tile (col, row) covers x col...col+1 and z -(row+1)...-row.
                 let x0 = Float(col), x1 = Float(col + 1)
                 let zN = -Float(row + 1), zS = -Float(row)
-                body.quad(F3(x0, h, zS), F3(x1, h, zS), F3(x1, h, zN), F3(x0, h, zN), F3(0, 1, 0))
-                let west = !mine(col - 1, row), east = !mine(col + 1, row)
-                let north = !mine(col, row + 1), south = !mine(col, row - 1)
-                if south {
-                    body.quad(F3(x0, 0, zS), F3(x1, 0, zS), F3(x1, h, zS), F3(x0, h, zS), F3(0, 0, 1))
-                    inkBox((x0 + x1) / 2, h - 0.02, zS, 1 + w, w, w)
-                    inkBox((x0 + x1) / 2, 0.012, zS, 1 + w, w, w)
+                body.quad(F3(x0, top, zS), F3(x1, top, zS), F3(x1, top, zN), F3(x0, top, zN), F3(0, 1, 0))
+
+                // A side wherever this tile stands taller than its neighbour -
+                // all of it against open ground, only the part above a lower
+                // (rising) neighbour.
+                let hS = height(col, row - 1), hN = height(col, row + 1)
+                let hE = height(col + 1, row), hW = height(col - 1, row)
+                let line = top - 0.02
+                if top > hS + 0.001 {
+                    body.quad(F3(x0, hS, zS), F3(x1, hS, zS), F3(x1, top, zS), F3(x0, top, zS), F3(0, 0, 1))
+                    inkBox((x0 + x1) / 2, line, zS, 1 + w, w, w)
+                    if hS == 0 { inkBox((x0 + x1) / 2, 0.012, zS, 1 + w, w, w) }
                 }
-                if north {
-                    body.quad(F3(x1, 0, zN), F3(x0, 0, zN), F3(x0, h, zN), F3(x1, h, zN), F3(0, 0, -1))
-                    inkBox((x0 + x1) / 2, h - 0.02, zN, 1 + w, w, w)
-                    inkBox((x0 + x1) / 2, 0.012, zN, 1 + w, w, w)
+                if top > hN + 0.001 {
+                    body.quad(F3(x1, hN, zN), F3(x0, hN, zN), F3(x0, top, zN), F3(x1, top, zN), F3(0, 0, -1))
+                    inkBox((x0 + x1) / 2, line, zN, 1 + w, w, w)
+                    if hN == 0 { inkBox((x0 + x1) / 2, 0.012, zN, 1 + w, w, w) }
                 }
-                if east {
-                    body.quad(F3(x1, 0, zS), F3(x1, 0, zN), F3(x1, h, zN), F3(x1, h, zS), F3(1, 0, 0))
-                    inkBox(x1, h - 0.02, (zN + zS) / 2, w, w, 1 + w)
-                    inkBox(x1, 0.012, (zN + zS) / 2, w, w, 1 + w)
+                if top > hE + 0.001 {
+                    body.quad(F3(x1, hE, zS), F3(x1, hE, zN), F3(x1, top, zN), F3(x1, top, zS), F3(1, 0, 0))
+                    inkBox(x1, line, (zN + zS) / 2, w, w, 1 + w)
+                    if hE == 0 { inkBox(x1, 0.012, (zN + zS) / 2, w, w, 1 + w) }
                 }
-                if west {
-                    body.quad(F3(x0, 0, zN), F3(x0, 0, zS), F3(x0, h, zS), F3(x0, h, zN), F3(-1, 0, 0))
-                    inkBox(x0, h - 0.02, (zN + zS) / 2, w, w, 1 + w)
-                    inkBox(x0, 0.012, (zN + zS) / 2, w, w, 1 + w)
+                if top > hW + 0.001 {
+                    body.quad(F3(x0, hW, zN), F3(x0, hW, zS), F3(x0, top, zS), F3(x0, top, zN), F3(-1, 0, 0))
+                    inkBox(x0, line, (zN + zS) / 2, w, w, 1 + w)
+                    if hW == 0 { inkBox(x0, 0.012, (zN + zS) / 2, w, w, 1 + w) }
                 }
-                // Corner posts: where two exposed sides meet, and in the inside of a bend.
+                // Corner posts: where two open sides meet, and in the inside of
+                // a bend - against open ground only.
+                let south = hS == 0, north = hN == 0, east = hE == 0, west = hW == 0
                 let corners: [(Bool, Bool, Int, Int, Float, Float)] = [
                     (south, west, -1, -1, x0, zS), (south, east, 1, -1, x1, zS),
                     (north, west, -1, 1, x0, zN), (north, east, 1, 1, x1, zN)
                 ]
                 for (a, b, dc, dr, x, z) in corners {
                     let convex = a && b
-                    let concave = !a && !b && !mine(col + dc, row + dr)
+                    let concave = !a && !b && height(col + dc, row + dr) == 0
                     if convex || concave {
-                        inkBox(x, h / 2, z, w, h, w)
+                        inkBox(x, top / 2, z, w, top, w)
                     }
                 }
             }
@@ -962,6 +1477,21 @@ enum ToonModels {
         builder.add(body, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 1.25)
         builder.add(ink, Toon.X(), IC.ink, 3)
         return builder.node()
+    }
+
+    private static var blockCache: [TeamID: SCNNode] = [:]
+
+    /// One block on its own, centred on its tile and standing on the ground -
+    /// for a block rising into place or sinking away.
+    static func wallBlock(_ team: TeamID) -> SCNNode {
+        if let made = blockCache[team] { return made.clone() }
+        let holder = SCNNode()
+        if let block = walls(of: team, in: TileMap(width: 1, height: 1, filledWith: .block(owner: team))) {
+            block.position = SCNVector3(-0.5, 0, 0.5)
+            holder.addChildNode(block)
+        }
+        blockCache[team] = holder
+        return holder.clone()
     }
 
     // MARK: - Rarity glows (the HTML's pool, ring and beam)
@@ -1097,9 +1627,392 @@ enum ToonModels {
         return holder
     }
 
+    // MARK: - Trees, cacti and rocks (Dec 2026)
+
+    /// What stands on a tree patch in 3D. Leafy trees on the plains, pines in
+    /// the forest and the snow, cacti in the desert - and a rock now and then
+    /// anywhere. Built a patch's radius of 1 across; shown at its radius.
+    enum Scenery { case tree, shrub, pine, snowPine, cactus, rock, sandRock }
+
+    static func scenery(_ kind: Scenery) -> SCNNode {
+        cached("scenery-\(kind)", scale: 1.1) { g in
+            let trunk = Toon.h("#8A5A40")
+            switch kind {
+            case .tree:
+                // A big leafy tree: a sturdy trunk under a full, cloud-like crown.
+                let leaf = Toon.h("#6FB35A")
+                g.add(Toon.rcyl(0.24, 1.2, 0.09), Toon.X(F3(0, 0.6, 0)), trunk)
+                g.add(Toon.rcyl(0.09, 0.5, 0.05), Toon.X(F3(0.22, 1.05, 0), F3(0, 0, -40)), trunk)
+                g.add(Toon.sphere(0.85, 32), Toon.X(F3(0, 1.85, 0), F3(0, 0, 0), F3(1, 0.85, 1)), leaf)
+                g.add(Toon.sphere(0.58, 26), Toon.X(F3(-0.62, 1.55, 0.15)), leaf)
+                g.add(Toon.sphere(0.55, 26), Toon.X(F3(0.64, 1.6, -0.05)), leaf)
+                g.add(Toon.sphere(0.5, 24), Toon.X(F3(0.1, 1.45, 0.6)), leaf)
+                g.add(Toon.sphere(0.48, 24), Toon.X(F3(-0.1, 1.5, -0.6)), leaf)
+                g.add(Toon.sphere(0.45, 24), Toon.X(F3(0.05, 2.45, 0.05)), leaf)
+            case .shrub:
+                // A low round bush, three or four puffs, with a few berries.
+                let leaf = Toon.h("#7CC062")
+                g.add(Toon.sphere(0.55, 26), Toon.X(F3(0, 0.42, 0), F3(0, 0, 0), F3(1, 0.85, 1)), leaf)
+                g.add(Toon.sphere(0.42, 24), Toon.X(F3(-0.5, 0.3, 0.15)), leaf)
+                g.add(Toon.sphere(0.4, 24), Toon.X(F3(0.48, 0.3, 0.05)), leaf)
+                g.add(Toon.sphere(0.36, 22), Toon.X(F3(0.05, 0.28, 0.48)), leaf)
+                let berry = Toon.h("#FF5B6E")
+                let berries: [F3] = [F3(-0.3, 0.62, 0.38), F3(0.35, 0.55, 0.36), F3(-0.62, 0.42, 0.42)]
+                for spot in berries {
+                    g.add(Toon.sphere(0.06, 12), Toon.X(spot), berry)
+                }
+            case .pine, .snowPine:
+                let needles = kind == .pine ? Toon.h("#3F9A5E") : Toon.h("#4E9A72")
+                g.add(Toon.rcyl(0.17, 0.6, 0.06), Toon.X(F3(0, 0.3, 0)), trunk)
+                let tiers: [(r: Float, h: Float, y: Float)] = [(0.95, 0.85, 0.45), (0.74, 0.8, 0.95), (0.5, 0.7, 1.45)]
+                let snow = Toon.h("#F2F6FA")
+                for tier in tiers {
+                    g.add(Toon.cone(tier.r, tier.h, 32), Toon.X(F3(0, tier.y, 0)), needles)
+                    if kind == .snowPine {
+                        // Simple: a white cap on the top of each tier.
+                        // Sitting just proud of the needles, never in them.
+                        g.add(Toon.cone(tier.r * 0.66, tier.h * 0.64, 32),
+                              Toon.X(F3(0, tier.y + tier.h * 0.37, 0)), snow)
+                    }
+                }
+            case .cactus:
+                let green = Toon.h("#5FB36A")
+                g.add(Toon.rcyl(0.3, 1.5, 0.3, 32, 10), Toon.X(F3(0, 0.75, 0)), green)
+                g.add(Toon.rcyl(0.16, 0.5, 0.16, 24, 8), Toon.X(F3(-0.42, 0.72, 0), F3(0, 0, 90)), green)
+                g.add(Toon.rcyl(0.16, 0.55, 0.16, 24, 8), Toon.X(F3(-0.62, 0.98, 0)), green)
+                g.add(Toon.rcyl(0.15, 0.45, 0.15, 24, 8), Toon.X(F3(0.4, 0.95, 0), F3(0, 0, 90)), green)
+                g.add(Toon.rcyl(0.15, 0.5, 0.15, 24, 8), Toon.X(F3(0.58, 1.18, 0)), green)
+                g.add(Toon.sphere(0.12, 16), Toon.X(F3(0, 1.52, 0.05)), Toon.h("#FF7FAE"))
+            case .rock, .sandRock:
+                // Dec 2026 ("more rocky and less round"): chunky faceted
+                // boulders - flat faces, lumpy, sat on a flat base.
+                let stone = kind == .rock ? Toon.h("#9AA3AE") : Toon.h("#C9A27A")
+                let seed: Float = kind == .rock ? 1 : 7
+                g.add(boulder(0.8, seed: seed), Toon.X(F3(0, 0.3, 0), F3(0, 20, 0), F3(1, 0.75, 0.85)), stone)
+                g.add(boulder(0.42, seed: seed + 3), Toon.X(F3(0.62, 0.14, 0.38), F3(0, -30, 0), F3(1, 0.8, 0.9)), stone)
+                g.add(boulder(0.22, seed: seed + 5), Toon.X(F3(-0.55, 0.07, 0.5), F3(0, 60, 0)), stone)
+            }
+        }
+    }
+
+    /// A rock: a coarse ball, each corner pushed in or out, flat on the
+    /// bottom and drawn with flat faces so the light breaks across it.
+    private static func boulder(_ r: Float, seed: Float) -> Mesh {
+        let nu = 9, nv = 6
+        func lump(_ i: Int, _ j: Int) -> Float {
+            let column = (j == 0 || j == nv) ? 0 : i % nu
+            let x = sin(Float(column) * 12.9898 + Float(j) * 78.233 + seed * 37.719) * 43758.547
+            return x - floor(x)
+        }
+        let round = Toon.grid(nu, nv) { u, v in
+            let i = Int((u * Float(nu)).rounded()), j = Int((v * Float(nv)).rounded())
+            let th = u * .pi * 2 + (j % 2 == 0 ? 0 : .pi / Float(nu)), ph = v * .pi
+            let n = F3(sin(ph) * cos(th), cos(ph), sin(ph) * sin(th))
+            var p = n * (r * (0.82 + 0.34 * lump(i, j)))
+            p.y = max(p.y, -0.45 * r)
+            return (p, n)
+        }
+        var m = Mesh()
+        var k = 0
+        while k + 2 < round.I.count {
+            let a = round.P[round.I[k]], b = round.P[round.I[k + 1]], c = round.P[round.I[k + 2]]
+            k += 3
+            let cross = simd_cross(b - a, c - a)
+            let area = simd_length(cross)
+            guard area > 1e-6 else { continue }
+            var n = cross / area
+            if simd_dot(n, (a + b + c) / 3) < 0 { n = -n }
+            m.tri(a, b, c, n)
+        }
+        return m
+    }
+
+    // MARK: - Turrets and spike traps (Dec 2026)
+
+    private static func darken(_ c: Col, _ a: Float) -> Col { c * (1 - a) }
+
+    /// A turret's fixed part, 2 tiles square: a rounded base in its team's
+    /// colour with two vents, a ring, and a dome.
+    static func turretBase(_ team: TeamID) -> SCNNode {
+        cached("turret-base-\(team.raw)", scale: 1) { addTurretBase($0, team) }
+    }
+
+    static func addTurretBase(_ g: TG, _ team: TeamID) {
+        do {
+            let col = Toon.col(RenderPalette.colour(for: team))
+            g.add(Toon.rbox(1.72, 0.42, 1.72, 0.2), Toon.X(F3(0, 0.21, 0)), col)
+            for vx: Float in [-0.35, 0.35] {
+                g.add(Toon.rbox(0.36, 0.08, 0.06, 0.03), Toon.X(F3(vx, 0.2, 0.86)), darken(col, 0.55), 0)
+            }
+            g.add(Toon.rcyl(0.62, 0.16, 0.06), Toon.X(F3(0, 0.48, 0)), darken(col, 0.3))
+            g.add(Toon.sphere(0.42), Toon.X(F3(0, 0.74, 0), F3(0, 0, 0), F3(1, 0.82, 1)), col)
+        }
+    }
+
+    /// The turning part, pointing along +x from its pivot: barrel, collar, muzzle.
+    static func turretHead(_ team: TeamID) -> SCNNode {
+        cached("turret-head-\(team.raw)", scale: 1) { addTurretHead($0, team) }
+    }
+
+    static func addTurretHead(_ g: TG, _ team: TeamID) {
+        do {
+            let col = Toon.col(RenderPalette.colour(for: team))
+            g.add(Toon.rcyl(0.13, 0.95, 0.05), Toon.X(F3(0.55, 0, 0), F3(0, 0, 90)), Toon.h("#7C8899"))
+            g.add(Toon.rcyl(0.165, 0.1, 0.03), Toon.X(F3(0.5, 0, 0), F3(0, 0, 90)), col)
+            g.add(Toon.rcyl(0.18, 0.18, 0.05), Toon.X(F3(1.02, 0, 0), F3(0, 0, 90)), Toon.h("#4A5361"))
+            g.add(Toon.rcyl(0.1, 0.02, 0.005), Toon.X(F3(1.115, 0, 0), F3(0, 0, 90)), IC.ink, 0)
+        }
+    }
+
+    /// A whole turret, for the hotbar, the floor and the placing ghost.
+    static func turret(_ team: TeamID) -> SCNNode {
+        let node = SCNNode()
+        node.addChildNode(turretBase(team))
+        let head = turretHead(team)
+        head.position = SCNVector3(0, 0.82, 0)
+        head.eulerAngles = SCNVector3(0, 0.6, 0)
+        node.addChildNode(head)
+        return node
+    }
+
+    /// A spike trap's holes in the ground.
+    static func spikePlate(_ team: TeamID) -> SCNNode {
+        cached("spike-plate-\(team.raw)", scale: 1) { addSpikePlate($0, team) }
+    }
+
+    /// No plate (Dec 2026: "more just look like spikes in the ground"): only
+    /// a dark hole in the ground round each spike, which is all you see of a
+    /// trap while its spikes are down.
+    static func addSpikePlate(_ g: TG, _ team: TeamID) {
+        for a: Float in [-0.55, 0, 0.55] {
+            for b: Float in [-0.55, 0, 0.55] {
+                g.add(Toon.rcyl(0.16, 0.008, 0.004, 24, 2), Toon.X(F3(a, 0.004, b)), Toon.h("#3B3A36"), 0)
+            }
+        }
+    }
+
+    /// The nine spikes, standing on y = 0: drop them to hide them in the plate.
+    static func spikeTeeth() -> SCNNode {
+        cached("spike-teeth", scale: 1) { addSpikeTeeth($0) }
+    }
+
+    static func addSpikeTeeth(_ g: TG) {
+        do {
+            for a: Float in [-0.55, 0, 0.55] {
+                for b: Float in [-0.55, 0, 0.55] {
+                    g.add(Toon.cone(0.13, 0.42, 20), Toon.X(F3(a, 0.08, b)), Toon.h("#BCC6D2"))
+                }
+            }
+        }
+    }
+
+    // MARK: - Supply parachute and the tap pointer (Dec 2026)
+
+    /// A parachute, its canopy 1.1 across in eight gores of the supply crate's
+    /// orange and cream, on four lines down to the crate's top corners.
+    /// Standing on the crate's base: canopy top at about 2.6.
+    static func parachute() -> SCNNode {
+        cached("parachute", scale: 1) { g in
+            // Dec 2026 ("more of a thing"): bigger and puffier, ten gores in
+            // orange and cream with a red band, the hem curling under, a
+            // cap on the top and heavier lines.
+            let R: Float = 1.55, top: Float = 2.6, rise: Float = 0.95
+            let gores = 10
+            for k in 0..<gores {
+                let a0 = Float(k) / Float(gores) * 2 * Float.pi
+                let a1 = Float(k + 1) / Float(gores) * 2 * Float.pi
+                let colour = k % 2 == 0 ? Toon.h("#FFA960") : Toon.h("#FFF1D6")
+                for band in 0..<3 {
+                    let v0: Float = [0, 0.55, 0.72][band], v1: Float = [0.55, 0.72, 1.0][band]
+                    let panel = Toon.grid(5, band == 0 ? 6 : 3) { u, v in
+                        let a = a0 + (a1 - a0) * u
+                        // Each gore bellies out a little between its seams.
+                        let belly = 1 + 0.05 * sin(u * .pi)
+                        let ph = (v0 + (v1 - v0) * v) * Float.pi * 0.58
+                        let n = F3(sin(ph) * cos(a), cos(ph), sin(ph) * sin(a))
+                        return (F3(n.x * R * belly, top + n.y * rise, n.z * R * belly), Toon.norm(F3(n.x, n.y * 1.6, n.z)))
+                    }
+                    g.add(panel, Toon.X(), band == 1 ? Toon.h("#FF5B6E") : colour)
+                }
+            }
+            g.add(Toon.rcyl(0.22, 0.12, 0.05, 20, 4), Toon.X(F3(0, top + rise - 0.02, 0)), Toon.h("#FF5B6E"))
+            // The lines.
+            let corners: [F3] = [F3(0.42, 0.62, 0.26), F3(-0.42, 0.62, 0.26), F3(0.42, 0.62, -0.26), F3(-0.42, 0.62, -0.26)]
+            for corner in corners {
+                let rim = F3(corner.x * 3.2, top - 0.1, corner.z * 4.6)
+                let d: F3 = rim - corner
+                let length = simd_length(d)
+                let mid: F3 = (rim + corner) / 2
+                let q = simd_quatf(from: F3(0, 1, 0), to: d / length)
+                var M = matrix_identity_float4x4
+                M = Toon.T(mid) * float4x4(q) * Toon.S(F3(1, 1, 1))
+                g.add(Toon.rcyl(0.02, length, 0.01, 8, 2), M, IC.ink, 3)
+            }
+        }
+    }
+
+    /// A white arrow pointing down, outlined - over something to tap.
+    static func pointer() -> SCNNode {
+        cached("pointer", scale: 0.35) { g in
+            let pts: [F2] = [F2(0, -0.5), F2(0.42, 0.12), F2(0.16, 0.12), F2(0.16, 0.5),
+                             F2(-0.16, 0.5), F2(-0.16, 0.12), F2(-0.42, 0.12)]
+            g.add(Toon.extrudePoly(pts, 0.14), Toon.X(), IC.white, 1)
+        }
+    }
+
+    // MARK: - Effect pieces
+
+    private static func key(_ c: Col) -> String { "\(c.x)-\(c.y)-\(c.z)" }
+
+    /// A four-pointed sparkle, radius 1, flat and unlit, facing +z - the disco
+    /// ball's glint, and the 2D game's star.
+    static func star(_ col: Col) -> SCNNode {
+        cached("star-\(key(col))", scale: 1, shadow: false) { g in
+            var P: [F2] = []
+            for i in 0..<8 {
+                let a = Float(i) * Float.pi / 4 + Float.pi / 2
+                let r: Float = i % 2 == 1 ? 0.3 : 1
+                P.append(F2(cos(a) * r, sin(a) * r))
+            }
+            g.add(Toon.extrudePoly(P, 0.05), Toon.X(), col, 3)
+        }
+    }
+
+    /// A flat, unlit disc on the ground, radius 1.
+    static func flatDisc(_ col: Col) -> SCNNode {
+        cached("disc-\(key(col))", scale: 1, shadow: false) { g in
+            g.add(Toon.rcyl(1, 0.012, 0.006, 48, 2), Toon.X(F3(0, 0.01, 0)), col, 3)
+        }
+    }
+
+    /// A flat, unlit ring lying level, radius 1.
+    static func flatRing(_ col: Col) -> SCNNode {
+        cached("ring-flat-\(key(col))", scale: 1, shadow: false) { g in
+            g.add(Toon.torus(1, 0.05, .pi * 2, 64, 6), Toon.X(F3(0, 0, 0), F3(90, 0, 0), F3(1, 1, 0.4)), col, 3)
+        }
+    }
+
+    /// One of `count` equal pieces of a flat, unlit ring of radius 1 lying
+    /// level, with a small gap after it - laid round one after another they
+    /// make a ring that fills up piece by piece.
+    static func ringPiece(_ col: Col, count: Int) -> SCNNode {
+        cached("ring-piece-\(count)-\(key(col))", scale: 1, shadow: false) { g in
+            let sweep = Float.pi * 2 / Float(count) * 0.8
+            g.add(Toon.torus(1, 0.06, sweep, 6, 6), Toon.X(F3(0, 0, 0), F3(90, 0, 0), F3(1, 1, 0.4)), col, 3)
+        }
+    }
+
+    private static var columnCache: [String: SCNNode] = [:]
+
+    /// A column of see-through light, radius 0.45 and 1.2 tall, fading upward -
+    /// the 2D game's light column for an upgrade or a power-up.
+    static func column(_ col: Col) -> SCNNode {
+        if let made = columnCache[key(col)] { return made.clone() }
+        let texture = image(width: 4, height: 64) { _, y in
+            let h = 1 - Float(y) / 63
+            let f = 1 - h
+            return (simd_mix(col, Col(1, 1, 1), Col(repeating: 0.3 * f)), 0.7 * pow(f, 1.3))
+        }
+        let seg = 40, R: Float = 0.45, H: Float = 1.2
+        var verts: [SCNVector3] = []
+        var uvs: [CGPoint] = []
+        var idx: [UInt32] = []
+        for j in 0...1 {
+            for i in 0...seg {
+                let a = Float(i) / Float(seg) * Float.pi * 2
+                verts.append(SCNVector3(R * cos(a), H * Float(j), R * sin(a)))
+                uvs.append(CGPoint(x: CGFloat(i) / CGFloat(seg), y: CGFloat(1 - j)))
+            }
+        }
+        for i in 0..<seg {
+            let a = UInt32(i), b = UInt32(i + 1), c = UInt32(i + seg + 1), d = UInt32(i + seg + 2)
+            idx.append(contentsOf: [a, b, d, a, d, c])
+        }
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: verts), SCNGeometrySource(textureCoordinates: uvs)],
+                                   elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
+        geometry.materials = [glowMaterial(texture ?? UIColor.clear)]
+        let node = SCNNode(geometry: geometry)
+        node.castsShadow = false
+        node.renderingOrder = 50
+        columnCache[key(col)] = node
+        return node.clone()
+    }
+
+    /// A piece of confetti: a thin card, 1 x 0.6, toon shaded so it flashes
+    /// light and dark as it tumbles. No outline - too small to carry one.
+    static func paper(_ col: Col) -> SCNNode {
+        cached("paper-\(key(col))", scale: 1, shadow: false) { g in
+            var m = Mesh()
+            let x: Float = 0.5, y: Float = 0.3, z: Float = 0.03
+            m.quad(F3(-x, -y, z), F3(x, -y, z), F3(x, y, z), F3(-x, y, z), F3(0, 0, 1))
+            m.quad(F3(x, -y, -z), F3(-x, -y, -z), F3(-x, y, -z), F3(x, y, -z), F3(0, 0, -1))
+            m.quad(F3(-x, y, z), F3(x, y, z), F3(x, y, -z), F3(-x, y, -z), F3(0, 1, 0))
+            m.quad(F3(-x, -y, -z), F3(x, -y, -z), F3(x, -y, z), F3(-x, -y, z), F3(0, -1, 0))
+            m.quad(F3(x, -y, z), F3(x, -y, -z), F3(x, y, -z), F3(x, y, z), F3(1, 0, 0))
+            m.quad(F3(-x, -y, -z), F3(-x, -y, z), F3(-x, y, z), F3(-x, y, -z), F3(-1, 0, 0))
+            g.add(m, Toon.X(), col, 0)
+        }
+    }
+
+    /// A firework spark: a short glowing streak along y, unlit, length 1.
+    static func spark(_ col: Col) -> SCNNode {
+        cached("spark-\(key(col))", scale: 1, shadow: false) { g in
+            g.add(Toon.rcyl(0.06, 1, 0.06, 12, 4), Toon.X(), col, 3)
+        }
+    }
+
+    static let healGreen = Toon.h("#5BE37D")
+
+    /// A plus sign, 1 across, outlined - what rises off somebody being healed.
+    static func plus() -> SCNNode {
+        cached("plus", scale: 0.22, shadow: false) { g in
+            g.add(Toon.rbox(1, 0.36, 0.22, 0.1, 6), Toon.X(), healGreen)
+            g.add(Toon.rbox(0.36, 1, 0.22, 0.1, 6), Toon.X(), healGreen)
+        }
+    }
+
+    /// The sign of a single power-up, 1 across, outlined, in its colour - what
+    /// rises round somebody while it runs, the way pluses rise off a heal: an
+    /// arrow for strength, chevrons for speed, a plus for regeneration and a
+    /// shield for resistance. Nil for the others.
+    static func perkIcon(_ perk: Perk) -> SCNNode? {
+        switch perk {
+        case .strength, .speed, .regeneration, .resistance: break
+        default: return nil
+        }
+        let colour = Toon.col(RenderPalette.colours(for: perk, at: 0).bright)
+        return cached("perk-icon-\(perk)", scale: 0.22, shadow: false) { g in
+            switch perk {
+            case .strength:
+                let head: [F2] = [F2(0, 0.5), F2(-0.42, -0.08), F2(0.42, -0.08)]
+                g.add(Toon.extrudePoly(head, 0.2), Toon.X(), colour)
+                g.add(Toon.rbox(0.32, 0.5, 0.2, 0.06, 4), Toon.X(F3(0, -0.27, 0)), colour)
+            case .speed:
+                for dx: Float in [-0.18, 0.18] {
+                    g.add(Toon.rbox(0.42, 0.15, 0.18, 0.07, 4), Toon.X(F3(dx, 0.12, 0), F3(0, 0, -38)), colour)
+                    g.add(Toon.rbox(0.42, 0.15, 0.18, 0.07, 4), Toon.X(F3(dx, -0.12, 0), F3(0, 0, 38)), colour)
+                }
+            case .resistance:
+                let shield: [F2] = [F2(-0.4, 0.42), F2(-0.4, 0), F2(0, -0.5), F2(0.4, 0), F2(0.4, 0.42)]
+                g.add(Toon.extrudePoly(shield, 0.2), Toon.X(), colour)
+            default:
+                g.add(Toon.rbox(1, 0.36, 0.22, 0.1, 6), Toon.X(), colour)
+                g.add(Toon.rbox(0.36, 1, 0.22, 0.1, 6), Toon.X(), colour)
+            }
+        }
+    }
+
+    /// A chip knocked off something being shot: a little toon block, 1
+    /// across. No outline - too small to carry one.
+    static func chip(_ col: Col) -> SCNNode {
+        cached("chip-\(key(col))", scale: 1, shadow: false) { g in
+            g.add(Toon.rbox(1, 1, 1, 0.14, 3), Toon.X(), col, 0)
+        }
+    }
+
     /// A small toon ball for bursts and puffs.
     static func puff(_ col: Col) -> SCNNode {
-        cached("puff-\(col.x)-\(col.y)-\(col.z)", scale: 1) { g in
+        cached("puff-\(col.x)-\(col.y)-\(col.z)", scale: 1, shadow: false) { g in
             g.add(Toon.sphere(0.1, 16), Toon.X(), col)
         }
     }

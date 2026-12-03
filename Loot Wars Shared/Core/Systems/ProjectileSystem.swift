@@ -95,7 +95,7 @@ enum ProjectileSystem {
     private static func hitArcade(by projectile: Projectile, in world: World) -> Bool {
         for id in world.arcades.keys.sorted(by: { $0.raw < $1.raw }) {
             guard var machine = world.arcades[id],
-                  machine.hitbox.contains(projectile.position) else { continue }
+                  machine.hitbox.expanded(by: Bodies.shotReach).contains(projectile.position) else { continue }
 
             // Not the map's. Your own comes loose rather than breaking, to be
             // stood up somewhere else (Dec 2026) - see packUp.
@@ -149,7 +149,7 @@ enum ProjectileSystem {
     private static func hitChest(by projectile: Projectile, in world: World) -> Bool {
         for id in world.chests.keys.sorted(by: { $0.raw < $1.raw }) {
             guard let chest = world.chests[id],
-                  chest.hitbox.contains(projectile.position) else { continue }
+                  chest.hitbox.expanded(by: Bodies.shotReach).contains(projectile.position) else { continue }
 
             ChestSystem.hit(id, for: projectile.damage,
                             by: projectile.owner, of: projectile.team, in: world)
@@ -167,7 +167,7 @@ enum ProjectileSystem {
     private static func hitTurret(by projectile: Projectile, in world: World) -> Bool {
         for id in world.turrets.keys.sorted(by: { $0.raw < $1.raw }) {
             guard var turret = world.turrets[id],
-                  turret.hitbox.contains(projectile.position) else { continue }
+                  turret.hitbox.expanded(by: Bodies.shotReach).contains(projectile.position) else { continue }
 
             // Your own comes loose rather than breaking (Dec 2026) - see packUp.
             if turret.owner == projectile.team {
@@ -224,7 +224,7 @@ enum ProjectileSystem {
             // than absorbing the shot, so neither can be used as cover.
             guard actor.isAlive, actor.invulnerability <= 0 else { continue }
 
-            guard actor.hitbox.contains(projectile.position) else { continue }
+            guard actor.hitbox.expanded(by: Bodies.shotReach).contains(projectile.position) else { continue }
             return id
         }
 

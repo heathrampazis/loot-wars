@@ -568,8 +568,10 @@ enum ToonMaterials {
     static let cheapLighting = true
 
     private static var modes: [Int: SCNMaterial] = [:]
+    private static var darkModes: [Int: SCNMaterial] = [:]
+    private static var healModes: [Int: SCNMaterial] = [:]
 
-    private static func make(_ mode: Int) -> SCNMaterial {
+    private static func make(_ mode: Int, dark: Bool = false, heal: Bool = false) -> SCNMaterial {
         let m = SCNMaterial()
         m.lightingModel = cheapLighting ? .constant : .lambert
         m.diffuse.contents = ToonPalette.image ?? UIColor.white
@@ -578,8 +580,9 @@ enum ToonMaterials {
         m.diffuse.mipFilter = .none
         m.diffuse.wrapS = .clamp
         m.diffuse.wrapT = .clamp
-        m.shaderModifiers = [.fragment: fragment(mode)]
+        m.shaderModifiers = [.fragment: fragment(mode, dark: dark, heal: heal)]
         m.isDoubleSided = false
+        m.name = dark ? "toon-dark" : (heal ? "toon-heal" : "toon-\(mode)")
         return m
     }
 
@@ -590,8 +593,28 @@ enum ToonMaterials {
         return m
     }
 
+    /// The same material 35% darker - a figure just hit, as the 2D figure darkens.
+    static func darkened(_ material: SCNMaterial) -> SCNMaterial {
+        guard let mode = modes.first(where: { $0.value === material })?.key else { return material }
+        if let made = darkModes[mode] { return made }
+        let m = make(mode, dark: true)
+        darkModes[mode] = m
+        return m
+    }
+
+    /// The same material washed green - a figure being healed, as the 2D one is.
+    static func healed(_ material: SCNMaterial) -> SCNMaterial {
+        guard let mode = modes.first(where: { $0.value === material })?.key else { return material }
+        if let made = healModes[mode] { return made }
+        let m = make(mode, heal: true)
+        healModes[mode] = m
+        return m
+    }
+
     static func usePalette(_ image: UIImage) {
         for (_, m) in modes { m.diffuse.contents = image }
+        for (_, m) in darkModes { m.diffuse.contents = image }
+        for (_, m) in healModes { m.diffuse.contents = image }
     }
 
     static let outline: SCNMaterial = {
@@ -603,7 +626,7 @@ enum ToonMaterials {
         return m
     }()
 
-    private static func fragment(_ mode: Int) -> String {
+    private static func fragment(_ mode: Int, dark: Bool = false, heal: Bool = false) -> String {
         let L = Toon.norm(Toon.lightDirection)
         let tint = Toon.shadowTint
         var body = """
@@ -628,6 +651,8 @@ enum ToonMaterials {
         }
         body += """
         float3 o = mix(s * float3(\(tint.x), \(tint.y), \(tint.z)), s, lit);
+        \(dark ? "o *= 0.65;" : "")
+        \(heal ? "o = mix(o, float3(0.42, 0.9, 0.5), 0.45);" : "")
         float3 outL = mix(o / 12.92, pow((o + 0.055) / 1.055, float3(2.4)), step(float3(0.04045), o));
         _output.color.rgb = outL * _output.color.a;
 

@@ -64,6 +64,8 @@ enum Progress {
     /// Anything left open by the last one is settled first.
     static func openRankedMatch() {
         settleWalkout()
+        // Dev mode plays unranked: nothing is opened, so nothing is settled.
+        guard !Prefs.devMode else { return }
         Prefs.rankMatchOpen = true
     }
 

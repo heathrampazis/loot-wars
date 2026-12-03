@@ -1,0 +1,349 @@
+    // MARK: - Blasters (Dec 2026 v2: 1-1 with the 2D sprites Blaster1...6)
+    //
+    // Built in the sprites' own pixels: the art is 1146 px to a tile, and the
+    // hand is the sprite's anchor (0.30, 0.32 from the bottom left), so the
+    // model's origin is the grip and it is the 2D gun's size in tiles. x along
+    // the barrel, y up, z out of the picture. Every part is the sprite's own
+    // shape measured off the art: pills for its rounded bars, tubes for its
+    // pipes, balls, boxes and one slab (the tier 4 stock). Ink collars are the
+    // lines the sprite draws where one part goes into another.
+
+    private enum BC {
+        static let yellow = Toon.h("#FFC462")
+        static let teal = Toon.h("#3EA27E")
+        static let pink = Toon.h("#FF517B")
+        static let blue = Toon.h("#69B2FF")
+        static let lblue = Toon.h("#95C7FF")
+        static let lilac = Toon.h("#8B91FF")
+        static let indigo = Toon.h("#5059A1")
+        static let dindigo = Toon.h("#353D80")
+        static let tip = Toon.h("#CABEFF")
+        static let ink = Col(0.09, 0.09, 0.12)
+    }
+
+    /// Sprite pixels to model units, round the hand.
+    private struct GunPx {
+        let g: TG
+        let ax: Float
+        let ay: Float
+        let s: Float = 1 / 1146
+        /// The width of an ink line, in model units.
+        let line: Float
+        init(_ g: TG, _ w: Float, _ h: Float, line: Float) {
+            self.g = g
+            ax = 0.30 * w
+            ay = (1 - 0.32) * h
+            self.line = line
+        }
+        func p(_ x: Float, _ y: Float) -> F2 { F2((x - ax) * s, (ay - y) * s) }
+    }
+
+    /// A tube with rounded ends between two points, radius r px, ends rounded by e px.
+    private static func gTube(_ b: GunPx, _ from: F2, _ to: F2, _ r: Float, _ col: Col, _ e: Float? = nil) {
+        let p0 = b.p(from.x, from.y), p1 = b.p(to.x, to.y)
+        let radius = r * b.s
+        let length = simd_length(p1 - p0)
+        let ends = (e ?? r) * b.s
+        let angle = atan2(p1.y - p0.y, p1.x - p0.x) * 180 / .pi
+        let mid = (p0 + p1) / 2
+        b.g.add(Toon.rcyl(radius, length + 2 * ends, ends, 40, 10), Toon.X(F3(mid.x, mid.y, 0), F3(0, 0, angle - 90)), col)
+    }
+
+    /// A pill lying along x, from its box in the sprite, ends rounded by e px.
+    private static func gPill(_ b: GunPx, _ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float, _ col: Col, _ e: Float? = nil) {
+        let r = (y1 - y0) / 2, cy = (y0 + y1) / 2
+        let ends = e ?? r
+        let a = b.p(x0, cy), c = b.p(x1, cy)
+        b.g.add(Toon.rcyl(r * b.s, (x1 - x0) * b.s, ends * b.s, 44, 10),
+                Toon.X(F3((a.x + c.x) / 2, c.y, 0), F3(0, 0, 90)), col)
+    }
+
+    /// A capsule from its centre, length, thickness and angle (degrees, anticlockwise from +x).
+    private static func gCapsule(_ b: GunPx, _ cx: Float, _ cy: Float, _ length: Float, _ thick: Float,
+                                 _ angle: Float, _ col: Col) {
+        let r = thick / 2, h = length / 2 - r, a = angle * .pi / 180
+        gTube(b, F2(cx - cos(a) * h, cy + sin(a) * h), F2(cx + cos(a) * h, cy - sin(a) * h), r, col)
+    }
+
+    private static func gBox(_ b: GunPx, _ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float,
+                             _ depth: Float, _ r: Float, _ col: Col) {
+        let a = b.p(x0, y1), c = b.p(x1, y0)
+        b.g.add(Toon.rbox((x1 - x0) * b.s, (y1 - y0) * b.s, depth * b.s, r * b.s, 10),
+                Toon.X(F3((a.x + c.x) / 2, (a.y + c.y) / 2, 0)), col)
+    }
+
+    private static func gBall(_ b: GunPx, _ cx: Float, _ cy: Float, _ r: Float, _ col: Col) {
+        let p = b.p(cx, cy)
+        b.g.add(Toon.sphere(r * b.s, 40), Toon.X(F3(p.x, p.y, 0)), col)
+    }
+
+    /// A grip: the visible capsule (centre, length, thickness) running up at
+    /// `angle` into the body, to sprite y `top`.
+    private static func gGrip(_ b: GunPx, _ cx: Float, _ cy: Float, _ length: Float, _ thick: Float,
+                              _ angle: Float, _ top: Float, _ col: Col) {
+        let r = thick / 2, a = angle * .pi / 180
+        let dx = cos(a), dy = -sin(a)
+        let bottom = F2(cx - dx * (length / 2 - r), cy - dy * (length / 2 - r))
+        let t = (bottom.y - top) / (-dy)
+        gTube(b, bottom, F2(bottom.x + dx * t, bottom.y + dy * t), r, col)
+    }
+
+    /// An ink ring round a tube where it goes into something. `face` is the
+    /// direction of that surface's normal: round a tube going in at a slant
+    /// the ring is an ellipse.
+    private static func gCollar(_ b: GunPx, _ at: F2, _ angle: Float, _ r: Float, _ face: Float? = nil) {
+        let q = b.p(at.x, at.y)
+        let f = face ?? angle
+        let k = 1 / max(0.3, abs(sin((angle - f + 90) * .pi / 180)))
+        b.g.add(Toon.torus(r * b.s + b.line * 0.2, b.line * 0.5, .pi * 2, 40, 8),
+                Toon.X(F3(q.x, q.y, 0), F3(0, 90, f), F3(1, k, 1)), BC.ink, 3)
+    }
+
+    /// A flat piece cut from an outline in sprite px, every corner rounded by
+    /// its own radius, `depth` thick with its edges rounded by `bevel`.
+    private static func gSlab(_ b: GunPx, _ pts: [F2], _ radii: [Float], _ depth: Float, _ bevel: Float, _ col: Col) {
+        var model = pts.map { b.p($0.x, $0.y) }
+        var r = radii
+        var area: Float = 0
+        for i in 0..<model.count {
+            let p = model[i], q = model[(i + 1) % model.count]
+            area += p.x * q.y - q.x * p.y
+        }
+        if area < 0 {
+            model.reverse()
+            r.reverse()
+        }
+        let outline = fillet(model, r.map { $0 * b.s }, 8)
+        b.g.add(slab(outline, depth * b.s, bevel * b.s, 6), Toon.X(), col)
+    }
+
+    /// An outline with every corner rounded. Anticlockwise.
+    private static func fillet(_ pts: [F2], _ radii: [Float], _ k: Int) -> [F2] {
+        var out: [F2] = []
+        let n = pts.count
+        for i in 0..<n {
+            let p = pts[i], before = pts[(i + n - 1) % n], after = pts[(i + 1) % n]
+            let rr = radii[i]
+            let u = simd_normalize(before - p), v = simd_normalize(after - p)
+            let cosine = max(-1, min(1, simd_dot(u, v)))
+            let half = acos(cosine) / 2
+            if rr <= 0 || half < 1e-3 || half > .pi / 2 - 1e-3 {
+                out.append(p)
+                continue
+            }
+            let t = rr / tan(half)
+            let bisector = simd_normalize(u + v)
+            let centre = p + bisector * (rr / sin(half))
+            let p0 = p + u * t, p1 = p + v * t
+            let a0 = atan2(p0.y - centre.y, p0.x - centre.x)
+            let a1 = atan2(p1.y - centre.y, p1.x - centre.x)
+            var sweep = a1 - a0
+            while sweep > .pi { sweep -= 2 * .pi }
+            while sweep < -.pi { sweep += 2 * .pi }
+            for j in 0...k {
+                let a = a0 + sweep * Float(j) / Float(k)
+                out.append(centre + F2(cos(a), sin(a)) * rr)
+            }
+        }
+        return out
+    }
+
+    /// Ear clipping, for an anticlockwise outline. Done in Double: the rounded
+    /// corners put many points nearly in line.
+    private static func earcut(_ points: [F2]) -> [(Int, Int, Int)] {
+        let pts = points.map { SIMD2<Double>(Double($0.x), Double($0.y)) }
+        func area2(_ a: SIMD2<Double>, _ b: SIMD2<Double>, _ c: SIMD2<Double>) -> Double {
+            (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        }
+        func inside(_ p: SIMD2<Double>, _ a: SIMD2<Double>, _ b: SIMD2<Double>, _ c: SIMD2<Double>) -> Bool {
+            area2(a, b, p) >= 0 && area2(b, c, p) >= 0 && area2(c, a, p) >= 0
+        }
+        var idx = Array(0..<pts.count)
+        var tris: [(Int, Int, Int)] = []
+        var tries = 0
+        while idx.count > 3 && tries < 10000 {
+            tries += 1
+            var cut = false
+            for i in 0..<idx.count {
+                let ia = idx[(i + idx.count - 1) % idx.count], ib = idx[i], ic = idx[(i + 1) % idx.count]
+                let a = pts[ia], b = pts[ib], c = pts[ic]
+                if area2(a, b, c) <= 1e-14 { continue }
+                var ok = true
+                for j in idx where j != ia && j != ib && j != ic {
+                    if inside(pts[j], a, b, c) {
+                        ok = false
+                        break
+                    }
+                }
+                if !ok { continue }
+                tris.append((ia, ib, ic))
+                idx.remove(at: i)
+                cut = true
+                break
+            }
+            if !cut { break }
+        }
+        if idx.count == 3 { tris.append((idx[0], idx[1], idx[2])) }
+        return tris
+    }
+
+    /// The outline extruded `depth` along z, its edges rounded by `bevel`.
+    private static func slab(_ pts: [F2], _ depth: Float, _ bevel: Float, _ k: Int) -> Mesh {
+        var m = Mesh()
+        let n = pts.count
+        let normals: [F2] = (0..<n).map { i in
+            let p = pts[i], a = pts[(i + n - 1) % n], c = pts[(i + 1) % n]
+            let e1 = simd_normalize(p - a), e2 = simd_normalize(c - p)
+            return simd_normalize(F2(e1.y + e2.y, -(e1.x + e2.x)))
+        }
+        let hz = depth / 2 - bevel
+        var rings: [(c: Float, s: Float, z: Float)] = []
+        for j in 0...k {
+            let ph = -Float.pi / 2 + (Float.pi / 2) * Float(j) / Float(k)
+            rings.append((c: cos(ph), s: sin(ph), z: -hz))
+        }
+        for j in 0...k {
+            let ph = (Float.pi / 2) * Float(j) / Float(k)
+            rings.append((c: cos(ph), s: sin(ph), z: hz))
+        }
+        for ring in rings {
+            for i in 0..<n {
+                let inset = bevel * (1 - ring.c)
+                let x = pts[i].x - normals[i].x * inset
+                let y = pts[i].y - normals[i].y * inset
+                m.P.append(F3(x, y, ring.z + bevel * ring.s))
+                m.N.append(simd_normalize(F3(normals[i].x * ring.c, normals[i].y * ring.c, ring.s)))
+            }
+        }
+        for r in 0..<(rings.count - 1) {
+            for i in 0..<n {
+                let a = r * n + i, b = r * n + (i + 1) % n
+                let c = (r + 1) * n + i, d = (r + 1) * n + (i + 1) % n
+                m.I.append(contentsOf: [a, b, d, a, d, c])
+            }
+        }
+        let inner: [F2] = (0..<n).map { pts[$0] - normals[$0] * bevel }
+        let tris = earcut(inner)
+        let front = m.P.count
+        for p in inner {
+            m.P.append(F3(p.x, p.y, depth / 2))
+            m.N.append(F3(0, 0, 1))
+        }
+        let back = m.P.count
+        for p in inner {
+            m.P.append(F3(p.x, p.y, -depth / 2))
+            m.N.append(F3(0, 0, -1))
+        }
+        for t in tris {
+            m.I.append(contentsOf: [front + t.0, front + t.1, front + t.2])
+            m.I.append(contentsOf: [back + t.0, back + t.2, back + t.1])
+        }
+        return m
+    }
+
+    /// The blaster, grip at the origin, in tiles - the 2D gun's own size.
+    /// `line` is how wide an ink line is in these units.
+    static func gunItem(_ tier: BlasterTier, _ root: TG, line: Float = Toon.line) {
+        switch tier {
+        case .one:
+            let b = GunPx(root, 1146, 1150, line: line)
+            gPill(b, 356, 479, 765, 620, BC.yellow, 58)
+            gGrip(b, 406, 702, 144, 69, 66.4, 560, BC.teal)
+            gTube(b, F2(757, 550), F2(823, 550), 18, BC.blue)
+            gCapsule(b, 373, 477, 67, 36, 35, BC.pink)
+            gCollar(b, F2(442, 616), 66.4, 34.5, 90)
+            gCollar(b, F2(768, 550), 0, 18)
+        case .two:
+            let b = GunPx(root, 1146, 1150, line: line)
+            gPill(b, 257, 366, 788, 445, BC.yellow, 34)
+            for x: Float in [385, 698] { gTube(b, F2(x, 440), F2(x, 530), 12, BC.teal, 4) }
+            gPill(b, 221, 526, 856, 625, BC.teal, 44)
+            gGrip(b, 333, 721, 189, 98, 66.4, 576, BC.teal)
+            gTube(b, F2(850, 576), F2(912, 576), 14.5, BC.blue)
+            gCapsule(b, 280, 345, 57, 29, 18.4, BC.pink)
+            for x: Float in [385, 698] {
+                gCollar(b, F2(x, 447), 90, 12)
+                gCollar(b, F2(x, 524), 90, 12)
+            }
+            gCollar(b, F2(375, 625), 66.4, 49, 90)
+            gCollar(b, F2(858, 576), 0, 14.5)
+        case .three:
+            let b = GunPx(root, 1146, 1148, line: line)
+            gBall(b, 329.5, 602.5, 182, BC.yellow)
+            gPill(b, 330, 421, 930, 516, BC.teal, 42)
+            gPill(b, 330, 688, 863, 784, BC.teal, 42)
+            gTube(b, F2(685, 500), F2(597, 705), 24, BC.teal)
+            gTube(b, F2(920, 468), F2(986, 468), 11.5, BC.blue)
+            gCapsule(b, 191, 462, 48, 23, 45, BC.pink)
+            gCollar(b, F2(678, 516), 66.8, 24, 90)
+            gCollar(b, F2(604, 688), 66.8, 24, 90)
+            gCollar(b, F2(932, 468), 0, 11.5)
+        case .four:
+            let b = GunPx(root, 1146, 1148, line: line)
+            gBox(b, 376, 246, 613, 399, 150, 62, BC.yellow)
+            gTube(b, F2(495, 390), F2(495, 485), 11, BC.teal, 3)
+            let stock: [F2] = [F2(119, 475), F2(689, 475), F2(689, 678), F2(332, 678),
+                               F2(332, 553), F2(305, 553), F2(119, 640)]
+            gSlab(b, stock, [32, 8, 32, 32, 24, 0, 34], 140, 22, BC.teal)
+            gPill(b, 640, 475, 976, 554, BC.blue, 34)
+            gTube(b, F2(965, 514), F2(1018, 514), 9, BC.tip)
+            gGrip(b, 380, 759, 145, 73, 66.4, 600, BC.teal)
+            gGrip(b, 632, 858, 245, 73, 102, 640, BC.lblue)
+            gCapsule(b, 393, 244, 39, 17, 33.7, BC.pink)
+            gCollar(b, F2(495, 401), 90, 11)
+            gCollar(b, F2(495, 473), 90, 11)
+            gCollar(b, F2(691, 514), 0, 39.5)
+            gCollar(b, F2(978, 514), 0, 9)
+            gCollar(b, F2(415, 678), 66.4, 36.5, 90)
+            gCollar(b, F2(594, 678), 102, 36.5, 90)
+        case .five:
+            let b = GunPx(root, 1146, 1148, line: line)
+            gBox(b, 52, 420, 261, 628, 190, 40, BC.lilac)
+            gTube(b, F2(250, 524), F2(370, 524), 9, BC.teal)
+            gBox(b, 355, 420, 718, 628, 190, 40, BC.teal)
+            let arch = b.p(541.5, 428)
+            b.g.add(Toon.torus(80.5 * b.s, 9.5 * b.s, .pi, 32, 10), Toon.X(F3(arch.x, arch.y, 0)), BC.teal)
+            gTube(b, F2(705, 524), F2(830, 524), 9, BC.teal)
+            gBall(b, 918, 524, 104, BC.yellow)
+            gTube(b, F2(1010, 524), F2(1084, 524), 9, BC.blue)
+            gGrip(b, 405, 718, 165, 75, 66.4, 560, BC.teal)
+            gGrip(b, 650, 804, 251, 75, 102, 580, BC.lblue)
+            for x: Float in [263, 353, 720, 816, 1020] { gCollar(b, F2(x, 524), 0, 9) }
+            gCollar(b, F2(461, 421), 90, 9.5)
+            gCollar(b, F2(622, 421), 90, 9.5)
+            gCollar(b, F2(444, 628), 66.4, 37.5, 90)
+            gCollar(b, F2(612, 628), 102, 37.5, 90)
+        case .six:
+            let b = GunPx(root, 1154, 1156, line: line)
+            gPill(b, 420, 437, 1038, 548, BC.indigo, 48)
+            gPill(b, 74, 408, 526, 576, BC.lblue, 72)
+            gTube(b, F2(216, 630), F2(700, 630), 26, BC.indigo)
+            gTube(b, F2(622, 532), F2(575, 615), 14, BC.indigo)
+            gPill(b, 704, 580, 963, 686, BC.dindigo, 46)
+            gTube(b, F2(280, 792), F2(339, 630), 37, BC.indigo)
+            gTube(b, F2(1030, 492), F2(1091, 492), 9, BC.pink)
+            gCapsule(b, 87, 408, 52, 32, 24, BC.pink)
+            gCollar(b, F2(1040, 492), 0, 9)
+        }
+    }
+
+    /// How a blaster lies as a pickup: centred, standing on the ground, and
+    /// scaled up from its in-hand size to about a tile long - a little longer
+    /// for the bigger guns. (centre x, bottom y, scale.)
+    private static func gunPickupFit(_ tier: BlasterTier) -> (cx: Float, bottom: Float, k: Float) {
+        switch tier {
+        case .one:   return (0.217, -0.021, 1.81)
+        case .two:   return (0.202, -0.056, 1.40)
+        case .three: return (0.200, -0.034, 1.24)
+        case .four:  return (0.200, -0.204, 1.23)
+        case .five:  return (0.200, -0.159, 1.13)
+        case .six:   return (0.206, -0.067, 1.19)
+        }
+    }
+
+    static func gunPickup(_ tier: BlasterTier, _ root: TG, shownAt s: Float) {
+        let fit = gunPickupFit(tier)
+        let g = root.sub(Toon.X(F3(-fit.cx * fit.k, -fit.bottom * fit.k + 0.02, 0), F3(0, 0, 0), fit.k))
+        gunItem(tier, g, line: Toon.line / (s * fit.k))
+    }
+

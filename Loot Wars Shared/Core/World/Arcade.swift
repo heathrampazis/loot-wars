@@ -126,6 +126,11 @@ struct Arcade {
     /// machine you bump into. In from the edge of its tiles by Furniture.inset on
     /// every side, so it sits in its footprint rather than filling it.
     var hitbox: Box {
+        // In 3D, the cabinet itself rather than its whole footprint - see Bodies.
+        if Bodies.solid {
+            let body = Bodies.arcade(kind)
+            return Box(centre: Vec2(x: centre.x, y: centre.y - body.south), size: body.size)
+        }
         let gap = GameConfig.Furniture.inset * 2
         return Box(centre: centre,
                    size: Vec2(x: Double(width) - gap, y: Double(height) - gap))

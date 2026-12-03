@@ -66,6 +66,6 @@ struct Chest {
 
     /// Solid, and exactly the size the renderer draws.
     var hitbox: Box {
-        Box(centre: position, size: GameConfig.Chest.size)
+        Box(centre: position, size: Bodies.solid ? Bodies.chestSize : GameConfig.Chest.size)
     }
 }

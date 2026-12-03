@@ -60,7 +60,9 @@ final class MatchPanelNode: SKNode {
     /// number of players still in - red once your own flag is gone.
     private let clockIcon = SKSpriteNode(texture: GameConfig.Match.timed ? Glyphs.clock : Glyphs.profile)
     private let label = GameLabel(fontNamed: "AvenirNext-Bold")
-    private let purse = StatCounterNode(iconNamed: "Token")
+    // The 3D ticket in a 3D match (Dec 2026) - see ToonIcons.
+    private let purse = Stage3D.wanted ? StatCounterNode(icon: ToonIcons.token(), motion: .coin)
+                                       : StatCounterNode(iconNamed: "Token")
 
     /// Your eliminations this match, beside the same crosshair the elimination
     /// banner uses. Pops when it goes up - see StatCounterNode.

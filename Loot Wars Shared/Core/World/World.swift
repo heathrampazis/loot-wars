@@ -844,9 +844,12 @@ final class World {
     ///   a match; the How to Play picture shortens it so the scene fits a loop.
     @discardableResult
     func spawnSupplyDrop(at tile: GridPoint,
-                         lockedFor seconds: Double = GameConfig.SupplyDrop.unlockTime) -> LootboxID {
+                         lockedFor seconds: Double? = nil) -> LootboxID {
+        // In a 3D match (Dec 2026) a supply drop opens straight away, like any
+        // crate - there is no countdown drawn on it there.
+        let lock = seconds ?? (Bodies.solid ? 0 : GameConfig.SupplyDrop.unlockTime)
         let crate = Lootbox(id: LootboxID(nextLootboxID), tile: tile, rare: false,
-                            supply: true, lockTimer: seconds)
+                            supply: true, lockTimer: lock)
         nextLootboxID += 1
         lootboxes[crate.id] = crate
         supplyDropsSent += 1
@@ -2192,6 +2195,14 @@ final class World {
         let nearest = GameConfig.Drops.scatterRadius * 0.4
         let furthest = GameConfig.Drops.scatterRadius
 
+        // In a 3D match the items are bigger, so a drop also tries to keep
+        // clear of what is already lying there (Dec 2026: "so they try not to
+        // overlap"): the clear spot furthest from its neighbours, reaching out
+        // a little further on a second pass when the first is crowded.
+        if Bodies.solid {
+            return spacedSpot(near: position, nearest: nearest, furthest: furthest)
+        }
+
         for _ in 0..<GameConfig.Drops.scatterAttempts {
             let angle = Double.random(in: 0..<(2 * Double.pi), using: &rng)
             let distance = Double.random(in: nearest...furthest, using: &rng)
@@ -2202,6 +2213,33 @@ final class World {
 
         // Hemmed in on every side: better stacked than stuck in a wall.
         return position
+    }
+
+    /// How far apart drops try to lie in a 3D match, in tiles.
+    private static let dropSpacing = 0.8
+
+    private func spacedSpot(near position: Vec2, nearest: Double, furthest: Double) -> Vec2 {
+        var best: Vec2?
+        var bestGap = -1.0
+        for pass in 0..<2 {
+            let reach = pass == 0 ? furthest : furthest * 1.7
+            for _ in 0..<GameConfig.Drops.scatterAttempts {
+                let angle = Double.random(in: 0..<(2 * Double.pi), using: &rng)
+                let distance = Double.random(in: nearest...reach, using: &rng)
+                let spot = position + Vec2.fromAngle(angle) * distance
+                guard isClearForDrop(spot) else { continue }
+                var gap = Double.greatestFiniteMagnitude
+                for item in groundItems.values {
+                    gap = min(gap, (item.position - spot).length)
+                }
+                if gap >= World.dropSpacing { return spot }
+                if gap > bestGap {
+                    bestGap = gap
+                    best = spot
+                }
+            }
+        }
+        return best ?? position
     }
 
     func removeGroundItem(_ id: GroundItemID) {

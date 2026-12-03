@@ -205,8 +205,9 @@ enum Prefs {
         return Difficulty(rawValue: store.integer(forKey: Key.difficulty))
     }
 
-    /// How hard the bots play - your rank's difficulty now. See Rank.
-    static var difficulty: Difficulty { rank.difficulty }
+    /// How hard the bots play - your rank's difficulty now. See Rank. Easy in
+    /// dev mode.
+    static var difficulty: Difficulty { devMode ? .easy : rank.difficulty }
 
     /// Your rank points: one running total, which alone says your rank - see
     /// Rank. Never below nought.
@@ -295,20 +296,24 @@ enum Prefs {
 
     /// Every point of XP ever earned. The level is worked out from this - see
     /// Roadmap.level(forXP:) - so changing the curve never strands anybody.
+    ///
+    /// In dev mode, the top of the road - max level - and nothing is saved, so
+    /// your real XP is exactly where it was when dev mode goes off.
     static var totalXP: Int {
-        get { store.integer(forKey: Key.totalXP) }
-        set { store.set(max(0, newValue), forKey: Key.totalXP) }
+        get { devMode ? Roadmap.maxXP : store.integer(forKey: Key.totalXP) }
+        set {
+            guard !devMode else { return }
+            store.set(max(0, newValue), forKey: Key.totalXP)
+        }
     }
 
-    /// Every feature unlocked in matches, whatever your level - for testing the
-    /// whole game together. Your real level and XP are untouched.
+    /// Dev mode (Dec 2026, back in Settings): max level, so everything is
+    /// unlocked; the bots on Easy; and matches that leave your rank alone. Your
+    /// real level, XP and rank are untouched and come back when it goes off.
     ///
-    /// No longer switchable in the app: the Settings row was removed for
-    /// release. To test with it, set `devModeForced` to true below and build.
-    /// The saved value is ignored, so a phone that had it switched on during
-    /// testing goes back to normal play.
+    /// Remove the Settings row (SettingsSheetContent) before release.
     static var devMode: Bool {
-        get { devModeForced }
+        get { devModeForced || store.bool(forKey: Key.devMode) }
         set { store.set(newValue, forKey: Key.devMode) }
     }
 

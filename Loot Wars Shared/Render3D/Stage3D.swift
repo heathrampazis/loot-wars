@@ -39,7 +39,7 @@ final class Stage3D {
     static let shared = Stage3D()
 
     /// Features a 3D match goes without, because they have no 3D model yet.
-    static let withheld: Set<Feature> = [.turrets, .stinkBombs, .foamBombs, .confettiPoppers, .spikes]
+    static let withheld: Set<Feature> = [.confettiPoppers]
 
     /// Whether the next match should be 3D - the Settings switch.
     static var wanted: Bool { Prefs.render3D }
@@ -73,6 +73,22 @@ final class Stage3D {
     let overlay = SKNode()
 
     private var time: Double = 0
+    private var quakeStart: Double = -10
+    private var quakeStrength: Float = 0
+    private static let quakeLife: Double = 0.34
+
+    /// Shakes the camera for a blast at `at`, harder the closer it is to the
+    /// middle of the screen.
+    private func quake(at: Vec2, strength: Float) {
+        let dx = Float(at.x) - lookX, dz = -Float(at.y) - lookZ
+        let near = max(0, 1 - (dx * dx + dz * dz).squareRoot() / 13)
+        guard near > 0.05 else { return }
+        let fresh = time - quakeStart >= Stage3D.quakeLife
+        quakeStrength = max(fresh ? 0 : quakeStrength, strength * near)
+        quakeStart = time
+    }
+    private var lastDt: Double = 1.0 / 60
+    private var frameParity = false
 
     /// What the camera can see, roughly: a circle on the ground round the
     /// spot it looks at. Anything outside is hidden, which skips it in the
@@ -99,6 +115,39 @@ final class Stage3D {
     private var puffs: [Puff] = []
     private var wobbles: [(node: SCNNode, age: Double)] = []
     private var falls: [(node: SCNNode, age: Double)] = []
+
+    /// Things easing in and out (Dec 2026: "not so instant"): props popping up
+    /// when placed, blocks rising out of the ground, things shrinking away
+    /// when they go, a flag running up its pole.
+    private enum PopKind { case grow, rise, vanish, raise }
+    private struct Pop {
+        let node: SCNNode
+        let kind: PopKind
+        var age: Double
+    }
+    private var pops: [Pop] = []
+
+    /// Hand-run effects: a node, when it starts, how long it runs, and what it
+    /// does at each moment (t from 0 to 1). Removed at the end if it was made
+    /// for the effect; left alone if it belongs to something (a figure part).
+    private struct FX {
+        let node: SCNNode
+        let delay: Double
+        let life: Double
+        var age: Double
+        let owned: Bool
+        let step: (SCNNode, Double) -> Void
+    }
+    private var fx: [FX] = []
+    private static let growTime: Double = 0.38
+    private static let riseTime: Double = 0.32
+    private static let vanishTime: Double = 0.22
+    private static let raiseTime: Double = 0.9
+
+    /// Blocks rising into place, per team, by map index, and when they began.
+    /// They rise as part of the team's one wall, which is rebuilt as they do.
+    private var growing: [TeamID: [Int: Double]] = [:]
+
     private var actors: [ActorID: ActorRig] = [:]
     private var items: [GroundItemID: ItemRig] = [:]
     private var boxes: [LootboxID: SCNNode] = [:]
@@ -106,10 +155,105 @@ final class Stage3D {
     private var arcades: [ArcadeID: SCNNode] = [:]
     private var bullets: [ProjectileID: SCNNode] = [:]
     private var bombs: [BombID: SCNNode] = [:]
-    private var flags: [TeamID: (node: SCNNode, pennant: SCNNode)] = [:]
+    private var bombTrail: [BombID: Double] = [:]
+    private final class FlagRig {
+        let holder: SCNNode
+        let swing: SCNNode
+        let cloth = SCNNode()
+        let outline = SCNNode()
+        let colour: Col
+        let phase: Double
+        /// The cloth's own clock - it runs faster while the flag is being taken.
+        var clock: Double = 0
+        /// The capture ring, while somebody is taking it.
+        var ring: SCNNode?
+        var ringPieces: [SCNNode] = []
+        var ringTeam: TeamID?
+        var shownPieces = 0
+        var share: Double = 0
+        var capturer: TeamID?
+        var sparkAt: Double = 0
+
+        init(_ team: TeamID) {
+            let made = ToonModels.flag(team)
+            holder = made.node
+            swing = made.pennant
+            colour = Toon.col(RenderPalette.vibrantColour(for: team))
+            phase = Double(team.raw) * 1.3
+            swing.addChildNode(cloth)
+            cloth.addChildNode(outline)
+            outline.castsShadow = false
+        }
+    }
+    private var flags: [TeamID: FlagRig] = [:]
     private var ghost: SCNNode?
     private var ghostKey = ""
     private var markers: [SCNNode] = []
+
+    /// Beats a second the disco dances and its lights change to (~130 bpm).
+    private static let discoBeat: Double = 2.2
+
+    /// Spots of coloured light turning round on the ground about a figure
+    /// running a disco ball, each with a beam of its colour up to the ball,
+    /// changing colour on every beat.
+    private final class DiscoLights {
+        let holder = SCNNode()
+        var spots: [SCNNode] = []
+        var beams: [SCNNode] = []
+        var lastBeat = -1
+
+        init(count: Int) {
+            holder.castsShadow = false
+            for _ in 0..<count {
+                let spot = SCNNode()
+                let beam = SCNNode()
+                spot.castsShadow = false
+                beam.castsShadow = false
+                holder.addChildNode(spot)
+                holder.addChildNode(beam)
+                spots.append(spot)
+                beams.append(beam)
+            }
+        }
+    }
+
+    private final class TurretRig {
+        let holder = SCNNode()
+        let knock = SCNNode()
+        let head: SCNNode
+        let colour: Col
+        var lastCooldown: Double = 0
+        /// Health as a share of full, last frame - a turret that goes while
+        /// damaged was shot to bits.
+        var lastShare: Double = 1
+        init(_ team: TeamID) {
+            head = ToonModels.turretHead(team)
+            colour = Toon.col(RenderPalette.colour(for: team))
+            head.position = SCNVector3(0, 0.82, 0)
+            knock.name = "knock"
+            holder.addChildNode(knock)
+            knock.addChildNode(ToonModels.turretBase(team))
+            knock.addChildNode(head)
+        }
+    }
+    private var turrets: [TurretID: TurretRig] = [:]
+
+    private final class SpikeRig {
+        let holder = SCNNode()
+        let teeth = ToonModels.spikeTeeth()
+        var biteAt: Double = -9
+        init(_ team: TeamID) {
+            holder.addChildNode(ToonModels.spikePlate(team))
+            holder.addChildNode(teeth)
+        }
+    }
+    private var spikes: [GridPoint: SpikeRig] = [:]
+
+    private struct Planted {
+        let node: SCNNode
+        let centre: Vec2
+    }
+    private var scenery: [Planted] = []
 
     private init() {
         let camera = SCNCamera()
@@ -137,11 +281,11 @@ final class Stage3D {
         light.castsShadow = true
         light.shadowMode = .forward
         light.shadowColor = UIColor.black
-        light.shadowMapSize = CGSize(width: 2048, height: 2048)
-        light.shadowSampleCount = 4
+        light.shadowMapSize = CGSize(width: 1536, height: 1536)
+        light.shadowSampleCount = 2
         light.shadowRadius = 1.5
         light.automaticallyAdjustsShadowProjection = true
-        light.maximumShadowDistance = 30
+        light.maximumShadowDistance = 22
         sun.light = light
         sun.position = SCNVector3(L.x * 20, L.y * 20, L.z * 20)
         sun.look(at: SCNVector3(0, 0, 0))
@@ -164,7 +308,7 @@ final class Stage3D {
         view.scene = scene
         view.pointOfView = cameraNode
         view.backgroundColor = RenderPalette.background
-        view.antialiasingMode = .multisampling4X
+        view.antialiasingMode = .multisampling2X
         // Drawn at 2x even on a 3x screen: outlined toon shapes look the same
         // and it is less than half the pixels to shade.
         view.contentScaleFactor = min(UIScreen.main.scale, 2)
@@ -185,9 +329,10 @@ final class Stage3D {
 
     // MARK: - A match
 
-    func begin(map: TileMap, biomes: BiomeMap, claims: [TeamID: BaseClaim]) {
+    func begin(map: TileMap, biomes: BiomeMap, claims: [TeamID: BaseClaim], trees: [TreePatch]) {
         reset()
         content.addChildNode(ground(map: map, biomes: biomes, claims: claims))
+        plant(trees, biomes: biomes)
         Stage3D.prepareModels()
         isActive = true
         time = 0
@@ -215,11 +360,30 @@ final class Stage3D {
         arcades.removeAll()
         bullets.removeAll()
         bombs.removeAll()
+        bombTrail.removeAll()
         flags.removeAll()
         markers.removeAll()
+        turrets.removeAll()
+        chestRim = nil
+        chestPointer = nil
+        rimmed = nil
+        chestLids.removeAll()
+        clouds.removeAll()
+        openChest = nil
+        propBars.removeAll()
+        darkProps.removeAll()
+        arcadeTops.removeAll()
+        ticketSpurt.removeAll()
+        spikes.removeAll()
+        scenery.removeAll()
         puffs.removeAll()
         wobbles.removeAll()
         falls.removeAll()
+        pops.removeAll()
+        growing.removeAll()
+        fade.removeAll()
+        builtLevels.removeAll()
+        fx.removeAll()
         wallBuiltAt.removeAll()
         ghost = nil
         ghostKey = ""
@@ -271,11 +435,11 @@ final class Stage3D {
     private static func prepareModels() {
         guard !prepared else { return }
         prepared = true
-        for tier in HelmetTier.allCases { _ = ToonModels.figureBody(tier) }
+        _ = ToonModels.figureBody()
+        for tier in HelmetTier.allCases { _ = ToonModels.helmetNode(tier) }
         for helmet in [false, true] {
             _ = ToonModels.eyeWhites(helmet: helmet)
-            _ = ToonModels.pupils(helmet: helmet, lookRight: true)
-            _ = ToonModels.pupils(helmet: helmet, lookRight: false)
+            _ = ToonModels.pupils(helmet: helmet)
         }
         for tier in BlasterTier.allCases {
             _ = ToonModels.heldGun(tier)
@@ -294,7 +458,14 @@ final class Stage3D {
         _ = ToonModels.projectileNode()
         _ = ToonModels.arcadeNode(scale: arcadeScale(.full))
         _ = ToonModels.arcadeNode(scale: arcadeScale(.mini))
-        for team in TeamID.all { _ = ToonModels.teamRing(team) }
+        for team in TeamID.all {
+            _ = ToonModels.teamRing(team)
+            _ = ToonModels.turretBase(team)
+            _ = ToonModels.turretHead(team)
+            _ = ToonModels.spikePlate(team)
+        }
+        _ = ToonModels.spikeTeeth()
+        ToonIcons.prepare()
     }
 
     // MARK: - Every frame
@@ -310,9 +481,10 @@ final class Stage3D {
               markers shown: [(tile: GridPoint, alpha: CGFloat, scale: CGFloat)]) {
         guard isActive else { return }
         time += dt
+        lastDt = dt
 
-        aim(camera: camera, shake: shake, screenHeight: sk.size.height)
-        syncWalls(world)
+        aim(camera: camera, shake: shake, screenHeight: sk.size.height, world: world, dt: dt)
+        syncWalls(world, dt: dt)
         syncActors(world, dt: dt)
         syncItems(world)
         syncBoxes(world)
@@ -321,16 +493,38 @@ final class Stage3D {
         syncBullets(world)
         syncBombs(world)
         syncFlags(world)
+        syncGas(world)
+        syncScenery(world)
+        syncTurrets(world)
+        syncSpikes(world)
         syncGhost(wanted)
         syncMarkers(shown)
         syncTags(world, scene: sk, dt: dt)
         runMotion(dt)
     }
 
-    private func aim(camera: SKCameraNode, shake: CGPoint, screenHeight: CGFloat) {
+    /// The camera as last placed, for projecting by hand. Asking SceneKit
+    /// (projectPoint) waits for its render thread to let go of the scene -
+    /// several times a frame, that was the game waiting on the GPU.
+    private var camPos = F3(0, 10, 10)
+    private var viewSize = CGSize(width: 1, height: 1)
+
+    /// Locked on the player, who is always dead centre (Dec 2026). A camera
+    /// that eased behind, leaned ahead and zoomed with the fighting was tried
+    /// and made fights harder: where you are on screen has to be a constant.
+    private func aim(camera: SKCameraNode, shake: CGPoint, screenHeight: CGFloat, world: World, dt: TimeInterval) {
         let focus = GridGeometry.position(for: camera.position)
         let jolt = GridGeometry.position(for: shake)
         var target = F3(Float(focus.x - jolt.x), Stage3D.targetHeight, -Float(focus.y - jolt.y))
+        // A blast close by knocks the camera about for a moment (the 2D shake
+        // moves the world layer, which a 3D match hides).
+        let age = time - quakeStart
+        if age >= 0, age < Stage3D.quakeLife {
+            let fade = Float(1 - age / Stage3D.quakeLife)
+            let a = quakeStrength * fade * fade
+            target.x += a * Float(sin(age * 71))
+            target.z += a * 0.7 * Float(cos(age * 59))
+        }
         let tilesTall = Float(screenHeight * camera.yScale / GridGeometry.length(ofTiles: 1))
         let p = Stage3D.pitch
         let half = Float(Stage3D.lens) * .pi / 360
@@ -338,19 +532,12 @@ final class Stage3D {
         // Far enough back to show the same height of ground as the 2D camera.
         let distance = max(6, tilesTall * Stage3D.framing * sin(p) / (2 * tan(half)))
 
-        // Perspective shows more ground beyond the target than before it. Aim a
-        // little behind the player (south) so the two are equal, as in 2D.
-        let rise = sin(p), back = cos(p)
-        let ahead = rise / tan(p - half) - back
-        let behind = back - rise / tan(p + half)
-        let shift = (ahead - behind) / 2 * distance
-        let playerZ = target.z
-        target.z += shift
-
-        cameraNode.position = SCNVector3(target.x, target.y + distance * sin(p), target.z + distance * cos(p))
+        camPos = F3(target.x, target.y + distance * sin(p), target.z + distance * cos(p))
+        cameraNode.position = SCNVector3(camPos.x, camPos.y, camPos.z)
         cameraNode.eulerAngles = SCNVector3(-p, 0, 0)
+        if let bounds = view?.bounds.size, bounds.width > 0, bounds.height > 0 { viewSize = bounds }
         lookX = target.x
-        lookZ = playerZ
+        lookZ = target.z
         reach = max(12, tilesTall * 1.6)
     }
 
@@ -380,14 +567,23 @@ final class Stage3D {
 
     // MARK: Walls
 
-    private func syncWalls(_ world: World) {
+    private func syncWalls(_ world: World, dt: TimeInterval) {
         if world.mapRevision != wallsDrawnFor {
             wallsDrawnFor = world.mapRevision
             wallsPending = true
         }
-        guard wallsPending else { return }
-        wallsPending = false
         let mine = world.localPlayer?.team
+        // Teams with a block still rising: rebuilt as it rises - yours every
+        // frame, the others' a dozen times a second. And any wall fading round
+        // you, at once.
+        var risingTeams = updateFade(world, dt: dt)
+        for (team, rising) in growing where !rising.isEmpty {
+            let last = wallBuiltAt[team] ?? -1
+            if team == mine || time - last >= 0.08 { risingTeams.insert(team) }
+        }
+
+        guard wallsPending || !risingTeams.isEmpty else { return }
+        wallsPending = false
 
         // Only the teams whose blocks actually changed are rebuilt: a wall going
         // up is one team's business, and rebuilding all six for it would hitch.
@@ -402,21 +598,160 @@ final class Stage3D {
         }
         for team in TeamID.all {
             let signature = owned[team] ?? []
-            guard wallSignatures[team] != signature else { continue }
+            let changed = wallSignatures[team] != signature
+            guard changed || risingTeams.contains(team) else { continue }
             // Yours at once; everybody else's at most a few times a second, so
             // five bots building at the same time is not five rebuilds a frame.
-            if team != mine, let last = wallBuiltAt[team], time - last < 0.3 {
+            if changed, team != mine, let last = wallBuiltAt[team], time - last < 0.3 {
                 wallsPending = true
                 continue
             }
+            var rising = growing[team] ?? [:]
+            if changed {
+                // Not on the first build: the walls already standing at the
+                // start of a match just are.
+                if let old = wallSignatures[team] {
+                    let before = Set(old), after = Set(signature)
+                    for index in after.subtracting(before) { rising[index] = time }
+                    for index in before.subtracting(after) {
+                        rising[index] = nil
+                        vanish(block(team, at: index, width: map.width))
+                    }
+                }
+                wallSignatures[team] = signature
+            }
+
+            // How far up each rising block is: out of the ground with a little
+            // overshoot, then settled - at which point it is simply wall.
+            var heights: [GridPoint: Float] = [:]
+            for (index, start) in rising {
+                let t = min(1, (time - start) / Stage3D.riseTime)
+                if t >= 1 {
+                    rising[index] = nil
+                } else {
+                    let tile = GridPoint(col: index % map.width, row: index / map.width)
+                    heights[tile] = Float(max(0.01, Stage3D.backOut(t)))
+                }
+            }
+            growing[team] = rising.isEmpty ? nil : rising
+
             wallBuiltAt[team] = time
-            wallSignatures[team] = signature
             walls[team]?.removeFromParentNode()
             walls[team] = nil
-            guard let node = ToonModels.walls(of: team, in: map) else { continue }
-            content.addChildNode(node)
-            walls[team] = node
+
+            // Solid, plus the stretch fading round you in up to three steps of
+            // see-through - each its own mesh, built knowing the whole wall so
+            // there is no seam between them.
+            var levels: [Int: Int] = [:]
+            for (index, value) in fade[team] ?? [:] {
+                if let level = Stage3D.fadeLevel(value) { levels[index] = level }
+            }
+            builtLevels[team] = levels.isEmpty ? nil : levels
+            let width = map.width
+            let container = SCNNode()
+            if let solid = ToonModels.walls(of: team, in: map, rising: heights,
+                                            include: { levels[$0.row * width + $0.col] == nil }) {
+                container.addChildNode(solid)
+            }
+            for level in Set(levels.values).sorted() {
+                guard let part = ToonModels.walls(of: team, in: map, rising: heights,
+                                                  include: { levels[$0.row * width + $0.col] == level }) else { continue }
+                part.opacity = Stage3D.fadeOpacity[level]
+                part.castsShadow = true
+                container.addChildNode(part)
+            }
+            guard !container.childNodes.isEmpty else { continue }
+            content.addChildNode(container)
+            walls[team] = container
         }
+    }
+
+    // MARK: Walls round you fade (Dec 2026)
+
+    /// Walls you are in, or just in front of you on screen, fade see-through
+    /// - on your screen only, like the bushes in Brawl Stars - so you can see
+    /// yourself walk through your own wall and never lose yourself behind one.
+    /// The wall is still a wall: the rules, and everybody else's view, are the same.
+    private var fade: [TeamID: [Int: Float]] = [:]
+    private var builtLevels: [TeamID: [Int: Int]] = [:]
+    private static let fadeOpacity: [CGFloat] = [0.3, 0.5, 0.75]
+    private static let fadeTo: Float = 0.3
+
+    private static func fadeLevel(_ value: Float) -> Int? {
+        value < 0.4 ? 0 : (value < 0.62 ? 1 : (value < 0.88 ? 2 : nil))
+    }
+
+    /// Eases each nearby block towards see-through and the rest back to solid.
+    /// Returns the teams whose wall needs rebuilding for it.
+    private func updateFade(_ world: World, dt: TimeInterval) -> Set<TeamID> {
+        let map = world.map
+        // Only a wall's OWN side makes it fade (Dec 2026: "enemy walls should
+        // never go transparent when the player walks near"): each figure fades
+        // its own team's wall where it is going through, and nobody else's.
+        // An unseen enemy fades nothing, or the wall would give them away.
+        var zone: [TeamID: Set<Int>] = [:]
+        for (id, actor) in world.actors where actor.isAlive && !actor.isOut {
+            guard id == world.localPlayerID || !actor.isHidden else { continue }
+            let px = actor.position.x, py = actor.position.y
+            let c0 = Int(floor(px - 1.3)), c1 = Int(floor(px + 1.3))
+            let r0 = Int(floor(py - 1.8)), r1 = Int(floor(py + 0.7))
+            for row in r0...r1 {
+                for col in c0...c1 {
+                    let cx = Double(col) + 0.5, cy = Double(row) + 0.5
+                    // Across them, and south of them - between them and the camera.
+                    guard abs(cx - px) < 1.3, cy - py < 0.7, cy - py > -1.8 else { continue }
+                    if map[GridPoint(col: col, row: row)].blockOwner == actor.team {
+                        zone[actor.team, default: []].insert(row * map.width + col)
+                    }
+                }
+            }
+        }
+
+        var changed = Set<TeamID>()
+        for team in TeamID.all {
+            let wanted = zone[team] ?? []
+            var current = fade[team] ?? [:]
+            for index in wanted where current[index] == nil { current[index] = 1 }
+            guard !current.isEmpty || builtLevels[team] != nil else { continue }
+            var levels: [Int: Int] = [:]
+            for (index, value) in current {
+                let near = wanted.contains(index)
+                let goal: Float = near ? Stage3D.fadeTo : 1
+                let rate: Double = near ? 10 : 5
+                let next = value + (goal - value) * Float(1 - exp(-dt * rate))
+                if !near, next > 0.97 {
+                    current[index] = nil
+                    continue
+                }
+                current[index] = next
+                if let level = Stage3D.fadeLevel(next) { levels[index] = level }
+            }
+            fade[team] = current.isEmpty ? nil : current
+            if levels != (builtLevels[team] ?? [:]) { changed.insert(team) }
+        }
+        return changed
+    }
+
+    /// A single block standing on its own tile.
+    private func block(_ team: TeamID, at index: Int, width: Int) -> SCNNode {
+        let node = ToonModels.wallBlock(team)
+        let col = index % width, row = index / width
+        node.position = SCNVector3(Float(col) + 0.5, 0, -(Float(row) + 0.5))
+        content.addChildNode(node)
+        return node
+    }
+
+    /// Pops a newly placed thing up into being.
+    private func appear(_ node: SCNNode) {
+        guard time > 0.5 else { return }    // not the things already there at the start
+        node.scale = SCNVector3(0.001, 0.001, 0.001)
+        pops.append(Pop(node: node, kind: .grow, age: 0))
+    }
+
+    /// Shrinks something away and then removes it.
+    private func vanish(_ node: SCNNode) {
+        pops.removeAll { $0.node === node }
+        pops.append(Pop(node: node, kind: .vanish, age: 0))
     }
 
     // MARK: Figures
@@ -425,6 +760,9 @@ final class Stage3D {
         let holder = SCNNode()
         let lift = SCNNode()
         let turn = SCNNode()
+        /// Squash, stretch and the side-to-side waddle, all about the feet, so
+        /// the figure never dips into the ground.
+        let waddle = SCNNode()
         let figure = SCNNode()
         var body = SCNNode()
         let eyes = SCNNode()
@@ -434,9 +772,40 @@ final class Stage3D {
         var pupils = SCNNode()
         let gunPivot = SCNNode()
         var gun = SCNNode()
+        var helmet: SCNNode?
+        /// Reactions played on top of the walk - a perk's spring, a helmet's
+        /// landing - between the waddle and the figure, so nothing per-frame
+        /// writes over them.
+        let react = SCNNode()
+        /// The power-up being run, shown as its own little model: a disco ball
+        /// over the head, a candy circling.
+        var badge: SCNNode?
+        var badgePerk: Perk?
+        var auraBeat: Int?
+        var lastHealth: Int?
+        /// How far into foam the figure has faded: 1 out of it.
+        var foamAlpha: Double = 1
+        /// When an invisible figure last gave off a glint.
+        var invisTick: Double = 0
+        var disco: Double = 0
+        var discoLights: DiscoLights?
+        /// Strength's bulk, eased in and out.
+        var power: Double = 0
+        /// Whatever a power-up hangs on the figure while it runs (the
+        /// resistance bubble), and the clocks its effects keep.
+        var perkFX: SCNNode?
+        var perkTick: Double = 0
+        var perkPulse = -1
+
+        var darkUntil: Double = 0
+        var healUntil: Double = 0
+        /// Which look the body and helmet have on: 0 normal, 1 hit, 2 healed.
+        var look = 0
+        /// While darkened: the nodes and the geometry to put back.
+        var lit: [(node: SCNNode, geometry: SCNGeometry)] = []
         var tier: HelmetTier?
         var blaster: BlasterTier?
-        var lookRight = true
+        var facing: Double?
         var walkPhase: Double = 0
         var stillness: Double = 1
         var lastPosition: Vec2?
@@ -450,7 +819,10 @@ final class Stage3D {
         var lastName: String?
         var lastFraction: Double = -1
 
+        let team: TeamID
+
         init(team: TeamID, phase: Double) {
+            self.team = team
             self.phase = phase
             let full = GridGeometry.length(ofTiles: 1)
             let made = BarArt.make(full: full, colour: RenderPalette.healthColour(at: 1))
@@ -460,7 +832,12 @@ final class Stage3D {
             holder.addChildNode(ToonModels.teamRing(team))
             holder.addChildNode(lift)
             lift.addChildNode(turn)
-            turn.addChildNode(figure)
+            turn.addChildNode(waddle)
+            waddle.addChildNode(react)
+            react.addChildNode(figure)
+            body = ToonModels.figureBody()
+            figure.addChildNode(body)
+
             let s = ToonModels.figureScale
             figure.scale = SCNVector3(s, s, s)
             figure.addChildNode(eyes)
@@ -473,37 +850,37 @@ final class Stage3D {
             tag.addChild(name)
         }
 
-        func dress(_ tier: HelmetTier) {
-            guard tier != self.tier else { return }
+        /// True when it is an upgrade over what was on, for the equip animation.
+        @discardableResult
+        func dress(_ tier: HelmetTier) -> Bool {
+            guard tier != self.tier else { return false }
             let hadHelmet = self.tier.map { $0 != .none }
+            let upgraded = self.tier.map { tier > $0 } ?? false
             self.tier = tier
-            body.removeFromParentNode()
-            body = ToonModels.figureBody(tier)
-            figure.addChildNode(body)
+            helmet?.removeFromParentNode()
+            helmet = ToonModels.helmetNode(tier)
+            if let helmet { figure.addChildNode(helmet) }
 
-            let helmet = tier != .none
-            guard hadHelmet != helmet else { return }
-            let ey = ToonModels.eyeY(helmet: helmet)
+
+            let wearing = tier != .none
+            guard hadHelmet != wearing else { return upgraded }
+            let ey = ToonModels.eyeY(helmet: wearing)
             eyes.position = SCNVector3(0, ey, 0)
             pupilBlink.position = SCNVector3(0, ey, 0)
             whites.removeFromParentNode()
-            whites = ToonModels.eyeWhites(helmet: helmet)
+            whites = ToonModels.eyeWhites(helmet: wearing)
             eyes.addChildNode(whites)
             pupils.removeFromParentNode()
-            pupils = ToonModels.pupils(helmet: helmet, lookRight: lookRight)
+            pupils = ToonModels.pupils(helmet: wearing)
             pupilBlink.addChildNode(pupils)
+            return upgraded
         }
 
-        func look(right: Bool) {
-            guard right != lookRight else { return }
-            lookRight = right
-            pupils.removeFromParentNode()
-            pupils = ToonModels.pupils(helmet: (tier ?? .none) != .none, lookRight: right)
-            pupilBlink.addChildNode(pupils)
-        }
-
-        func arm(_ blaster: BlasterTier) {
-            guard blaster != self.blaster else { return }
+        /// True when it is an upgrade over what was held.
+        @discardableResult
+        func arm(_ blaster: BlasterTier) -> Bool {
+            guard blaster != self.blaster else { return false }
+            let upgraded = self.blaster.map { blaster > $0 } ?? false
             self.blaster = blaster
             gun.removeFromParentNode()
             gun = ToonModels.heldGun(blaster)
@@ -511,6 +888,7 @@ final class Stage3D {
             gun.scale = SCNVector3(s, s, s)
             gun.position = SCNVector3(0.16, 0, 0)
             gunPivot.addChildNode(gun)
+            return upgraded
         }
     }
 
@@ -547,17 +925,58 @@ final class Stage3D {
                 overlay.addChild(rig.tag)
                 actors[id] = rig
             }
-            rig.dress(actor.helmet)
-            rig.arm(actor.blaster)
-            rig.look(right: !actor.facesLeft)
+            if rig.dress(actor.helmet) { equipped(rig, item: .helmet(actor.helmet)) }
+            if rig.arm(actor.blaster) { equipped(rig, item: .blaster(actor.blaster)) }
+            syncPerk(rig, actor: actor, mine: id == world.localPlayerID)
 
             let mine = id == world.localPlayerID
-            let shown = actor.isAlive && !actor.isOut && (mine || !actor.isHidden) && inView(actor.feet, pad: 1)
+            // How seen somebody is, eased so nobody pops in and out (Dec 2026:
+            // invisibility "switching between completely visible and invis").
+            // In foam somebody else fades out of sight; invisible, they are
+            // gone - and only half there for a moment when hit, never solid.
+            // Yours: a ghost either way.
+            let invisible = actor.perk == .invisibility
+            let target: Double
+            if mine {
+                target = actor.inFoam ? 0.45 : (actor.isHidden || invisible ? 0.4 : 1)
+            } else if actor.inFoam {
+                target = 0
+            } else if invisible {
+                target = actor.isHidden ? 0 : 0.4
+            } else {
+                target = actor.isHidden ? 0 : 1
+            }
+            rig.foamAlpha += (target - rig.foamAlpha) * min(1, lastDt * 6)
+            if abs(target - rig.foamAlpha) < 0.01 { rig.foamAlpha = target }
+            let shown = actor.isAlive && !actor.isOut && rig.foamAlpha > 0.02 && inView(actor.feet, pad: 1)
             rig.holder.isHidden = !shown
-            rig.holder.opacity = actor.isHidden && mine ? 0.4 : 1
+            rig.holder.opacity = CGFloat(rig.foamAlpha)
+
+            // An invisible enemy gives itself away now and then: a faint
+            // glint where it is, left behind as it moves - so you know one is
+            // about, not where to aim.
+            if invisible, !mine, actor.isAlive, !actor.inFoam, inView(actor.feet, pad: 1) {
+                let moving = rig.stillness < 0.6
+                if time - rig.invisTick >= (moving ? 0.22 : 0.6) {
+                    rig.invisTick = time + Double.random(in: 0...0.12)
+                    let at = actor.feet
+                    let x = Float(at.x) + Float.random(in: -0.25...0.25)
+                    let z = -Float(at.y) + Float.random(in: -0.2...0.2)
+                    let y = Float.random(in: 0.2...1.1)
+                    let glint = sparkle(Bool.random() ? Toon.h("#E4E8FF") : Toon.h("#B9C2FF"),
+                                        size: Float.random(in: 0.05...0.08))
+                    glint.position = SCNVector3(x, y, z)
+                    effects.addChildNode(glint)
+                    animate(glint, life: 0.6) { node, t in
+                        node.position = SCNVector3(x, y + Float(0.25 * t), z)
+                        let k = Float(max(0.001, sin(t * .pi))) * 0.8
+                        node.scale = SCNVector3(k, k, k)
+                        node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(2 * t))
+                    }
+                }
+            }
             rig.holder.position = Stage3D.spot(actor.feet)
 
-            // The walk and the idle, cross-faded as the 2D figure does.
             let moved = rig.lastPosition.map { (actor.position - $0).length } ?? 0
             rig.lastPosition = actor.position
             if moved < 1.05 { rig.walkPhase += moved * .pi / 1.05 }
@@ -566,19 +985,90 @@ final class Stage3D {
 
             let t = time + rig.phase
             let s = rig.stillness
-            let hop = abs(sin(rig.walkPhase)) * 0.075 * (1 - s)
-            let hover = (0.05 + 0.05 * sin(t * 2)) * s
-            rig.lift.position = SCNVector3(0, Float(hop + hover), 0)
-            rig.lift.scale = SCNVector3(1, Float(1 + 0.015 * sin(t * 2 + 1.2) * s), 1)
+            let walking = 1 - s
 
+            // Turned to face where it is shooting, or else where it is going;
+            // standing still it keeps its heading and looks around from there.
+            // The figure faces +z, so a heading (x, y) on the map is a turn of
+            // atan2(x, -y).
+            let shooting = actor.shootCooldown > 0 && actor.aim.length > 0.01
+            let heading: Vec2? = shooting ? actor.aim : (actor.moveInput.length > 0.1 ? actor.moveInput : nil)
+            if let heading {
+                let wanted = atan2(heading.x, -heading.y)
+                if let current = rig.facing {
+                    var turnBy = wanted - current
+                    while turnBy > .pi { turnBy -= 2 * .pi }
+                    while turnBy < -.pi { turnBy += 2 * .pi }
+                    rig.facing = current + turnBy * min(1, dt * 14)
+                } else {
+                    rig.facing = wanted
+                }
+            }
+            let facing = rig.facing ?? 0
             let yaw = Stage3D.lookYaw(t) * s
             let lead = Stage3D.lookYaw(t + 0.25) * s
-            let facing: Double = actor.facesLeft ? -0.21 : 0.21
             rig.turn.eulerAngles = SCNVector3(0, Float(facing + yaw), 0)
             rig.pupilTurn.eulerAngles = SCNVector3(0, Float((lead - yaw) * 0.9), 0)
             let b = Float(Stage3D.blink(t))
             rig.eyes.scale = SCNVector3(1, b, 1)
             rig.pupilBlink.scale = SCNVector3(1, b, 1)
+
+            // The walk: feet stay on the ground. A small, smooth bob with a
+            // touch of squash as each step lands and the faintest rock - kept small (Dec 2026: the bigger
+            // waddle "looks really goofy"). Standing still it hovers and
+            // breathes. Always a hair off the ground so the outline is never cut.
+            let step = abs(sin(rig.walkPhase))
+            let clearance = 0.04
+            let hop = 0.035 * step * walking
+            let hover = (0.05 + 0.05 * sin(t * 2)) * s
+            rig.lift.position = SCNVector3(0, Float(clearance + hop + hover), 0)
+            let squash = 1 + (0.015 * step - 0.03 * (1 - step)) * walking
+            let breathe = 1 + 0.015 * sin(t * 2 + 1.2) * s
+            let tall = squash * breathe
+            let wide = 1 / tall.squareRoot()
+            rig.waddle.scale = SCNVector3(Float(wide), Float(tall), Float(wide))
+            // Upright: no lean into the walk (Dec 2026: Heath, "should either
+            // not lean or if anything lean backwards").
+            rig.waddle.eulerAngles = SCNVector3(0, 0, Float(0.025 * sin(rig.walkPhase) * walking))
+
+            // Disco (Dec 2026: "dancing"): while a disco ball runs the figure
+            // dances to a beat - a bounce and a squash on every beat, a sway and
+            // a twist from side to side every two. Smaller on the move.
+            let discoOn = actor.isAlive && (actor.perk == .overdrive || actor.perk == .ultimate)
+            rig.disco += ((discoOn ? 1 : 0) - rig.disco) * min(1, dt * 4)
+            if rig.disco > 0.01 {
+                let groove = rig.disco * (0.45 + 0.55 * s)
+                let beat = (time * Stage3D.discoBeat).truncatingRemainder(dividingBy: 1)
+                let kick = pow(1 - beat, 3)
+                let sway = sin(time * Stage3D.discoBeat * .pi)
+                rig.lift.position.y += Float(0.09 * (1 - beat) * beat * 4 * groove)
+                let squashed = 1 - 0.08 * kick * groove
+                let widened = 1 / squashed.squareRoot()
+                let scale = rig.waddle.scale
+                rig.waddle.scale = SCNVector3(scale.x * Float(widened), scale.y * Float(squashed), scale.z * Float(widened))
+                rig.waddle.eulerAngles.z += Float(0.15 * sway * groove)
+                rig.turn.eulerAngles.y += Float(0.35 * sway * groove)
+            }
+
+            // Strength: bulked up, throbbing like a heartbeat.
+            let strong = actor.isAlive && actor.perk == .strength
+            rig.power += ((strong ? 1 : 0) - rig.power) * min(1, dt * 6)
+            if rig.power > 0.01 {
+                let throb = 1 + 0.25 * pow(max(0, sin(time * 7)), 6)
+                let wide = 1 + 0.12 * rig.power * throb, tall = 1 + 0.06 * rig.power
+                let scale = rig.waddle.scale
+                rig.waddle.scale = SCNVector3(scale.x * Float(wide), scale.y * Float(tall), scale.z * Float(wide))
+            }
+
+            // Hit: a flinch, and darker for a moment.
+            if let before = rig.lastHealth, actor.isAlive {
+                if actor.health < before { hurt(rig) }
+                if actor.health > before {
+                    healed(rig, share: Double(actor.health - before) / Double(max(1, actor.maxHealth)))
+                }
+            }
+            rig.lastHealth = actor.isAlive ? actor.health : nil
+            shade(rig, look: time < rig.darkUntil ? 1 : (time < rig.healUntil ? 2 : 0))
 
             // The blaster points where you aim, held at the side you aim to.
             let aim = actor.aim
@@ -622,7 +1112,7 @@ final class Stage3D {
 
     private func syncItems(_ world: World) {
         for id in items.keys where world.groundItems[id] == nil {
-            items[id]?.holder.removeFromParentNode()
+            if let rig = items[id] { vanish(rig.holder) }
             items[id] = nil
         }
         for (id, item) in world.groundItems {
@@ -633,6 +1123,7 @@ final class Stage3D {
                 rig = ItemRig(item.pickup, phase: Double(id.raw) * 0.9)
                 content.addChildNode(rig.holder)
                 items[id] = rig
+                appear(rig.holder)
             }
             rig.holder.position = Stage3D.spot(item.position)
             rig.holder.isHidden = !inView(item.position)
@@ -657,7 +1148,7 @@ final class Stage3D {
 
     private func syncBoxes(_ world: World) {
         for id in boxes.keys where world.lootboxes[id] == nil {
-            boxes[id]?.removeFromParentNode()
+            if let node = boxes[id] { vanish(node) }
             boxes[id] = nil
         }
         for (id, box) in world.lootboxes {
@@ -670,29 +1161,192 @@ final class Stage3D {
             node.position = Stage3D.spot(box.position)
             content.addChildNode(node)
             boxes[id] = node
-            // A supply drop falls in from the sky.
+            if !box.supply { appear(node) }
+            // A supply drop floats down on a parachute (Dec 2026), swinging
+            // gently, lands with a bump, and the canopy sags and folds away.
             if box.supply, time > 0.5 {
                 let model = node.childNodes[0]
-                model.position = SCNVector3(0, 7, 0)
-                falls.append((node: model, age: 0))
+                let chute = ToonModels.parachute()
+                model.addChildNode(chute)
+                let fall = Stage3D.chuteFall
+                let swingPhase = Double(id.raw) * 0.7
+                animate(model, life: fall, owned: false) { crate, t in
+                    // Steady, slowing a touch before the ground.
+                    let left = 1 - (t + 0.25 * t * (1 - t))
+                    crate.position = SCNVector3(0, Float(9 * left), 0)
+                    let swing = Float(0.2 * sin(t * fall * 2.1 + swingPhase) * left)
+                    crate.eulerAngles = SCNVector3(swing * 0.4, 0, swing)
+                }
+                // The canopy breathes as it fills with air.
+                animate(chute, life: fall, owned: false) { canopy, t in
+                    let breathe = Float(1 + 0.05 * sin(t * fall * 5 + swingPhase))
+                    canopy.scale = SCNVector3(breathe, 2 - breathe, breathe)
+                }
+                animate(node, delay: fall, life: 0.3, owned: false) { holder, t in
+                    let k = 1 - sin(t * .pi) * 0.12
+                    holder.scale = SCNVector3(Float(2 - k), Float(k), Float(2 - k))
+                }
+                // Landed: the canopy drifts over to one side, settles on the
+                // ground like a sheet and fades.
+                // Not owned: an owned animation with a delay hides its node
+                // until it starts, which kept the canopy hidden all the way
+                // down. It removes itself when done instead.
+                animate(chute, delay: fall, life: 1.3, owned: false) { canopy, t in
+                    guard t < 1 else {
+                        canopy.removeFromParentNode()
+                        return
+                    }
+                    let e = Float(Stage3D.cubicOut(min(1, t / 0.7)))
+                    let flat = max(0.06, 1 - e)
+                    canopy.scale = SCNVector3(1 + 0.15 * e, flat, 1 + 0.15 * e)
+                    canopy.position = SCNVector3(0.9 * e, -0.2 * e, -0.5 * e)
+                    canopy.eulerAngles = SCNVector3(0, 0, -0.35 * e)
+                    canopy.opacity = CGFloat(t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4)
+                }
             }
         }
     }
 
+    /// How long a supply drop takes to float down.
+    private static let chuteFall: Double = 3.0
+
+    /// Your own chest within reach, ringed in white with an arrow bobbing over
+    /// it - tap it to open it (Dec 2026: in 3D there is no chest button).
+    private var chestRim: SCNNode?
+    private var chestPointer: SCNNode?
+    private var rimmed: ChestID?
+
+    private func markChest(_ world: World) {
+        var target: Chest?
+        if let me = world.localPlayer, me.isAlive,
+           let chest = world.reachableChest(for: me), chest.owner == me.team {
+            target = chest
+        }
+        if target?.id != rimmed {
+            chestRim?.removeFromParentNode()
+            chestPointer?.removeFromParentNode()
+            chestRim = nil
+            chestPointer = nil
+            rimmed = target?.id
+            if let target, let holder = chests[target.id] {
+                let rim = Stage3D.whiteRim(around: ToonModels.chestNode(), centreY: 0.31)
+                holder.addChildNode(rim)
+                chestRim = rim
+                let pointer = SCNNode()
+                pointer.constraints = [SCNBillboardConstraint()]
+                let arrow = ToonModels.pointer()
+                arrow.scale = SCNVector3(0.32, 0.32, 0.32)
+                pointer.addChildNode(arrow)
+                pointer.castsShadow = false
+                holder.addChildNode(pointer)
+                chestPointer = pointer
+                appear(pointer)
+            }
+        }
+        let pulse = 0.5 + 0.5 * sin(time * 5)
+        if let rim = chestRim {
+            let k = Float(1.07 + 0.025 * pulse)
+            rim.scale = SCNVector3(k, k, k)
+            rim.opacity = CGFloat(0.7 + 0.3 * pulse)
+        }
+        chestPointer?.position = SCNVector3(0, Float(1.05 + 0.1 * sin(time * 4)), 0)
+    }
+
+    /// A white rim round a model: its outline shell again, white and a little
+    /// bigger, behind the black one.
+    private static var rimMaterial: SCNMaterial = {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = UIColor.white
+        m.cullMode = .front
+        return m
+    }()
+
+    static func whiteRim(around model: SCNNode, centreY: Float) -> SCNNode {
+        let holder = SCNNode()
+        holder.castsShadow = false
+        if let shell = model.childNode(withName: "outline", recursively: true),
+           let geometry = shell.geometry, let copy = geometry.copy() as? SCNGeometry {
+            copy.materials = [rimMaterial]
+            let node = SCNNode(geometry: copy)
+            node.position = SCNVector3(0, -centreY, 0)
+            node.castsShadow = false
+            holder.addChildNode(node)
+        }
+        holder.pivot = SCNMatrix4Identity
+        holder.position = SCNVector3(0, centreY, 0)
+        return holder
+    }
+
     private func syncChests(_ world: World) {
         for id in chests.keys where world.chests[id] == nil {
-            chests[id]?.removeFromParentNode()
+            if let node = chests[id] { vanish(node) }
             chests[id] = nil
         }
+        defer { markChest(world) }
         for (id, chest) in world.chests {
             if let node = chests[id] {
                 node.isHidden = !inView(chest.position, pad: 1)
                 continue
             }
-            let node = held(ToonModels.chestNode())
+            // The box, and the lid on a hinge along its back top edge.
+            let model = SCNNode()
+            model.addChildNode(ToonModels.chestBase())
+            let hinge = SCNNode()
+            hinge.position = SCNVector3(0, ToonModels.chestHeight, -ToonModels.chestDepth / 2)
+            let lid = ToonModels.chestLid()
+            lid.position = SCNVector3(0, -ToonModels.chestHeight, ToonModels.chestDepth / 2)
+            hinge.addChildNode(lid)
+            model.addChildNode(hinge)
+            let node = knockable(model)
             node.position = Stage3D.spot(chest.position)
             content.addChildNode(node)
             chests[id] = node
+            chestLids[id] = ChestLid(hinge: hinge)
+            appear(node)
+        }
+        openLids(world)
+    }
+
+    private final class ChestLid {
+        let hinge: SCNNode
+        var open: Double = 0
+        var glintAt: Double = 0
+        init(hinge: SCNNode) { self.hinge = hinge }
+    }
+    private var chestLids: [ChestID: ChestLid] = [:]
+
+    /// Which chest the player has open, set by GameScene each frame.
+    var openChest: ChestID?
+
+    /// The chest you have open (Dec 2026): its lid swings up and back with a
+    /// little bounce, gold glints rise out of it while you are in it, and it
+    /// closes when you are done.
+    private func openLids(_ world: World) {
+        for id in chestLids.keys where world.chests[id] == nil { chestLids[id] = nil }
+        for (id, lid) in chestLids {
+            let wanted: Double = id == openChest ? 1 : 0
+            guard wanted != 0 || lid.open > 0.001 else { continue }
+            // Opening springs; closing settles.
+            let rate = wanted > lid.open ? 11.0 : 9.0
+            lid.open += (wanted - lid.open) * min(1, lastDt * rate)
+            if wanted == 0, lid.open < 0.002 { lid.open = 0 }
+            let angle = 1.85 * Stage3D.backOut(min(1, lid.open))
+            lid.hinge.eulerAngles = SCNVector3(Float(-angle), 0, 0)
+
+            if lid.open > 0.6, time - lid.glintAt >= 0.12, let holder = chests[id] {
+                lid.glintAt = time
+                let x = Float.random(in: -0.3...0.3), z = Float.random(in: -0.18...0.18)
+                let glint = sparkle(Bool.random() ? Toon.col(RenderPalette.treasure) : Toon.h("#FFC463"),
+                                    size: Float.random(in: 0.05...0.08))
+                glint.position = SCNVector3(x, 0.4, z)
+                holder.addChildNode(glint)
+                animate(glint, life: 0.6) { node, t in
+                    node.position = SCNVector3(x, Float(0.4 + 0.7 * Stage3D.cubicOut(t)), z)
+                    let k = Float(max(0.001, sin(t * .pi)))
+                    node.scale = SCNVector3(k, k, k)
+                }
+            }
         }
     }
 
@@ -702,7 +1356,7 @@ final class Stage3D {
 
     private func syncArcades(_ world: World) {
         for id in arcades.keys where world.arcades[id] == nil {
-            arcades[id]?.removeFromParentNode()
+            if let node = arcades[id] { vanish(node) }
             arcades[id] = nil
         }
         for (id, machine) in world.arcades {
@@ -711,10 +1365,12 @@ final class Stage3D {
                 continue
             }
             let s = Stage3D.arcadeScale(machine.kind)
-            let node = held(ToonModels.arcadeNode(scale: s), scale: s)
+            let node = knockable(ToonModels.arcadeNode(scale: s), scale: s)
             node.position = Stage3D.spot(machine.centre)
             content.addChildNode(node)
             arcades[id] = node
+            arcadeTops[id] = 1.72 * s
+            appear(node)
         }
     }
 
@@ -728,17 +1384,52 @@ final class Stage3D {
             if let held = bullets[shot.id] {
                 node = held
             } else {
-                node = ToonModels.projectileNode()
+                // Faces the way it flies; the child rolls.
+                node = SCNNode()
+                let roll = SCNNode()
+                roll.addChildNode(ToonModels.projectileNode())
+                node.addChildNode(roll)
                 content.addChildNode(node)
                 bullets[shot.id] = node
             }
-            node.position = Stage3D.spot(shot.position, 0.56)
             node.isHidden = !inView(shot.position)
+            if node.isHidden { continue }
+
+            // A ball, not a bullet: out of the barrel, down under gravity and
+            // bouncing along, rolling as it goes. Only the LOOK - where it is on
+            // the map and what it hits are the simulation's, at full speed.
+            let travelled = max(0, GameConfig.Blaster.range - shot.distanceRemaining)
+            let speed = max(0.001, shot.velocity.length)
+            let r = Bodies.ballRadius
+            let height = r + Stage3D.bounce(after: travelled / speed)
+            node.position = Stage3D.spot(shot.position, Float(height))
+            node.eulerAngles = SCNVector3(0, Float(atan2(shot.velocity.y, shot.velocity.x)), 0)
+            node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(-travelled / r))
         }
         for id in bullets.keys where !live.contains(id) {
             bullets[id]?.removeFromParentNode()
             bullets[id] = nil
         }
+    }
+
+    /// How high a ball's bottom is `t` seconds after it was fired: it leaves
+    /// the barrel at gun height with a little lift, falls, and bounces, each
+    /// bounce lower than the last.
+    private static func bounce(after t: Double) -> Double {
+        let gravity = 18.0, keep = 0.55
+        var height = 0.56 - Bodies.ballRadius
+        var rise = 1.2
+        var left = t
+        for _ in 0..<8 {
+            let landing = (rise + (rise * rise + 2 * gravity * height).squareRoot()) / gravity
+            if left <= landing {
+                return max(0, height + rise * left - 0.5 * gravity * left * left)
+            }
+            left -= landing
+            rise = (gravity * landing - rise) * keep
+            height = 0
+        }
+        return 0
     }
 
     private func syncBombs(_ world: World) {
@@ -749,7 +1440,13 @@ final class Stage3D {
             if let held = bombs[bomb.id] {
                 node = held
             } else {
-                let type: ItemType = bomb.kind == .firework ? .fireworks : .bomb
+                let type: ItemType
+                switch bomb.kind {
+                case .firework: type = .fireworks
+                case .stink: type = .stink
+                case .foam: type = .foam
+                default: type = .bomb
+                }
                 let model = ToonModels.pickup(type)
                 let spin = SCNNode()
                 spin.addChildNode(model.node)
@@ -761,10 +1458,197 @@ final class Stage3D {
             node.position = Stage3D.spot(bomb.position, 0.45)
             node.isHidden = !inView(bomb.position, pad: 1)
             node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(-time * 7))
+
+            // A sparkly trail behind it: a glint every few hundredths of a
+            // second where it has just been, twinkling out as it falls behind.
+            if !node.isHidden, time - (bombTrail[bomb.id] ?? -1) >= 0.035 {
+                bombTrail[bomb.id] = time
+                let warm = [Toon.h("#FFE04A"), Toon.h("#FFA63D"), Toon.h("#FF8AD0"), Toon.h("#FFC463")]
+                let palette: [Col]
+                switch bomb.kind {
+                case .firework: palette = RenderPalette.confetti.map { Toon.col($0) }
+                case .stink: palette = [Toon.h("#9BE38A"), Toon.h("#C8F59A"), Toon.h("#7FCF6E")]
+                case .foam: palette = [Toon.h("#FF8CC8"), Toon.h("#F7D1FF"), Toon.h("#FFB3DA")]
+                default: palette = warm
+                }
+                let colour = palette[Int.random(in: 0..<palette.count)]
+                let glint = sparkle(colour, size: Float.random(in: 0.05...0.09))
+                let jitter = F3(Float.random(in: -0.08...0.08), Float.random(in: -0.06...0.06), Float.random(in: -0.08...0.08))
+                let from = SCNVector3(node.position.x + jitter.x, node.position.y + jitter.y, node.position.z + jitter.z)
+                glint.position = from
+                effects.addChildNode(glint)
+                let spin = Float.random(in: -3...3)
+                animate(glint, life: 0.45) { star, t in
+                    star.position = SCNVector3(from.x, from.y - Float(0.15 * t), from.z)
+                    let k = Float(max(0.001, sin(min(1, t * 1.6 + 0.2) * .pi) * (1 - t * 0.5)))
+                    star.scale = SCNVector3(k, k, k)
+                    star.childNodes.first?.eulerAngles = SCNVector3(0, 0, spin * Float(t))
+                }
+            }
         }
         for id in bombs.keys where !live.contains(id) {
             bombs[id]?.removeFromParentNode()
             bombs[id] = nil
+            bombTrail[id] = nil
+        }
+    }
+
+    // MARK: Gas and foam (Dec 2026)
+
+    // Dec 2026: "the gas should look / feel similar to how it looks in the 2d
+    // game" - GasRenderer's cloud, laid on the ground: a flat see-through body
+    // whose edge rolls in slow lobes, and a smaller core drifting inside it,
+    // both from the same outline maths, rebuilt a dozen times a second.
+
+    private final class CloudRig {
+        let holder = SCNNode()
+        let body = SCNNode()
+        let core = SCNNode()
+        /// Thinner, smaller copies of the body stacked up above it, so the
+        /// cloud has height and somebody walking in is IN it.
+        var layers: [SCNNode] = []
+        var phase: Double
+        var rebuiltAt: Double = -1
+        let foam: Bool
+        init(foam: Bool, phase: Double) {
+            self.foam = foam
+            self.phase = phase
+        }
+    }
+    private var clouds: [GasCloudID: CloudRig] = [:]
+
+    private static var gasMaterials: [String: SCNMaterial] = [:]
+
+    /// A flat, unlit, see-through fill.
+    private static func gasMaterial(_ colour: UIColor, alpha: CGFloat) -> SCNMaterial {
+        let key = "\(colour)-\(alpha)"
+        if let made = gasMaterials[key] { return made }
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = colour
+        m.transparency = alpha
+        m.blendMode = .alpha
+        m.writesToDepthBuffer = false
+        m.isDoubleSided = true
+        gasMaterials[key] = m
+        return m
+    }
+
+    /// GasRenderer.outline on the ground: fourteen samples round a circle
+    /// whose radius rises and falls with two moving waves, curved through the
+    /// midpoints.
+    private static func cloudShape(radius: Double, phase: Double, material: SCNMaterial) -> SCNGeometry {
+        let samples = 14
+        var points: [SIMD2<Double>] = []
+        for index in 0..<samples {
+            let angle = 2 * Double.pi * Double(index) / Double(samples)
+            let wobble = 0.84 + 0.13 * sin(angle * 3 + phase * 1.15) + 0.09 * sin(angle * 5 - phase * 0.73)
+            points.append(SIMD2<Double>(cos(angle) * radius * wobble, sin(angle) * radius * wobble))
+        }
+        var ring: [SCNVector3] = [SCNVector3(0, 0, 0)]
+        for index in 0..<samples {
+            let previous = points[(index + samples - 1) % samples]
+            let current = points[index]
+            let next = points[(index + 1) % samples]
+            let from = (previous + current) / 2, to = (current + next) / 2
+            for step in 0..<4 {
+                let t = Double(step) / 4, u = 1 - t
+                let p = from * (u * u) + current * (2 * u * t) + to * (t * t)
+                ring.append(SCNVector3(Float(p.x), 0, Float(-p.y)))
+            }
+        }
+        let n = ring.count - 1
+        var indices: [UInt16] = []
+        for k in 1...n {
+            indices.append(0)
+            indices.append(UInt16(k))
+            indices.append(UInt16(k % n + 1))
+        }
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: ring)],
+                                   elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+        geometry.materials = [material]
+        return geometry
+    }
+
+    /// The stacked layers: height and size. Narrowing as it rises, like a heap
+    /// of gas sitting on the ground.
+    private static let cloudLayers: [(y: Float, size: Float)] = [
+        (y: 0.3, size: 0.97), (y: 0.58, size: 0.9), (y: 0.86, size: 0.78), (y: 1.12, size: 0.6)
+    ]
+
+    private func syncGas(_ world: World) {
+        for id in clouds.keys where world.gasClouds[id] == nil {
+            if let rig = clouds[id] {
+                // Thins away and spreads a little, as in 2D.
+                let startScale = rig.holder.scale.x
+                let startOpacity = rig.holder.opacity
+                animate(rig.holder, life: 0.5) { node, t in
+                    let k = startScale + (1.3 - startScale) * Float(t)
+                    node.scale = SCNVector3(k, 1, k)
+                    node.opacity = startOpacity * CGFloat(1 - t)
+                }
+            }
+            clouds[id] = nil
+        }
+        for (id, cloud) in world.gasClouds {
+            let rig: CloudRig
+            if let made = clouds[id] {
+                rig = made
+            } else {
+                rig = CloudRig(foam: cloud.kind == .foam, phase: Double(cloud.id.raw) * 1.7)
+                rig.body.position = SCNVector3(0, 0.04, 0)
+                rig.core.position = SCNVector3(0, 0.05, 0)
+                rig.body.renderingOrder = 45
+                rig.core.renderingOrder = 46
+                rig.body.castsShadow = false
+                rig.core.castsShadow = false
+                rig.holder.addChildNode(rig.body)
+                rig.holder.addChildNode(rig.core)
+                for level in 1...Stage3D.cloudLayers.count {
+                    let layer = SCNNode()
+                    layer.position = SCNVector3(0, Stage3D.cloudLayers[level - 1].y, 0)
+                    layer.renderingOrder = 46 + level
+                    layer.castsShadow = false
+                    rig.holder.addChildNode(layer)
+                    rig.layers.append(layer)
+                }
+                rig.holder.position = Stage3D.spot(cloud.centre)
+                content.addChildNode(rig.holder)
+                clouds[id] = rig
+            }
+            rig.phase += lastDt * 0.55
+            rig.holder.isHidden = !inView(cloud.centre, pad: Float(cloud.radius))
+            guard !rig.holder.isHidden else { continue }
+
+            if time - rig.rebuiltAt >= 0.08 {
+                rig.rebuiltAt = time
+                let bodyMaterial = rig.foam ? Stage3D.gasMaterial(RenderPalette.foam, alpha: 0.78)
+                                            : Stage3D.gasMaterial(RenderPalette.gas, alpha: 0.42)
+                let coreMaterial = rig.foam ? Stage3D.gasMaterial(RenderPalette.foamCore, alpha: 0.55)
+                                            : Stage3D.gasMaterial(RenderPalette.gas, alpha: 0.3)
+                rig.body.geometry = Stage3D.cloudShape(radius: cloud.radius, phase: rig.phase, material: bodyMaterial)
+                rig.core.geometry = Stage3D.cloudShape(radius: cloud.radius * 0.62, phase: rig.phase * 1.35 + 2.2,
+                                                       material: coreMaterial)
+                let layerMaterial = rig.foam ? Stage3D.gasMaterial(RenderPalette.foam, alpha: 0.32)
+                                             : Stage3D.gasMaterial(RenderPalette.gas, alpha: 0.16)
+                for (level, layer) in rig.layers.enumerated() {
+                    let spec = Stage3D.cloudLayers[level]
+                    layer.geometry = Stage3D.cloudShape(radius: cloud.radius * Double(spec.size),
+                                                        phase: rig.phase * (1 + 0.2 * Double(level + 1)) + Double(level) * 1.9,
+                                                        material: layerMaterial)
+                }
+            }
+
+            // Billows out as it spreads and thins as it goes, off the one number
+            // the damage is gated on. Thinner round you inside your own foam.
+            let density = max(0, min(1, cloud.density))
+            var inside = false
+            if rig.foam, let me = world.localPlayer {
+                inside = (me.position - cloud.centre).length < cloud.radius * 0.9
+            }
+            rig.holder.opacity = CGFloat(density * (inside ? 0.6 : 1))
+            let k = Float(0.62 + density * 0.38)
+            rig.holder.scale = SCNVector3(k, 1, k)
         }
     }
 
@@ -775,18 +1659,471 @@ final class Stage3D {
             let state = world.flags[team]
             let up = (state?.placed ?? false) && (state?.standing ?? false)
             guard up, let at = world.flagPosition(of: team) else {
-                flags[team]?.node.removeFromParentNode()
+                if let rig = flags[team] { vanish(rig.holder) }
                 flags[team] = nil
                 continue
             }
-            if flags[team] == nil {
-                let made = ToonModels.flag(team)
-                content.addChildNode(made.node)
-                flags[team] = made
+            let rig: FlagRig
+            if let held = flags[team] {
+                rig = held
+            } else {
+                rig = FlagRig(team)
+                content.addChildNode(rig.holder)
+                flags[team] = rig
+                // Goes up: the pole pops in and the flag runs up it.
+                if time > 0.5 {
+                    appear(rig.holder)
+                    rig.swing.position.y = 0.15
+                    pops.append(Pop(node: rig.swing, kind: .raise, age: 0))
+                }
             }
-            flags[team]?.node.position = Stage3D.spot(at)
-            flags[team]?.node.isHidden = !inView(at, pad: 1)
-            flags[team]?.pennant.scale = SCNVector3(Float(1 + 0.06 * sin(time * 5 + Double(team.raw))), 1, 1)
+            rig.holder.position = Stage3D.spot(at)
+            rig.holder.isHidden = !inView(at, pad: 1)
+
+            // Being taken: the ring fills in the taker's colour.
+            let full = team == world.localPlayer?.team ? GameConfig.Flag.playerCaptureTime
+                                                        : GameConfig.Flag.captureTime
+            let share = full > 0 ? min(1, max(0, (state?.progress ?? 0) / full)) : 0
+            rig.capturer = state?.capturer ?? rig.capturer
+            captureRing(rig, share: share)
+            rig.clock += lastDt * (1 + 2.5 * share)
+
+            guard !rig.holder.isHidden else { continue }
+            // The cloth at 30 a second is plenty for a flag and half the work.
+            frameParity.toggle()
+            guard frameParity || rig.cloth.geometry == nil else { continue }
+            let made = ToonModels.cloth(time: rig.clock, phase: rig.phase, colour: rig.colour)
+            rig.cloth.geometry = made.body
+            rig.outline.geometry = made.hull
+            rig.swing.eulerAngles = SCNVector3(0, Float(0.14 * sin(rig.clock * 1.1 + rig.phase)), 0)
+        }
+    }
+
+    /// Pieces in the capture ring.
+    private static let ringPieces = 36
+
+    /// The capture ring (Dec 2026: "flags need a ring to know that they are
+    /// being raided"): round the flag at the real capture radius, a faint
+    /// track and a soft pool in the taker's colour, and the ring itself
+    /// filling clockwise from the top, piece by piece, in their colour, with
+    /// sparks flying off its leading end. The flag shakes harder the closer
+    /// it is to going. Gone when nobody is taking it.
+    private func captureRing(_ rig: FlagRig, share: Double) {
+        rig.share = share
+        guard share > 0.001, let taker = rig.capturer else {
+            if let ring = rig.ring {
+                vanish(ring)
+                rig.ring = nil
+                rig.ringPieces = []
+                rig.ringTeam = nil
+                rig.shownPieces = 0
+            }
+            rig.holder.eulerAngles = SCNVector3(0, 0, 0)
+            return
+        }
+
+        let radius = Float(GameConfig.Flag.captureRadius)
+        if rig.ring == nil || rig.ringTeam != taker {
+            rig.ring?.removeFromParentNode()
+            let colour = Toon.col(RenderPalette.colour(for: taker))
+            let ring = SCNNode()
+            ring.castsShadow = false
+            let pool = ToonModels.flatDisc(colour)
+            pool.name = "pool"
+            pool.scale = SCNVector3(radius, 1, radius)
+            pool.opacity = 0.14
+            ring.addChildNode(pool)
+            let track = ToonModels.flatRing(Col(0.2, 0.22, 0.28))
+            track.scale = SCNVector3(radius, 1, radius)
+            track.position = SCNVector3(0, 0.03, 0)
+            track.opacity = 0.35
+            ring.addChildNode(track)
+            var pieces: [SCNNode] = []
+            let step = 2 * Float.pi / Float(Stage3D.ringPieces)
+            for index in 0..<Stage3D.ringPieces {
+                let piece = ToonModels.ringPiece(colour, count: Stage3D.ringPieces)
+                piece.scale = SCNVector3(radius, 1, radius)
+                piece.position = SCNVector3(0, 0.05, 0)
+                piece.eulerAngles = SCNVector3(0, -(1.5 * Float.pi + step * Float(index)), 0)
+                piece.isHidden = true
+                ring.addChildNode(piece)
+                pieces.append(piece)
+            }
+            rig.holder.addChildNode(ring)
+            appear(ring)
+            rig.ring = ring
+            rig.ringPieces = pieces
+            rig.ringTeam = taker
+            rig.shownPieces = 0
+        }
+
+        let shown = min(Stage3D.ringPieces, Int((share * Double(Stage3D.ringPieces)).rounded(.up)))
+        if shown != rig.shownPieces {
+            for (index, piece) in rig.ringPieces.enumerated() {
+                piece.isHidden = index >= shown
+            }
+            // A new piece pops in.
+            if shown > rig.shownPieces, shown > 0 {
+                let piece = rig.ringPieces[shown - 1]
+                animate(piece, life: 0.16, owned: false) { node, t in
+                    let k = radius * Float(1 + 0.12 * (1 - t))
+                    node.scale = SCNVector3(k, 1 + Float(1.5 * (1 - t)), k)
+                }
+            }
+            rig.shownPieces = shown
+        }
+
+        // The pool breathes, quicker as it fills.
+        if let pool = rig.ring?.childNode(withName: "pool", recursively: false) {
+            pool.opacity = CGFloat(0.12 + 0.08 * share + 0.05 * sin(time * (6 + 8 * share)))
+        }
+
+        // The flag shakes.
+        let shake = Float(0.05 * share * sin(time * 38))
+        rig.holder.eulerAngles = SCNVector3(Float(0.03 * share * sin(time * 31)), 0, shake)
+
+        // Sparks off the leading end of the fill.
+        guard !rig.holder.isHidden, time - rig.sparkAt >= 0.07 else { return }
+        rig.sparkAt = time
+        let angle = 1.5 * Double.pi + share * 2 * Double.pi
+        let x = Float(cos(angle)) * radius, z = Float(sin(angle)) * radius
+        let colour = Toon.col(RenderPalette.colour(for: taker))
+        let spark = sparkle(Bool.random() ? colour : RaidArt.pow, size: Float.random(in: 0.06...0.09))
+        spark.position = SCNVector3(x, 0.1, z)
+        rig.holder.addChildNode(spark)
+        let drift = Float.random(in: -0.15...0.15)
+        animate(spark, life: 0.5) { node, t in
+            node.position = SCNVector3(x + drift * Float(t), Float(0.1 + 0.6 * Stage3D.cubicOut(t)), z)
+            let k = Float(max(0.001, sin(t * .pi)))
+            node.scale = SCNVector3(k, k, k)
+        }
+    }
+
+    /// A flag taken (Dec 2026: "more animation when they get stolen"): the
+    /// ring flashes out, the camera jolts, a burst of both teams' colours
+    /// goes off, the pole topples away from the taker and sinks, and the
+    /// cloth tears off and flies, spinning, to the taker - who jumps for it.
+    private func stolen(_ rig: FlagRig, by taker: ActorID) {
+        let base = rig.holder.position
+        let at = Vec2(x: Double(base.x), y: Double(-base.z))
+        let takerRig = actors[taker]
+        let theirs = rig.capturer.map { Toon.col(RenderPalette.colour(for: $0)) } ?? RaidArt.pow
+        let visible = !rig.holder.isHidden
+
+        // The ring flashes out.
+        if let ring = rig.ring {
+            rig.ring = nil
+            animate(ring, life: 0.35) { node, t in
+                let k = Float(1 + 0.4 * Stage3D.cubicOut(t))
+                node.scale = SCNVector3(k, 1, k)
+                node.opacity = CGFloat(1 - t)
+            }
+        }
+        rig.holder.eulerAngles = SCNVector3(0, 0, 0)
+
+        if visible {
+            quake(at: at, strength: 0.13)
+            // Shock rings in the taker's colour.
+            for index in 0..<2 {
+                let wave = ToonModels.flatRing(theirs)
+                wave.position = SCNVector3(base.x, 0.06, base.z)
+                effects.addChildNode(wave)
+                animate(wave, delay: Double(index) * 0.08, life: 0.5) { node, t in
+                    let k = Float(0.4 + 2.2 * Stage3D.cubicOut(t))
+                    node.scale = SCNVector3(k, 1, k)
+                    node.opacity = CGFloat(0.95 * (1 - t))
+                }
+            }
+            // A star at the top of the pole, and a burst of both colours.
+            let top = F3(base.x, 1.2, base.z)
+            let star = sparkle(RaidArt.pow, size: 0.6)
+            star.position = SCNVector3(top.x, top.y, top.z)
+            effects.addChildNode(star)
+            animate(star, life: 0.3) { node, t in
+                let k = t < 0.3 ? Stage3D.backOut(t / 0.3) : 1 - Stage3D.cubicIn((t - 0.3) / 0.7)
+                let size = Float(max(0.001, k))
+                node.scale = SCNVector3(size, size, size)
+                node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(1.5 * t))
+            }
+            for index in 0..<28 {
+                let piece = ToonModels.paper(index % 2 == 0 ? theirs : rig.colour)
+                let size = Float.random(in: 0.08...0.13)
+                piece.scale = SCNVector3(size, size, size)
+                piece.position = SCNVector3(top.x, top.y, top.z)
+                effects.addChildNode(piece)
+                let angle = Double.random(in: 0..<(2 * .pi))
+                let out = Double.random(in: 0.8...1.8)
+                let up = Double.random(in: 2...4)
+                let spin = SCNVector3(Float.random(in: -12...12), Float.random(in: -8...8), Float.random(in: -12...12))
+                let life = Double.random(in: 1.3...1.8)
+                animate(piece, life: life) { node, t in
+                    let s = t * life
+                    let drag = 3.0, gravity = 4.5
+                    let fade = 1 - exp(-drag * s)
+                    let height = (up + gravity / drag) / drag * fade - gravity / drag * s
+                    let y = max(0.02, Double(top.y) + height)
+                    node.position = SCNVector3(top.x + Float(cos(angle) * out * fade), Float(y),
+                                               top.z + Float(sin(angle) * out * fade))
+                    let turn = y <= 0.021 ? Float(0) : Float(s)
+                    node.eulerAngles = SCNVector3(spin.x * turn, spin.y * turn, spin.z * turn)
+                    node.opacity = CGFloat(t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25)
+                }
+            }
+        }
+
+        // The cloth tears off and flies to the taker.
+        let cloth = rig.swing
+        let start = cloth.worldPosition
+        let startTurn = cloth.worldOrientation
+        cloth.removeFromParentNode()
+        cloth.position = start
+        cloth.orientation = startTurn
+        effects.addChildNode(cloth)
+        var target = takerRig.map { F3($0.holder.position.x, 1.9, $0.holder.position.z) } ?? F3(start.x, 3, start.z)
+        let from = F3(start.x, start.y, start.z)
+        let flight = 0.75
+        animate(cloth, life: flight) { node, t in
+            if let rig = takerRig, !rig.holder.isHidden {
+                target = F3(rig.holder.position.x, 1.9, rig.holder.position.z)
+            }
+            let e = Float(Stage3D.smoothstep(0, 1, t))
+            let arc = Float(1.4 * sin(t * .pi))
+            node.position = SCNVector3(from.x + (target.x - from.x) * e, from.y + (target.y - from.y) * e + arc,
+                                       from.z + (target.z - from.z) * e)
+            node.eulerAngles = SCNVector3(Float(0.3 * sin(t * 9)), Float(t * 14), 0)
+            let k = Float(max(0.001, t < 0.8 ? 1 - 0.3 * t / 0.8 : 0.76 * (1 - (t - 0.8) / 0.2)))
+            node.scale = SCNVector3(k, k, k)
+        }
+
+        // The taker jumps for it, and it bursts into sparkles as it lands.
+        if let takerRig {
+            animate(takerRig.react, delay: flight - 0.15, life: 0.5, owned: false) { node, t in
+                let jump = Float(0.45 * sin(min(1, t / 0.7) * .pi))
+                let squash = t > 0.7 ? Float(0.12 * sin((t - 0.7) / 0.3 * .pi)) : 0
+                node.position = SCNVector3(0, jump, 0)
+                node.scale = SCNVector3(1 + squash, 1 - squash, 1 + squash)
+            }
+            let holder = SCNNode()
+            takerRig.holder.addChildNode(holder)
+            for index in 0..<12 {
+                let glint = sparkle(index % 2 == 0 ? rig.colour : RaidArt.pow, size: Float.random(in: 0.07...0.11))
+                holder.addChildNode(glint)
+                let angle = Double(index) / 12 * 2 * .pi
+                let reach = Double.random(in: 0.6...1.0)
+                animate(glint, delay: flight, life: 0.5) { node, t in
+                    let out = reach * Stage3D.cubicOut(t)
+                    node.position = SCNVector3(Float(cos(angle) * out), Float(1.6 + 0.6 * t), Float(sin(angle) * out))
+                    let k = Float(max(0.001, 1 - t))
+                    node.scale = SCNVector3(k, k, k)
+                }
+            }
+            animate(holder, life: flight + 0.6) { _, _ in }
+        }
+
+        // The pole topples away from the taker, bounces and sinks.
+        let pole = rig.holder
+        var dx: Float = 1, dz: Float = 0
+        if let takerRig {
+            let tx = base.x - takerRig.holder.position.x, tz = base.z - takerRig.holder.position.z
+            let length = (tx * tx + tz * tz).squareRoot()
+            if length > 0.01 {
+                dx = tx / length
+                dz = tz / length
+            }
+        }
+        let ax = dz, az = -dx
+        animate(pole, life: 1.3) { node, t in
+            let s = t * 1.3
+            var angle: Double
+            if s < 0.4 {
+                angle = 1.45 * Stage3D.cubicIn(s / 0.4)
+            } else {
+                let after = s - 0.4
+                angle = 1.45 - 0.18 * exp(-6 * after) * abs(sin(after * 14))
+            }
+            angle = min(angle, 1.45)
+            node.rotation = SCNVector4(ax, 0, az, Float(angle))
+            let sink = s > 0.85 ? Float((s - 0.85) / 0.45) : 0
+            node.position = SCNVector3(base.x, -0.3 * sink, base.z)
+            node.opacity = CGFloat(1 - sink)
+        }
+    }
+
+    // MARK: Trees, cacti and rocks
+
+    /// One model per tree patch, chosen by its biome - and now and then a rock
+    /// instead, picked from where the patch is so it is the same every time.
+    private func plant(_ patches: [TreePatch], biomes: BiomeMap) {
+        for patch in patches {
+            let biome = biomes.biome(at: patch.centre)
+            let roll = (((patch.origin.col &* 73_856_093) ^ (patch.origin.row &* 19_349_663)) & 0x7FFF_FFFF) % 100
+            let kind: ToonModels.Scenery
+            switch biome {
+            // The plains: big trees on the bigger patches, bushes and some more
+            // big trees on the small ones, the odd rock.
+            case .plains: kind = roll < 12 ? .rock : (patch.size >= 3 || roll >= 55 ? .tree : .shrub)
+            case .forest: kind = roll < 10 ? .rock : (roll < 20 ? .shrub : (roll < 50 ? .tree : .pine))
+            case .snow: kind = roll < 25 ? .rock : .snowPine
+            case .desert: kind = roll < 35 ? .sandRock : .cactus
+            }
+            let model = ToonModels.scenery(kind)
+            let s = Float(patch.radius) * (kind == .tree ? 1.1 : 1)
+            model.scale = SCNVector3(s, s, s)
+            model.eulerAngles = SCNVector3(0, Float(patch.initialRotation), 0)
+            let holder = SCNNode()
+            holder.addChildNode(model)
+            if kind == .tree {
+                // Dec 2026 ("improve the shadows on big trees"): the crown is
+                // tall, so its real shadow landed well off to one side, a big
+                // blocky blob detached from the trunk. Now it casts none and
+                // sits in a soft round pool of shade under itself instead.
+                model.enumerateHierarchy { node, _ in node.castsShadow = false }
+                let shade = Stage3D.treeShade()
+                shade.scale = SCNVector3(s * 1.15, 1, s * 1.0)
+                shade.position = SCNVector3(s * 0.22, 0.012, -s * 0.26)
+                holder.addChildNode(shade)
+            }
+            holder.position = Stage3D.spot(patch.centre)
+            content.addChildNode(holder)
+            scenery.append(Planted(node: holder, centre: patch.centre))
+        }
+    }
+
+    private static var shadeNode: SCNNode?
+
+    /// A soft round pool of shade, radius 1: the ground's own shadow tint,
+    /// multiplied in, fading out to nothing at the edge.
+    private static func treeShade() -> SCNNode {
+        if let made = shadeNode { return made.clone() }
+        let tint = Toon.shadowTint
+        let size = 64
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        for y in 0..<size {
+            for x in 0..<size {
+                let dx = (Float(x) + 0.5) / Float(size) * 2 - 1, dy = (Float(y) + 0.5) / Float(size) * 2 - 1
+                let r = (dx * dx + dy * dy).squareRoot()
+                // Solid shade to 0.62, then a soft edge.
+                let k = max(0, min(1, (1 - r) / 0.38))
+                let i = (y * size + x) * 4
+                pixels[i] = UInt8(255 * (1 - (1 - tint.x) * k))
+                pixels[i + 1] = UInt8(255 * (1 - (1 - tint.y) * k))
+                pixels[i + 2] = UInt8(255 * (1 - (1 - tint.z) * k))
+                pixels[i + 3] = 255
+            }
+        }
+        let space = CGColorSpaceCreateDeviceRGB()
+        var image: UIImage?
+        pixels.withUnsafeMutableBytes { raw in
+            if let context = CGContext(data: raw.baseAddress, width: size, height: size, bitsPerComponent: 8,
+                                       bytesPerRow: size * 4, space: space,
+                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+               let cg = context.makeImage() {
+                image = UIImage(cgImage: cg)
+            }
+        }
+        let plane = SCNPlane(width: 2, height: 2)
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = image ?? UIColor(white: 0.8, alpha: 1)
+        material.blendMode = .multiply
+        material.writesToDepthBuffer = false
+        plane.materials = [material]
+        let node = SCNNode(geometry: plane)
+        node.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
+        node.castsShadow = false
+        node.renderingOrder = 5
+        let holder = SCNNode()
+        holder.addChildNode(node)
+        shadeNode = holder
+        return holder.clone()
+    }
+
+    /// Far ones hidden. Never faded (Dec 2026): a tree is somewhere to hide,
+    /// and it hides you whoever's screen it is.
+    private func syncScenery(_ world: World) {
+        for planted in scenery {
+            planted.node.isHidden = !inView(planted.centre, pad: 2)
+        }
+    }
+
+    // MARK: Turrets and spike traps
+
+    private func syncTurrets(_ world: World) {
+        for id in turrets.keys where world.turrets[id] == nil {
+            if let rig = turrets[id] {
+                // Gone while damaged: shot to bits, not packed up.
+                if rig.lastShare < 1 {
+                    let p = rig.holder.position
+                    smash(Vec2(x: Double(p.x), y: Double(-p.z)), colours: [rig.colour, RaidArt.steel, RaidArt.dark],
+                          height: 0.6, tickets: 0, gold: false)
+                }
+                vanish(rig.holder)
+            }
+            turrets[id] = nil
+        }
+        for (id, turret) in world.turrets {
+            let rig: TurretRig
+            if let held = turrets[id] {
+                rig = held
+            } else {
+                rig = TurretRig(turret.owner)
+                rig.holder.position = Stage3D.spot(turret.centre)
+                content.addChildNode(rig.holder)
+                turrets[id] = rig
+                appear(rig.holder)
+            }
+            rig.holder.isHidden = !inView(turret.centre, pad: 2)
+            rig.head.eulerAngles = SCNVector3(0, Float(turret.heading), 0)
+            // A kick back along the barrel each time it fires.
+            if turret.cooldown > rig.lastCooldown + 0.01 {
+                let head = rig.head
+                let heading = Float(turret.heading)
+                animate(head, life: 0.18, owned: false) { node, t in
+                    let back = Float(0.12 * (1 - Stage3D.cubicOut(t)))
+                    node.position = SCNVector3(-cos(heading) * back, 0.82, sin(heading) * back)
+                }
+            }
+            rig.lastCooldown = turret.cooldown
+            rig.lastShare = Double(turret.health) / Double(max(1, turret.maxHealth))
+        }
+    }
+
+    static func spikeCentre(_ tile: GridPoint) -> Vec2 {
+        Vec2(x: Double(tile.col) + Double(SpikeTrap.size) / 2, y: Double(tile.row) + Double(SpikeTrap.size) / 2)
+    }
+
+    /// Yours always show; an enemy's only once it has given itself away. The
+    /// spikes sit sunk in the plate, tips showing, and shoot up when they bite.
+    private func syncSpikes(_ world: World) {
+        for tile in spikes.keys where world.spikes[tile] == nil {
+            if let rig = spikes[tile] { vanish(rig.holder) }
+            spikes[tile] = nil
+        }
+        let myTeam = world.localPlayer?.team
+        for (tile, trap) in world.spikes {
+            let centre = Stage3D.spikeCentre(tile)
+            let rig: SpikeRig
+            if let held = spikes[tile] {
+                rig = held
+            } else {
+                rig = SpikeRig(trap.owner)
+                rig.holder.position = Stage3D.spot(centre)
+                content.addChildNode(rig.holder)
+                spikes[tile] = rig
+                appear(rig.holder)
+            }
+            let seen = trap.owner == myTeam || trap.revealed > 0
+            rig.holder.isHidden = !seen || !inView(centre, pad: 2)
+            let since = time - rig.biteAt
+            let up: Double
+            if since < 0.08 {
+                up = since / 0.08
+            } else if since < 0.6 {
+                up = 1
+            } else {
+                up = max(0, 1 - (since - 0.6) / 0.3)
+            }
+            rig.teeth.position = SCNVector3(0, Float(-0.3 + 0.3 * up), 0)
         }
     }
 
@@ -812,6 +2149,12 @@ final class Stage3D {
             var model: SCNNode?
             switch wanted.type {
             case .chest: model = held(ToonModels.chestNode())
+            case .turret: model = ToonModels.turret(ItemArt.viewer ?? TeamID.all[0])
+            case .spikes:
+                let trap = SCNNode()
+                trap.addChildNode(ToonModels.spikePlate(ItemArt.viewer ?? TeamID.all[0]))
+                trap.addChildNode(ToonModels.spikeTeeth())
+                model = trap
             case .arcade(let kind):
                 let s = Stage3D.arcadeScale(kind)
                 model = held(ToonModels.arcadeNode(scale: s), scale: s)
@@ -852,7 +2195,7 @@ final class Stage3D {
     // MARK: Name tags and bars
 
     private func syncTags(_ world: World, scene sk: SKScene, dt: TimeInterval) {
-        guard let view, let parent = overlay.parent else { return }
+        guard let parent = overlay.parent else { return }
         let full = GridGeometry.length(ofTiles: 1)
         let headY: Float = ToonModels.figureScale * (ToonModels.domeY + 1) + 0.2
         for (id, rig) in actors {
@@ -861,6 +2204,11 @@ final class Stage3D {
                 continue
             }
             let mine = id == world.localPlayerID
+            // Hiding in a tree hides your name and bar from the other side too.
+            if !mine, actor.team != world.localPlayer?.team, world.isInTree(actor.position) {
+                rig.tag.isHidden = true
+                continue
+            }
 
             if rig.lastName != actor.name {
                 rig.lastName = actor.name
@@ -881,9 +2229,8 @@ final class Stage3D {
             }
 
             let feet = actor.feet
-            let head = view.projectPoint(SCNVector3(Float(feet.x), headY + rig.lift.position.y, -Float(feet.y)))
-            let side = view.projectPoint(SCNVector3(Float(feet.x) + 1, headY + rig.lift.position.y, -Float(feet.y)))
-            guard head.z > 0, head.z < 1 else {
+            guard let head = project(F3(Float(feet.x), headY + rig.lift.position.y, -Float(feet.y))),
+                  let side = project(F3(Float(feet.x) + 1, headY + rig.lift.position.y, -Float(feet.y))) else {
                 rig.tag.isHidden = true
                 continue
             }
@@ -896,27 +2243,85 @@ final class Stage3D {
             rig.tag.alpha = CGFloat(rig.holder.opacity)
             rig.name.position = CGPoint(x: 0, y: (BarArt.height / 2 + 3 + 8) * rig.bar.alpha)
         }
+        syncPropBars(world, scene: sk, parent: parent)
     }
 
     // MARK: - Touch and HUD helpers
 
+    /// Whether a tap that met the ground at `touched` landed on something
+    /// standing on `box`, `height` tall, as it LOOKS on screen - its top and
+    /// front included, with room for a thumb (Dec 2026: "cant even tap the
+    /// chest over the player").
+    func covers(_ box: Box, height: Double, touched: Vec2, slop: CGFloat = 26) -> Bool {
+        guard isActive, let tap = viewPoint(of: touched) else { return false }
+        let corners: [Vec2] = [box.lower, box.upper, Vec2(x: box.lower.x, y: box.upper.y), Vec2(x: box.upper.x, y: box.lower.y)]
+        var minX = CGFloat.greatestFiniteMagnitude, minY = CGFloat.greatestFiniteMagnitude
+        var maxX = -CGFloat.greatestFiniteMagnitude, maxY = -CGFloat.greatestFiniteMagnitude
+        for corner in corners {
+            for h in [0, height] {
+                guard let p = viewPoint(of: corner, height: h) else { continue }
+                minX = min(minX, p.x)
+                maxX = max(maxX, p.x)
+                minY = min(minY, p.y)
+                maxY = max(maxY, p.y)
+            }
+        }
+        guard minX <= maxX, minY <= maxY else { return false }
+        let area = CGRect(x: minX - slop, y: minY - slop, width: maxX - minX + 2 * slop, height: maxY - minY + 2 * slop)
+        return area.contains(tap)
+    }
+
+    /// The chest you just opened gives a little hop.
+    func nudgeChest(_ id: ChestID) {
+        guard isActive, let holder = chests[id],
+              let knock = holder.childNode(withName: "knock", recursively: false) else { return }
+        animate(knock, life: 0.35, owned: false) { node, t in
+            let s = t * 0.35
+            let k = exp(-10 * s) * sin(28 * s)
+            node.scale = SCNVector3(Float(1 + 0.08 * k), Float(1 - 0.1 * k), Float(1 + 0.08 * k))
+            node.position = SCNVector3(0, Float(max(0, 0.06 * k)), 0)
+            node.rotation = SCNVector4(0, 1, 0, 0)
+        }
+    }
+
     /// Where a point on the view meets the ground, in tiles.
     func groundPoint(viewPoint p: CGPoint) -> Vec2? {
-        guard let view else { return nil }
-        let a = view.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 0))
-        let b = view.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 1))
-        let dy = b.y - a.y
-        guard abs(dy) > 1e-6 else { return nil }
-        let t = -a.y / dy
-        guard t > 0 else { return nil }
-        return Vec2(x: Double(a.x + (b.x - a.x) * t), y: Double(-(a.z + (b.z - a.z) * t)))
+        let (forward, up, t, aspect) = cameraBasis()
+        let nx = Float(p.x / viewSize.width) * 2 - 1
+        let ny = 1 - Float(p.y / viewSize.height) * 2
+        let ray: F3 = forward + F3(1, 0, 0) * (nx * t * aspect) + up * (ny * t)
+        guard ray.y < -1e-5 else { return nil }
+        let s = -camPos.y / ray.y
+        let hit: F3 = camPos + ray * s
+        return Vec2(x: Double(hit.x), y: Double(-hit.z))
     }
 
     /// Where a spot on the map, raised by `height` tiles, is on the view.
     func viewPoint(of position: Vec2, height: Double = 0) -> CGPoint? {
-        guard let view else { return nil }
-        let p = view.projectPoint(Stage3D.spot(position, Float(height)))
-        return CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
+        project(F3(Float(position.x), Float(height), -Float(position.y)))
+    }
+
+    /// The camera's forward and up, the lens's half-height and the view's shape.
+    private func cameraBasis() -> (forward: F3, up: F3, t: Float, aspect: Float) {
+        let p = Stage3D.pitch
+        let forward = F3(0, -sin(p), -cos(p))
+        let up = F3(0, cos(p), -sin(p))
+        let t = tan(Float(Stage3D.lens) * .pi / 360)
+        let aspect = Float(viewSize.width / max(1, viewSize.height))
+        return (forward, up, t, aspect)
+    }
+
+    /// A point in the world on the view, worked out here rather than asked of
+    /// SceneKit. Nil behind the camera.
+    private func project(_ point: F3) -> CGPoint? {
+        let (forward, up, t, aspect) = cameraBasis()
+        let d: F3 = point - camPos
+        let depth = simd_dot(d, forward)
+        guard depth > 0.01 else { return nil }
+        let nx = d.x / (depth * t * aspect)
+        let ny = simd_dot(d, up) / (depth * t)
+        return CGPoint(x: CGFloat((nx + 1) / 2) * viewSize.width,
+                       y: CGFloat((1 - ny) / 2) * viewSize.height)
     }
 
     /// Whether a tap that met the ground at `point` was on this figure: the
@@ -927,6 +2332,1334 @@ final class Stage3D {
         return abs(dx) < 0.45 && dy > -0.3 && dy < 1.8
     }
 
+    // MARK: - Bombs (Dec 2026: "more confetti like", "more like firework explosions")
+
+    /// The bomb (Dec 2026: "more confetti / animation and feeling"): the
+    /// camera jolts, a cartoon puff pops with rings of colour racing out along
+    /// the ground and coloured puffs bursting out low, glints flying, then a
+    /// big fountain of paper confetti and long curly streamers thrown up and
+    /// out that tumble - flashing light and dark as they turn - and flutter
+    /// down slowly, swaying, to settle on the ground and fade.
+    private func confettiBomb(_ at: Vec2) {
+        let centre = Stage3D.spot(at, 0.35)
+        let ground = Stage3D.spot(at, 0.06)
+        let radius = Float(GameConfig.Bomb.blastRadius)
+        let colours = RenderPalette.confetti.map { Toon.col($0) }
+        quake(at: at, strength: 0.16)
+
+        // The puff: in hard, a squash as it swells, gone quickly.
+        let puff = ToonModels.puff(Toon.col(RenderPalette.blast))
+        puff.position = centre
+        effects.addChildNode(puff)
+        animate(puff, life: 0.3) { node, t in
+            let grow: Double = 0.3 + 1.1 * Stage3D.cubicOut(min(1, t / 0.55))
+            let wobble = 1 + 0.12 * sin(t * 18) * (1 - t)
+            let k = Float(Double(radius) * 8 * grow)
+            node.scale = SCNVector3(k * Float(wobble), k * 0.8 / Float(wobble), k * Float(wobble))
+            node.opacity = CGFloat(t < 0.3 ? 1 : 1 - (t - 0.3) / 0.7)
+        }
+
+        // Rings of colour racing out along the ground, one behind the other.
+        for index in 0..<3 {
+            let ring = ToonModels.flatRing(colours[(index * 2) % colours.count])
+            ring.position = ground
+            effects.addChildNode(ring)
+            animate(ring, delay: Double(index) * 0.06, life: 0.42) { node, t in
+                let k = radius * Float(0.25 + 1.15 * Stage3D.cubicOut(t))
+                node.scale = SCNVector3(k, 1, k)
+                node.opacity = CGFloat(0.95 * (1 - t))
+            }
+        }
+
+        // Coloured puffs bursting out low.
+        for index in 0..<10 {
+            let blob = ToonModels.puff(colours[index % colours.count])
+            blob.position = centre
+            effects.addChildNode(blob)
+            let angle = Double(index) / 10 * 2 * .pi + Double.random(in: -0.2...0.2)
+            let out = Double(radius) * Double.random(in: 0.7...1.1)
+            let lift = Double.random(in: 0.1...0.5)
+            let big = Float.random(in: 1.6...2.4)
+            animate(blob, life: Double.random(in: 0.38...0.5)) { node, t in
+                let e = Stage3D.cubicOut(t)
+                node.position = SCNVector3(centre.x + Float(cos(angle) * out * e), centre.y + Float(lift * e),
+                                           centre.z + Float(sin(angle) * out * e))
+                let k = max(0.001, big * Float(t < 0.25 ? t / 0.25 : 1 - (t - 0.25) / 0.75))
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+
+        // Glints flying out.
+        for index in 0..<12 {
+            let glint = sparkle(colours[(index + 1) % colours.count], size: Float.random(in: 0.08...0.13))
+            glint.position = centre
+            effects.addChildNode(glint)
+            let angle = Double(index) / 12 * 2 * .pi
+            let out = Double(radius) * Double.random(in: 1.1...1.6)
+            let up = Double.random(in: 0.3...1.4)
+            animate(glint, life: 0.45) { node, t in
+                let e = Stage3D.cubicOut(t)
+                node.position = SCNVector3(centre.x + Float(cos(angle) * out * e), centre.y + Float(up * e),
+                                           centre.z + Float(sin(angle) * out * e))
+                let k = Float(max(0.001, 1 - t))
+                node.scale = SCNVector3(k, k, k)
+                node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(3 * t))
+            }
+        }
+
+        // The confetti.
+        for index in 0..<76 {
+            let piece = ToonModels.paper(colours[index % colours.count])
+            let size = Float.random(in: 0.09...0.16)
+            piece.scale = SCNVector3(size, size, size)
+            piece.position = centre
+            effects.addChildNode(piece)
+
+            let angle = Double.random(in: 0..<(2 * .pi))
+            let out = Double(radius) * Double.random(in: 1.4...3.4)
+            let up = Double.random(in: 3.5...6.0)
+            let spin = SCNVector3(Float.random(in: -14...14), Float.random(in: -10...10), Float.random(in: -14...14))
+            let sway = Double.random(in: 0.08...0.2), swayRate = Double.random(in: 4...7)
+            let phase = Double.random(in: 0..<(2 * .pi))
+            // Dec 2026: "confetti shouldnt last as long" - gone within two seconds.
+            let life = Double.random(in: 1.3...1.8)
+            let delay = index < 56 ? 0 : 0.08
+            let start = centre
+            animate(piece, delay: delay, life: life) { node, t in
+                let s = t * life
+                // Thrown out against air resistance, then falling no faster than
+                // paper does, swaying as it goes.
+                let drag = 3.2, gravity = 5.0
+                let fade = 1 - exp(-drag * s)
+                let along = out * fade
+                let height = (up + gravity / drag) / drag * fade - gravity / drag * s
+                let wobble = sway * sin(swayRate * s + phase) * min(1, s * 2)
+                let x = Double(start.x) + cos(angle) * along + wobble * sin(angle)
+                let z = Double(start.z) + sin(angle) * along - wobble * cos(angle)
+                let y = max(0.02, Double(start.y) + height)
+                node.position = SCNVector3(Float(x), Float(y), Float(z))
+                let landed = y <= 0.021
+                let turn = landed ? 0 : Float(s)
+                node.eulerAngles = SCNVector3(spin.x * turn, spin.y * turn, spin.z * turn)
+                node.opacity = CGFloat(t < 0.65 ? 1 : 1 - (t - 0.65) / 0.35)
+            }
+        }
+
+        // Streamers: long thin ribbons thrown higher, twirling along their
+        // length and drifting down slower than the confetti.
+        for index in 0..<12 {
+            let ribbon = ToonModels.paper(colours[(index * 3) % colours.count])
+            let long = Float.random(in: 0.4...0.6)
+            ribbon.scale = SCNVector3(long, 0.13, 0.12)
+            ribbon.position = centre
+            effects.addChildNode(ribbon)
+
+            let angle = Double(index) / 12 * 2 * .pi + Double.random(in: -0.25...0.25)
+            let out = Double(radius) * Double.random(in: 1.6...2.8)
+            let up = Double.random(in: 5...6.5)
+            let twirl = Float.random(in: 9...15) * (index % 2 == 0 ? 1 : -1)
+            let yaw = Float.random(in: -2...2)
+            let phase = Double.random(in: 0..<(2 * .pi))
+            let life = Double.random(in: 1.6...2.0)
+            let start = centre
+            animate(ribbon, life: life) { node, t in
+                let s = t * life
+                let drag = 3.6, gravity = 3.6
+                let fade = 1 - exp(-drag * s)
+                let along = out * fade
+                let height = (up + gravity / drag) / drag * fade - gravity / drag * s
+                let wobble = 0.22 * sin(3 * s + phase) * min(1, s * 2)
+                let x = Double(start.x) + cos(angle) * along + wobble * sin(angle)
+                let z = Double(start.z) + sin(angle) * along - wobble * cos(angle)
+                let y = max(0.02, Double(start.y) + height)
+                node.position = SCNVector3(Float(x), Float(y), Float(z))
+                let landed = y <= 0.021
+                let turn = landed ? 0 : Float(s)
+                node.eulerAngles = SCNVector3(landed ? 0 : twirl * turn, Float(angle) + yaw * turn, 0)
+                node.opacity = CGFloat(t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25)
+            }
+        }
+    }
+
+    /// The fireworks: a pop on the ground, three shells streaking up and
+    /// bursting into spheres of coloured streaks that fly out, slow, droop and
+    /// crackle as they burn out, a ring rolling out along the ground, and a
+    /// little drifting smoke.
+    private func fireworks(_ at: Vec2) {
+        quake(at: at, strength: 0.12)
+        let ground = Stage3D.spot(at, 0.05)
+        let reach = Float(GameConfig.Fireworks.peopleRadius)
+        let lilac = Col(0.78, 0.66, 1), pink = Col(1, 0.38, 0.56), indigo = Col(0.55, 0.6, 1)
+        let yellow = Col(1, 0.88, 0.3), teal = Col(0.25, 0.9, 0.7), sky = Col(0.4, 0.75, 1)
+        let orange = Col(1, 0.62, 0.25), green = Col(0.45, 0.95, 0.45), pale = Col(0.92, 0.9, 1)
+        let shells: [(dx: Float, dz: Float, height: Float, delay: Double, colours: [Col])] = [
+            (0, 0, 2.8, 0.0, [pink, lilac, pale]),
+            (-0.8, 0.3, 2.3, 0.16, [teal, sky, yellow]),
+            (0.8, -0.2, 3.2, 0.3, [orange, yellow, green, indigo])
+        ]
+
+        // The pop on the ground, and a ring rolling out from it.
+        let disc = ToonModels.flatDisc(lilac)
+        disc.position = ground
+        effects.addChildNode(disc)
+        animate(disc, life: 0.35) { node, t in
+            let k = reach * Float(0.2 + 0.7 * Stage3D.cubicOut(t))
+            node.scale = SCNVector3(k, 1, k)
+            node.opacity = CGFloat(0.7 * (1 - t))
+        }
+        for (index, colour) in [pale, lilac].enumerated() {
+            let ring = ToonModels.flatRing(colour)
+            ring.position = SCNVector3(ground.x, 0.08, ground.z)
+            effects.addChildNode(ring)
+            animate(ring, delay: Double(index) * 0.09, life: 0.45) { node, t in
+                let k = reach * Float(0.3 + 1.0 * Stage3D.cubicOut(t))
+                node.scale = SCNVector3(k, 1, k)
+                node.opacity = CGFloat(0.95 * (1 - t))
+            }
+        }
+
+        for shell in shells {
+            let burstAt = SCNVector3(ground.x + shell.dx, shell.height, ground.z + shell.dz)
+            let climb = 0.24
+
+            // Streaking up from the ground.
+            let rocket = ToonModels.spark(shell.colours[0])
+            rocket.position = ground
+            effects.addChildNode(rocket)
+            animate(rocket, delay: shell.delay, life: climb) { node, t in
+                let e = Float(Stage3D.cubicOut(t))
+                node.position = SCNVector3(ground.x + shell.dx * e, ground.y + (burstAt.y - ground.y) * e,
+                                           ground.z + shell.dz * e)
+                node.scale = SCNVector3(1, Float(0.6 * (1 - t) + 0.1), 1)
+            }
+
+            // The burst: a sphere of streaks.
+            let count = 34
+            for index in 0..<count {
+                let colour = shell.colours[index % shell.colours.count]
+                let spark = ToonModels.spark(colour)
+                spark.position = burstAt
+                effects.addChildNode(spark)
+                // Spread evenly over the sphere (golden spiral), a little jitter.
+                let k = (Double(index) + 0.5) / Double(count)
+                let polar = acos(1 - 2 * k)
+                let around = Double(index) * 2.39996 + Double.random(in: -0.15...0.15)
+                let dir = F3(Float(sin(polar) * cos(around)), Float(cos(polar)), Float(sin(polar) * sin(around)))
+                let speed = Double.random(in: 4.2...5.6)
+                let life = Double.random(in: 1.0...1.35)
+                let flicker = Double.random(in: 0..<(2 * .pi))
+                animate(spark, delay: shell.delay + climb, life: life) { node, t in
+                    let s = t * life
+                    let drag = 2.6, droop = 2.2
+                    let fade = 1 - exp(-drag * s)
+                    let out = speed / drag * fade
+                    let p = F3(burstAt.x + dir.x * Float(out),
+                               burstAt.y + dir.y * Float(out) - Float(0.5 * droop * s * s),
+                               burstAt.z + dir.z * Float(out))
+                    node.position = SCNVector3(p.x, p.y, p.z)
+                    // Along its path, longer while it is fast.
+                    let v = F3(dir.x * Float(speed * exp(-drag * s)),
+                               dir.y * Float(speed * exp(-drag * s)) - Float(droop * s),
+                               dir.z * Float(speed * exp(-drag * s)))
+                    let length = simd_length(v)
+                    if length > 0.001 {
+                        node.simdOrientation = simd_quatf(from: F3(0, 1, 0), to: v / length)
+                    }
+                    let stretch = Float(0.12 + 0.1 * Double(length))
+                    let thin = Float(t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3 * 0.6)
+                    node.scale = SCNVector3(thin, stretch, thin)
+                    // Crackling as it burns out.
+                    let crackle = t > 0.6 ? (sin(s * 38 + flicker) > 0 ? 1.0 : 0.25) : 1.0
+                    node.opacity = CGFloat(crackle * (t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25))
+                }
+            }
+
+            // A puff of smoke left where it burst.
+            for index in 0..<3 {
+                let smoke = ToonModels.puff(Col(0.82, 0.8, 0.9))
+                smoke.position = burstAt
+                effects.addChildNode(smoke)
+                let drift = F3(Float.random(in: -0.4...0.4), Float.random(in: 0.2...0.5), Float.random(in: -0.4...0.4))
+                animate(smoke, delay: shell.delay + climb + 0.05 * Double(index), life: 1.1) { node, t in
+                    let e = Float(Stage3D.cubicOut(t))
+                    node.position = SCNVector3(burstAt.x + drift.x * e, burstAt.y + drift.y * e, burstAt.z + drift.z * e)
+                    let k = Float(2 + 3 * Stage3D.cubicOut(t))
+                    node.scale = SCNVector3(k, k, k)
+                    node.opacity = CGFloat(0.5 * (1 - t))
+                }
+            }
+        }
+    }
+
+    // MARK: - Gear and power-ups (Dec 2026: "better animations, like the 2D")
+
+    private func animate(_ node: SCNNode, delay: Double = 0, life: Double, owned: Bool = true,
+                         _ step: @escaping (SCNNode, Double) -> Void) {
+        if owned && delay > 0 { node.isHidden = true }
+        if delay <= 0 { step(node, 0) }
+        fx.append(FX(node: node, delay: delay, life: life, age: 0, owned: owned, step: step))
+    }
+
+    private static func cubicOut(_ t: Double) -> Double { 1 - (1 - t) * (1 - t) * (1 - t) }
+    private static func cubicIn(_ t: Double) -> Double { t * t * t }
+
+    /// A sparkle that always faces the camera; its child turns.
+    private func sparkle(_ col: Col, size: Float) -> SCNNode {
+        let holder = SCNNode()
+        holder.constraints = [SCNBillboardConstraint()]
+        let star = ToonModels.star(col)
+        star.scale = SCNVector3(size, size, size)
+        holder.addChildNode(star)
+        holder.castsShadow = false
+        return holder
+    }
+
+    /// New gear: the 2D game's, in 3D. A helmet drops on and the figure squashes
+    /// under it; a blaster pumps. Glints of the gear's rarity colour rise past,
+    /// and Legendary and up add a pool of light, a burst of sparkles at the new
+    /// piece and - Mythical and up - a column of light. Never white.
+    private func equipped(_ rig: ActorRig, item: ItemType) {
+        guard time > 0.5, !rig.holder.isHidden else { return }
+        let rarity = item.rarity
+        let colour = Toon.col(RenderPalette.colour(of: rarity))
+        let weight = Double(rarity.rawValue) / 4
+
+        switch item {
+        case .helmet:
+            if let helmet = rig.helmet {
+                animate(helmet, life: 0.22, owned: false) { node, t in
+                    node.position = SCNVector3(0, Float(3.2 * (1 - t * t)), 0)
+                }
+            }
+            animate(rig.react, delay: 0.22, life: 0.34, owned: false) { node, t in
+                let k = Stage3D.backOut(t)
+                let tall = 0.84 + 0.16 * k, wide = 1.12 - 0.12 * k
+                node.scale = SCNVector3(Float(wide), Float(tall), Float(wide))
+            }
+        default:
+            let top = 1.25 + 0.1 * weight
+            animate(rig.gunPivot, life: 0.36, owned: false) { node, t in
+                let k = Float(top - (top - 1) * Stage3D.backOut(t))
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+
+        // Glints rising past the figure.
+        let count = 4 + rarity.rawValue * 3
+        let rise = 1 + 0.4 * weight
+        for index in 0..<count {
+            let star = sparkle(colour, size: Float(0.07 + 0.025 * Double(index % 3)))
+            let angle = Float(index) * 2.39996
+            let x = cos(angle) * 0.4, z = sin(angle) * 0.4
+            star.position = SCNVector3(x, 0.1, z)
+            rig.holder.addChildNode(star)
+            animate(star, delay: 0.12 + Double(index) * 0.035, life: 0.55) { node, t in
+                node.position = SCNVector3(x, Float(0.1 + rise * Stage3D.cubicOut(t)), z)
+                node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(1.2 * t))
+                node.opacity = CGFloat(t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45)
+            }
+        }
+
+        guard rarity >= .legendary else { return }
+
+        // A pool of its light under the feet; a column too for Mythical and up.
+        let pool = ToonModels.glow(rarity)
+        if pool.childNodes.count > 2 { pool.childNodes[2].isHidden = rarity < .mythical }
+        rig.holder.addChildNode(pool)
+        let cosmic = rarity == .cosmic
+        animate(pool, delay: 0.1, life: 0.8) { node, t in
+            let k = Float(1 + 0.5 * Stage3D.cubicOut(t))
+            let tall: Float = cosmic ? 1.4 : 1.1
+            node.scale = SCNVector3(k, tall, k)
+            node.opacity = CGFloat(t < 0.4 ? 1 : 1 - (t - 0.4) / 0.6)
+        }
+
+        // A burst of sparkles round the new piece: the head, or the hand.
+        let parent: SCNNode
+        let centre: SCNVector3
+        if case .helmet = item {
+            parent = rig.lift
+            centre = SCNVector3(0, 1.45, 0)
+        } else {
+            parent = rig.gunPivot
+            centre = SCNVector3(0.25, 0, 0)
+        }
+        let sparks = rarity == .legendary ? 10 : (cosmic ? 18 : 14)
+        for index in 0..<sparks {
+            let tint = cosmic && index % 2 == 1 ? Toon.col(RenderPalette.hue(at: index)) : colour
+            let size = Float(0.08 + 0.035 * Double(index % 3))
+            let star = sparkle(tint, size: size)
+            star.position = centre
+            parent.addChildNode(star)
+            let angle = Double(index) / Double(sparks) * 2 * .pi
+            let reach = 0.45 + 0.16 * Double(index % 3)
+            animate(star, delay: 0.2 + Double(index % 3) * 0.03, life: 0.55) { node, t in
+                let out = reach * Stage3D.cubicOut(t)
+                node.position = SCNVector3(centre.x + Float(cos(angle) * out),
+                                           centre.y + Float(sin(angle) * out * 0.8),
+                                           centre.z + Float(sin(angle) * out * 0.3))
+                let pop = Float(min(1, Stage3D.backOut(min(1, t / 0.45))))
+                node.scale = SCNVector3(pop, pop, pop)
+                node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(1.4 * t))
+                node.opacity = CGFloat(t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45)
+            }
+        }
+    }
+
+    /// Hit: the 2D flinch - squashed and knocked back a little, snapping back
+    /// in a fifth of a second - and darker for a moment. Never a white flash.
+    private func hurt(_ rig: ActorRig) {
+        rig.darkUntil = time + 0.16
+        animate(rig.react, life: 0.21, owned: false) { node, t in
+            // In fast (a quarter of the time), back out over the rest.
+            let k = t < 0.24 ? t / 0.24 : 1 - Stage3D.cubicOut((t - 0.24) / 0.76)
+            let wide = Float(1 + 0.12 * k), tall = Float(1 - 0.12 * k)
+            node.scale = SCNVector3(wide, tall, wide)
+            node.eulerAngles = SCNVector3(Float(-0.14 * k), 0, 0)
+            node.position = SCNVector3(0, 0, Float(-0.05 * k))
+        }
+    }
+
+    /// Swaps a figure's body and helmet to the hit (darker) or healed (green)
+    /// materials, and back.
+    private func shade(_ rig: ActorRig, look: Int) {
+        guard look != rig.look else { return }
+        for entry in rig.lit { entry.node.geometry = entry.geometry }
+        rig.lit.removeAll()
+        rig.look = look
+        guard look != 0 else { return }
+        for case let node? in [rig.body, rig.helmet] {
+            guard let geometry = node.geometry, let copy = geometry.copy() as? SCNGeometry else { continue }
+            copy.materials = geometry.materials.map {
+                look == 1 ? ToonMaterials.darkened($0) : ToonMaterials.healed($0)
+            }
+            rig.lit.append((node: node, geometry: geometry))
+            node.geometry = copy
+        }
+    }
+
+    /// Healed (Dec 2026: "healing animations that feel like im healing"): a
+    /// green wash, plus signs floating up round the figure, and - for a real
+    /// heal, a bandage or medkit rather than the trickle you get at home - the
+    /// figure drawing itself up tall, a ring of green light rising up it from a
+    /// glow at the feet. Sized to how much came back.
+    private func healed(_ rig: ActorRig, share: Double) {
+        guard !rig.holder.isHidden else { return }
+        let slight = share < 0.15
+        rig.healUntil = time + (slight ? 0.3 : 0.5)
+        let green = ToonModels.healGreen
+
+        let count = slight ? 2 : 4 + Int(min(1, share) * 8)
+        for index in 0..<count {
+            let holder = SCNNode()
+            holder.constraints = [SCNBillboardConstraint()]
+            let plus = ToonModels.plus()
+            let size = Float(slight ? 0.13 : 0.16 + 0.06 * Double(index % 3))
+            plus.scale = SCNVector3(size, size, size)
+            holder.addChildNode(plus)
+            let angle = Double(index) * 2.39996
+            let x = Float(cos(angle) * 0.45), z = Float(sin(angle) * 0.45)
+            let base = Float(0.25 + 0.5 * (Double(index) * 0.618).truncatingRemainder(dividingBy: 1))
+            let rise = 0.8 + 0.4 * Double(index % 2)
+            let swayPhase = Double(index) * 1.7
+            holder.position = SCNVector3(x, base, z)
+            rig.holder.addChildNode(holder)
+            animate(holder, delay: Double(index) * 0.06, life: 0.85) { node, t in
+                let up = Float(rise * Stage3D.cubicOut(t))
+                let sway = Float(0.06 * sin(t * 7 + swayPhase))
+                node.position = SCNVector3(x + sway, base + up, z)
+                let pop = Float(min(1, Stage3D.backOut(min(1, t / 0.3))))
+                let fade = Float(t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4)
+                let k = max(0.001, pop * fade)
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+        guard !slight else { return }
+
+        // Drawing itself up: a stretch, then settling back.
+        animate(rig.react, life: 0.34, owned: false) { node, t in
+            let k = t < 0.27 ? Stage3D.cubicOut(t / 0.27) : 1 - Stage3D.cubicOut((t - 0.27) / 0.73)
+            let tall = Float(1 + 0.12 * k), wide = Float(1 - 0.08 * k)
+            node.scale = SCNVector3(wide, tall, wide)
+            node.position = SCNVector3(0, Float(0.05 * k), 0)
+        }
+
+        // A glow at the feet, and a ring of green rising up the body.
+        let pool = ToonModels.flatDisc(green)
+        rig.holder.addChildNode(pool)
+        animate(pool, life: 0.7) { node, t in
+            let k = Float(0.45 + 0.35 * Stage3D.cubicOut(t))
+            node.scale = SCNVector3(k, 1, k)
+            node.opacity = CGFloat(0.5 * (t < 0.3 ? t / 0.3 : 1 - (t - 0.3) / 0.7))
+        }
+        for index in 0..<2 {
+            let ring = ToonModels.flatRing(green)
+            rig.holder.addChildNode(ring)
+            animate(ring, delay: Double(index) * 0.14, life: 0.6) { node, t in
+                let e = Stage3D.cubicOut(t)
+                node.position = SCNVector3(0, Float(0.05 + 1.5 * e), 0)
+                let k = Float(0.6 - 0.25 * e)
+                node.scale = SCNVector3(k, 1, k)
+                node.opacity = CGFloat(t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8)
+            }
+        }
+        let column = ToonModels.column(green)
+        rig.holder.addChildNode(column)
+        animate(column, life: 0.6) { node, t in
+            let e = Stage3D.cubicOut(t)
+            node.scale = SCNVector3(0.85, Float(max(0.001, 1.6 * e)), 0.85)
+            node.opacity = CGFloat(0.6 * (t < 0.25 ? t / 0.25 : 1 - (t - 0.25) / 0.75))
+        }
+    }
+
+    /// A power-up switched on: the figure gathers, springs up and lands; the
+    /// power-up pops out over the head and is swallowed, a burst of its colours
+    /// and a ring of its signs spring out round the figure and float up, and a
+    /// column of its light goes up through them. Nothing on the floor.
+    private func charge(_ rig: ActorRig, perk: Perk) {
+        animate(rig.react, life: 0.6, owned: false) { node, t in
+            let at = t * 0.6
+            var wide = 1.0, tall = 1.0, up = 0.0
+            if at < 0.11 {
+                let e = Stage3D.smoothstep(0, 1, at / 0.11)
+                wide = 1 + 0.16 * e
+                tall = 1 - 0.2 * e
+            } else if at < 0.24 {
+                let e = Stage3D.cubicOut((at - 0.11) / 0.13)
+                wide = 1.16 - 0.32 * e
+                tall = 0.8 + 0.46 * e
+                up = 0.36 * e
+            } else if at < 0.38 {
+                let e = Stage3D.cubicIn((at - 0.24) / 0.14)
+                wide = 0.84 + 0.26 * e
+                tall = 1.26 - 0.36 * e
+                up = 0.36 * (1 - e)
+            } else {
+                let e = Stage3D.backOut((at - 0.38) / 0.22)
+                wide = 1.1 - 0.1 * e
+                tall = 0.9 + 0.1 * e
+            }
+            node.scale = SCNVector3(Float(wide), Float(tall), Float(wide))
+            node.position = SCNVector3(0, Float(up), 0)
+        }
+
+        let first = RenderPalette.colours(for: perk, at: 0)
+        let bright = Toon.col(first.bright), deep = Toon.col(first.deep)
+
+        // The power-up itself pops out over the head, spins, and is swallowed.
+        let model = ToonModels.pickup(.perk(perk))
+        let pop = SCNNode()
+        let k = model.scale * 0.75
+        model.node.scale = SCNVector3(k, k, k)
+        model.node.position = SCNVector3(0, -0.5 * k, 0)
+        pop.addChildNode(model.node)
+        pop.position = SCNVector3(0, 1.9, 0)
+        rig.lift.addChildNode(pop)
+        animate(pop, life: 0.6) { node, t in
+            if t < 0.45 {
+                let grow = Float(max(0.001, Stage3D.backOut(t / 0.45)))
+                node.scale = SCNVector3(grow, grow, grow)
+                node.position = SCNVector3(0, 1.9, 0)
+            } else {
+                let e = (t - 0.45) / 0.55
+                let shrink = Float(max(0.001, 1 - Stage3D.cubicIn(e)))
+                node.scale = SCNVector3(shrink, shrink, shrink)
+                node.position = SCNVector3(0, Float(1.9 - 0.9 * Stage3D.cubicIn(e)), 0)
+            }
+            node.eulerAngles = SCNVector3(0, Float(t * 9), 0)
+        }
+
+        // As it goes in: a burst of its colours from the chest...
+        for index in 0..<16 {
+            let star = sparkle(index % 2 == 0 ? bright : deep, size: Float(0.08 + 0.03 * Double(index % 3)))
+            star.position = SCNVector3(0, 0.9, 0)
+            rig.lift.addChildNode(star)
+            let angle = Double(index) / 16 * 2 * .pi
+            let reach = 0.8 + 0.3 * Double(index % 3)
+            animate(star, delay: 0.32, life: 0.5) { node, t in
+                let out = reach * Stage3D.cubicOut(t)
+                node.position = SCNVector3(Float(cos(angle) * out), Float(0.9 + sin(angle) * out * 0.8),
+                                           Float(sin(angle) * out * 0.35))
+                let s = Float(max(0.001, 1 - t))
+                node.scale = SCNVector3(s, s, s)
+                node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(2 * t))
+            }
+        }
+
+        // ...a ring of its signs springing out round you and floating up
+        // (Dec 2026: no ripple on the floor - "more like the healing")...
+        if ToonModels.perkIcon(perk) != nil {
+            for index in 0..<9 {
+                guard let icon = ToonModels.perkIcon(perk) else { break }
+                let holder = SCNNode()
+                holder.constraints = [SCNBillboardConstraint()]
+                holder.castsShadow = false
+                let size = Float(0.2 + 0.05 * Double(index % 2))
+                icon.scale = SCNVector3(size, size, size)
+                holder.addChildNode(icon)
+                let angle = Double(index) / 9 * 2 * .pi
+                let base = Float(0.4 + 0.18 * Double(index % 3))
+                let swayPhase = Double(index) * 1.7
+                holder.position = SCNVector3(0, base, 0)
+                rig.holder.addChildNode(holder)
+                animate(holder, delay: 0.3 + Double(index) * 0.025, life: 0.95) { node, t in
+                    let out = 0.7 * Stage3D.cubicOut(min(1, t / 0.45))
+                    let up = Float(1.1 * Stage3D.cubicOut(t))
+                    let sway = 0.05 * sin(t * 7 + swayPhase)
+                    node.position = SCNVector3(Float(cos(angle) * (out + sway)), base + up, Float(sin(angle) * (out + sway)))
+                    let pop = Float(min(1, Stage3D.backOut(min(1, t / 0.3))))
+                    let fade = Float(t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4)
+                    let k = max(0.001, pop * fade)
+                    node.scale = SCNVector3(k, k, k)
+                }
+            }
+        }
+
+        // ...and a column of its light going up.
+        let column = ToonModels.column(bright)
+        rig.holder.addChildNode(column)
+        animate(column, delay: 0.32, life: 0.5) { node, t in
+            let e = Stage3D.cubicOut(t)
+            node.scale = SCNVector3(0.8, Float(max(0.001, 2.4 * e)), 0.8)
+            node.opacity = CGFloat(t < 0.25 ? t / 0.25 * 0.8 : 0.8 * (1 - (t - 0.25) / 0.75))
+        }
+    }
+
+    /// While a power-up runs: its little model on the figure, and glints of its
+    /// colours appearing round the figure and twinkling out where they appeared,
+    /// so a trail is left behind a runner - the 2D aura, in 3D.
+    private func syncPerk(_ rig: ActorRig, actor: Actor, mine: Bool) {
+        let perk = actor.isAlive ? actor.perk : nil
+
+        if rig.badgePerk != perk {
+            if let old = rig.badge { vanish(old) }
+            rig.badge = nil
+            if let lights = rig.discoLights { vanish(lights.holder) }
+            rig.discoLights = nil
+            if let fx = rig.perkFX { vanish(fx) }
+            rig.perkFX = nil
+            rig.badgePerk = perk
+            if perk == .resistance {
+                rig.perkFX = shieldBubble(rig)
+            }
+            if let perk, perk == .overdrive || perk == .ultimate {
+                let model = ToonModels.pickup(.perk(perk))
+                let holder = SCNNode()
+                let spin = SCNNode()
+                let disco = perk == .overdrive || perk == .ultimate
+                let k = model.scale * (disco ? 0.9 : 0.32)
+                model.node.scale = SCNVector3(k, k, k)
+                model.node.position = SCNVector3(0, -0.5 * k, 0)
+                spin.addChildNode(model.node)
+                holder.addChildNode(spin)
+                rig.lift.addChildNode(holder)
+                rig.badge = holder
+                appear(holder)
+
+            }
+        }
+        if let badge = rig.badge, let perk = rig.badgePerk {
+            let t = time + rig.phase
+            if perk == .overdrive || perk == .ultimate {
+                // A big disco ball turning over the head, pumping to the beat,
+                // its mirrors flashing, rings of colour pulsing out of it and
+                // flecks of light thrown off it into the air round you.
+                let beatNow = time * Stage3D.discoBeat
+                let beat = beatNow.truncatingRemainder(dividingBy: 1)
+                let kick = pow(1 - beat, 3)
+                let ballY = 2.3 + 0.05 * sin(t * 2)
+                badge.position = SCNVector3(0, Float(ballY), 0)
+                let pump = Float(1 + 0.1 * kick)
+                badge.scale = SCNVector3(pump, pump, pump)
+                badge.childNodes.first?.eulerAngles = SCNVector3(0, Float(t * 2.6), 0)
+                discoShow(rig, ball: badge, ballY: Float(ballY), beat: Int(beatNow), perk: perk)
+            } else {
+                // A candy circling at the waist.
+                let a = t * 3
+                badge.position = SCNVector3(Float(cos(a) * 0.55), Float(0.75 + 0.08 * sin(t * 5)), Float(sin(a) * 0.55))
+                badge.childNodes.first?.eulerAngles = SCNVector3(0, Float(-a), 0)
+            }
+        }
+
+        guard let perk, !rig.holder.isHidden, mine || !actor.isHidden else {
+            rig.auraBeat = nil
+            return
+        }
+        // The single power-ups each have their own look now (Dec 2026); the
+        // rainbow trail is the disco ball's, and a faint shimmer invisibility's.
+        if perk != .overdrive, perk != .ultimate, perk != .invisibility {
+            perkLife(rig, perk: perk)
+            return
+        }
+        let interval = 0.14
+        let beat = Int(actor.perkRemaining / interval)
+        guard rig.auraBeat != beat else { return }
+        rig.auraBeat = beat
+
+        let step = -beat
+        let pair = RenderPalette.colours(for: perk, at: step)
+        let colour = Toon.col(step % 2 == 0 ? pair.bright : pair.deep)
+        let faint = perk == .invisibility
+        let angle = Double(step) * 2.39996
+        let height = 0.25 + 1.1 * (Double(step) * 0.618).truncatingRemainder(dividingBy: 1).magnitude
+        let size = Float.random(in: 0.06...0.09) * (faint ? 0.65 : 1)
+        let glint = sparkle(colour, size: size)
+        let feet = rig.holder.position
+        glint.position = SCNVector3(feet.x + Float(cos(angle) * 0.42), Float(height), feet.z + Float(sin(angle) * 0.42))
+        content.addChildNode(glint)
+        let peak: Float = faint ? 0.6 : 1
+        animate(glint, life: 0.45) { node, t in
+            let k = Float(sin(t * .pi)) * peak
+            node.scale = SCNVector3(max(0.001, k), max(0.001, k), max(0.001, k))
+            node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(1.5 * t))
+        }
+    }
+
+    // MARK: Power-ups, each its own (Dec 2026: "doesnt need to look like the 2d game")
+
+    private static var glassCache: [String: SCNMaterial] = [:]
+
+    /// See-through, unlit, in one colour - bubbles and after-images.
+    private static func glass(_ colour: UIColor) -> SCNMaterial {
+        let key = "\(colour)"
+        if let made = glassCache[key] { return made }
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = colour
+        m.blendMode = .alpha
+        m.writesToDepthBuffer = false
+        glassCache[key] = m
+        return m
+    }
+
+    /// Resistance: a bubble of orange round the figure.
+    private func shieldBubble(_ rig: ActorRig) -> SCNNode {
+        let sphere = SCNSphere(radius: 0.62)
+        sphere.segmentCount = 32
+        sphere.materials = [Stage3D.glass(RenderPalette.colours(for: .resistance, at: 0).bright)]
+        let bubble = SCNNode(geometry: sphere)
+        bubble.position = SCNVector3(0, 0.72, 0)
+        bubble.opacity = 0.25
+        bubble.castsShadow = false
+        bubble.renderingOrder = 60
+        rig.lift.addChildNode(bubble)
+        appear(bubble)
+        return bubble
+    }
+
+    /// A see-through copy of the figure where it is now, fading - speed's trail.
+    private func afterimage(_ rig: ActorRig, colour: UIColor) {
+        let ghost = SCNNode()
+        for case let part? in [rig.body, rig.helmet] {
+            guard let geometry = part.geometry, let copy = geometry.copy() as? SCNGeometry else { continue }
+            copy.materials = Array(repeating: Stage3D.glass(colour), count: max(1, geometry.elementCount))
+            let piece = SCNNode(geometry: copy)
+            piece.castsShadow = false
+            ghost.addChildNode(piece)
+        }
+        ghost.simdTransform = rig.figure.simdWorldTransform
+        ghost.renderingOrder = 55
+        effects.addChildNode(ghost)
+        animate(ghost, life: 0.3) { node, t in
+            node.opacity = CGFloat(0.5 * (1 - t))
+        }
+    }
+
+    /// What a single power-up does to the figure while it runs.
+    private func perkLife(_ rig: ActorRig, perk: Perk) {
+        let pair = RenderPalette.colours(for: perk, at: 0)
+        let bright = Toon.col(pair.bright), deep = Toon.col(pair.deep)
+        let feet = rig.holder.position
+        let moving = rig.stillness < 0.6
+        perkParticles(rig, perk: perk, bright: bright, deep: deep)
+
+        switch perk {
+        case .strength:
+            // Its arrows rising round you (perkParticles), nothing on the floor.
+            break
+
+        case .speed:
+            // After-images strung out behind you, and puffs kicked up at your heels.
+            guard moving else { return }
+            if time - rig.perkTick >= 0.05 {
+                rig.perkTick = time
+                afterimage(rig, colour: pair.bright.withAlphaComponent(1))
+                let puff = ToonModels.puff(Col(0.85, 0.93, 1))
+                puff.position = SCNVector3(feet.x + Float.random(in: -0.15...0.15), 0.06, feet.z + Float.random(in: -0.15...0.15))
+                effects.addChildNode(puff)
+                animate(puff, life: 0.35) { node, t in
+                    let k = Float(0.6 + 1.4 * Stage3D.cubicOut(t))
+                    node.scale = SCNVector3(k, k * 0.6, k)
+                    node.opacity = CGFloat(0.7 * (1 - t))
+                }
+            }
+
+        case .regeneration:
+            // Its pluses rising round you (perkParticles), nothing on the floor.
+            break
+
+        case .resistance:
+            // The bubble breathes, and flares when something hits it.
+            guard let bubble = rig.perkFX else { return }
+            let hit = time < rig.darkUntil + 0.1
+            let breathe = 0.22 + 0.05 * sin(time * 3)
+            bubble.opacity = CGFloat(hit ? 0.6 : breathe)
+            let k = Float(hit ? 1.1 : 1 + 0.02 * sin(time * 3))
+            bubble.scale = SCNVector3(k, k, k)
+            if time - rig.perkTick >= 0.18 {
+                rig.perkTick = time
+                let a = Double.random(in: 0..<(2 * .pi)), up = Double.random(in: -0.6...0.9)
+                let glint = sparkle(Bool.random() ? bright : deep, size: 0.06)
+                glint.position = SCNVector3(Float(cos(a) * 0.62 * cos(up)), Float(0.72 + 0.62 * sin(up)), Float(sin(a) * 0.62 * cos(up)))
+                rig.lift.addChildNode(glint)
+                animate(glint, life: 0.4) { node, t in
+                    let s = Float(max(0.001, sin(t * .pi)))
+                    node.scale = SCNVector3(s, s, s)
+                }
+            }
+
+        default:
+            break
+        }
+    }
+
+    // MARK: Raiding (Dec 2026: "validate the user that they are doing the right thing")
+
+    private enum RaidArt {
+        static let arcadeBlue = Toon.h("#6AB2FF")
+        static let arcadePink = Toon.h("#FF517B")
+        static let arcadeYellow = Toon.h("#FFC94D")
+        static let chestBody = Toon.h("#A97962")
+        static let chestLid = Toon.h("#B4836A")
+        static let dark = Toon.h("#4A4F5C")
+        static let steel = Toon.h("#9AA3B2")
+        static let pow = Toon.h("#FFD34D")
+        static let amber = Toon.h("#FF9F43")
+        static let gold = Toon.h("#FFC463")
+        static let smoke = Col(0.42, 0.43, 0.48)
+    }
+
+    private enum StruckKind {
+        case arcade(top: Float)
+        case chest
+        case turret
+    }
+
+    /// Holder, then a "knock" node, then the model: a hit rocks the knock
+    /// about the base while pops still scale the holder.
+    private func knockable(_ model: SCNNode, scale: Float = 1) -> SCNNode {
+        let holder = SCNNode()
+        let knock = SCNNode()
+        knock.name = "knock"
+        model.scale = SCNVector3(scale, scale, scale)
+        knock.addChildNode(model)
+        holder.addChildNode(knock)
+        return holder
+    }
+
+    private var arcadeTops: [ArcadeID: Float] = [:]
+    private var ticketSpurt: [ArcadeID: Double] = [:]
+    private var darkProps: [(node: SCNNode, original: SCNGeometry, until: Double)] = []
+    private var darkCopies: [ObjectIdentifier: (original: SCNGeometry, dark: SCNGeometry)] = [:]
+
+    /// A shot landing on a machine, chest or turret: it rocks away from the
+    /// shot and squashes, goes dark for a blink (like a person hit - never
+    /// white), a star pops where the shot struck, glints spray back and chips
+    /// of it are knocked off. Every hit answers.
+    private func struck(_ holder: SCNNode, kind: StruckKind, at: Vec2, colours: [Col]) {
+        guard !holder.isHidden else { return }
+        let centre = holder.position
+        var dx = centre.x - Float(at.x), dz = centre.z + Float(at.y)
+        let length = (dx * dx + dz * dz).squareRoot()
+        if length < 0.001 {
+            dx = 0
+            dz = -1
+        } else {
+            dx /= length
+            dz /= length
+        }
+
+        let tilt: Double, height: Float
+        switch kind {
+        case .arcade(let top):
+            tilt = 0.07
+            height = min(1.2, top * 0.4)
+        case .chest:
+            tilt = 0.16
+            height = 0.35
+        case .turret:
+            tilt = 0.11
+            height = 0.6
+        }
+
+        if let knock = holder.childNode(withName: "knock", recursively: false) {
+            let ax = dz, az = -dx
+            let pushX = dx, pushZ = dz
+            animate(knock, life: 0.45, owned: false) { node, t in
+                guard t < 1 else {
+                    node.rotation = SCNVector4(0, 1, 0, 0)
+                    node.scale = SCNVector3(1, 1, 1)
+                    node.position = SCNVector3(0, 0, 0)
+                    return
+                }
+                let s = t * 0.45
+                let swing = exp(-9 * s) * cos(24 * s)
+                node.rotation = SCNVector4(ax, 0, az, Float(tilt * swing))
+                let squash = exp(-11 * s) * cos(30 * s)
+                let tall = Float(1 - 0.09 * squash), wide = Float(1 + 0.05 * squash)
+                node.scale = SCNVector3(wide, tall, wide)
+                let push = Float(0.05 * exp(-10 * s))
+                node.position = SCNVector3(pushX * push, 0, pushZ * push)
+            }
+            darken(knock)
+        }
+
+        let point = F3(Float(at.x), height, -Float(at.y))
+        let back = atan2(Double(-dz), Double(-dx))
+        impact(point, back: back, colours: colours)
+        if case .chest = kind {
+            // A glint of what is inside.
+            glints(from: F3(centre.x, 0.5, centre.z), count: 2, colours: [Toon.col(RenderPalette.treasure), RaidArt.gold])
+        }
+    }
+
+    /// The model under a knock node in darkened materials for a moment.
+    private func darken(_ knock: SCNNode, for seconds: Double = 0.1) {
+        let until = time + seconds
+        knock.enumerateHierarchy { node, _ in
+            guard node.name != "outline", let geometry = node.geometry else { return }
+            if let index = self.darkProps.firstIndex(where: { $0.node === node }) {
+                self.darkProps[index].until = until
+                return
+            }
+            let key = ObjectIdentifier(geometry)
+            let dark: SCNGeometry
+            if let made = self.darkCopies[key] {
+                dark = made.dark
+            } else {
+                guard let copy = geometry.copy() as? SCNGeometry else { return }
+                copy.materials = geometry.materials.map { ToonMaterials.darkened($0) }
+                self.darkCopies[key] = (original: geometry, dark: copy)
+                dark = copy
+            }
+            self.darkProps.append((node: node, original: geometry, until: until))
+            node.geometry = dark
+        }
+    }
+
+    /// Where a shot struck: a star popping, glints sprayed back the way the
+    /// shot came, and chips knocked off.
+    private func impact(_ point: F3, back: Double, colours: [Col]) {
+        let star = sparkle(RaidArt.pow, size: 0.32)
+        star.position = SCNVector3(point.x, point.y, point.z)
+        effects.addChildNode(star)
+        let turn = Float.random(in: 0..<1.2)
+        animate(star, life: 0.2) { node, t in
+            let k = t < 0.3 ? Stage3D.backOut(t / 0.3) : 1 - Stage3D.cubicIn((t - 0.3) / 0.7)
+            let size = Float(max(0.001, k))
+            node.scale = SCNVector3(size, size, size)
+            node.childNodes.first?.eulerAngles = SCNVector3(0, 0, turn + Float(t))
+        }
+
+        for index in 0..<5 {
+            let glint = sparkle(index % 2 == 0 ? RaidArt.pow : RaidArt.amber, size: Float.random(in: 0.06...0.09))
+            glint.position = SCNVector3(point.x, point.y, point.z)
+            effects.addChildNode(glint)
+            let angle = back + Double.random(in: -1.0...1.0)
+            let out = Double.random(in: 0.45...0.85)
+            let up = Double.random(in: 0.1...0.7)
+            animate(glint, life: 0.3) { node, t in
+                let e = Stage3D.cubicOut(t)
+                node.position = SCNVector3(point.x + Float(cos(angle) * out * e), point.y + Float(up * e),
+                                           point.z + Float(sin(angle) * out * e))
+                let k = Float(max(0.001, 1 - t))
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+        chips(from: point, around: back, spread: 1.1, count: 4, colours: colours, speed: 1.2...2.2, size: 0.06...0.09)
+    }
+
+    /// Little blocks of something thrown off it, tumbling down, settling and
+    /// fading.
+    private func chips(from point: F3, around: Double?, spread: Double, count: Int, colours: [Col],
+                       speed: ClosedRange<Double>, size: ClosedRange<Float>) {
+        guard !colours.isEmpty else { return }
+        let gravity = 7.0
+        for index in 0..<count {
+            let chip = ToonModels.chip(colours[index % colours.count])
+            let k = Float.random(in: size)
+            chip.scale = SCNVector3(k, k, k)
+            chip.position = SCNVector3(point.x, point.y, point.z)
+            effects.addChildNode(chip)
+            let angle = (around ?? Double.random(in: 0..<(2 * .pi))) + Double.random(in: -spread...spread)
+            let fast = Double.random(in: speed)
+            let vy = Double.random(in: 1.4...2.8)
+            let rise = Double(point.y) - 0.03
+            let lands = (vy + (vy * vy + 2 * gravity * rise).squareRoot()) / gravity
+            let spin = SCNVector3(Float.random(in: -16...16), Float.random(in: -12...12), Float.random(in: -16...16))
+            let life = 0.75
+            animate(chip, life: life) { node, t in
+                let s = t * life
+                let y = max(0.03, Double(point.y) + vy * s - 0.5 * gravity * s * s)
+                let travel = fast * (1 - exp(-2.5 * min(s, lands))) / 2.5
+                node.position = SCNVector3(point.x + Float(cos(angle) * travel), Float(y),
+                                           point.z + Float(sin(angle) * travel))
+                let turn = Float(min(s, lands))
+                node.eulerAngles = SCNVector3(spin.x * turn, spin.y * turn, spin.z * turn)
+                let fade = Float(t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3)
+                let size = max(0.001, k * fade)
+                node.scale = SCNVector3(size, size, size)
+            }
+        }
+    }
+
+    /// Sparkles rising out of something.
+    private func glints(from point: F3, count: Int, colours: [Col]) {
+        for index in 0..<count {
+            let glint = sparkle(colours[index % colours.count], size: Float.random(in: 0.06...0.09))
+            let x = point.x + Float.random(in: -0.25...0.25), z = point.z + Float.random(in: -0.15...0.15)
+            glint.position = SCNVector3(x, point.y, z)
+            effects.addChildNode(glint)
+            let up = Float.random(in: 0.5...0.9)
+            animate(glint, life: 0.55) { node, t in
+                node.position = SCNVector3(x, point.y + up * Float(Stage3D.cubicOut(t)), z)
+                let k = Float(max(0.001, sin(t * .pi)))
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+    }
+
+    /// Tickets knocked out of a machine - the money that is in there, which is
+    /// the reason to be shooting it. Just for show; they vanish as they land.
+    private func tickets(from point: F3, count: Int, wide: Bool) {
+        for _ in 0..<count {
+            let holder = SCNNode()
+            holder.castsShadow = false
+            let ticket = ToonModels.ticketNode()
+            ticket.scale = SCNVector3(0.34, 0.34, 0.34)
+            holder.addChildNode(ticket)
+            holder.position = SCNVector3(point.x, point.y, point.z)
+            effects.addChildNode(holder)
+            let angle = Double.random(in: 0..<(2 * .pi))
+            let out = wide ? Double.random(in: 1.0...2.0) : Double.random(in: 0.5...1.0)
+            let vy = wide ? Double.random(in: 3.5...5.0) : Double.random(in: 2.5...3.5)
+            let gravity = 9.0
+            let rise = Double(point.y) - 0.05
+            let lands = (vy + (vy * vy + 2 * gravity * rise).squareRoot()) / gravity
+            let life = lands + 0.25
+            let flip = Float.random(in: 6...10), yaw = Float.random(in: -4...4)
+            animate(holder, life: life) { node, t in
+                let s = t * life
+                let air = min(s, lands)
+                let y = max(0.05, Double(point.y) + vy * air - 0.5 * gravity * air * air)
+                let along = out * air / lands
+                node.position = SCNVector3(point.x + Float(cos(angle) * along), Float(y),
+                                           point.z + Float(sin(angle) * along))
+                node.eulerAngles = SCNVector3(flip * Float(air), yaw * Float(air), 0)
+                let grow = Float(min(1, Stage3D.backOut(min(1, s / 0.15))))
+                let gone = s < lands ? Float(1) : Float(max(0, 1 - (s - lands) / 0.25))
+                let k = max(0.001, grow * gone)
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+    }
+
+    /// Something shot to bits: the camera jolts, a big star, smoke, chips
+    /// everywhere - and the tickets from a machine or the glitter from a chest.
+    private func smash(_ at: Vec2, colours: [Col], height: Float, tickets count: Int, gold: Bool) {
+        guard inView(at, pad: 2) else { return }
+        quake(at: at, strength: 0.09)
+        let point = F3(Float(at.x), height, -Float(at.y))
+
+        let star = sparkle(RaidArt.pow, size: 0.7)
+        star.position = SCNVector3(point.x, point.y, point.z)
+        effects.addChildNode(star)
+        animate(star, life: 0.3) { node, t in
+            let k = t < 0.3 ? Stage3D.backOut(t / 0.3) : 1 - Stage3D.cubicIn((t - 0.3) / 0.7)
+            let size = Float(max(0.001, k))
+            node.scale = SCNVector3(size, size, size)
+            node.childNodes.first?.eulerAngles = SCNVector3(0, 0, Float(1.5 * t))
+        }
+
+        for index in 0..<6 {
+            let puff = ToonModels.puff(RaidArt.smoke)
+            let angle = Double(index) / 6 * 2 * .pi
+            puff.position = SCNVector3(point.x, point.y * 0.6, point.z)
+            effects.addChildNode(puff)
+            let base = point
+            animate(puff, delay: 0.04, life: 0.7) { node, t in
+                let e = Stage3D.cubicOut(t)
+                node.position = SCNVector3(base.x + Float(cos(angle) * 0.7 * e), base.y * 0.6 + Float(0.6 * e),
+                                           base.z + Float(sin(angle) * 0.7 * e))
+                let k = max(0.001, Float(1.5 + 1.5 * e) * Float(t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8))
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+
+        chips(from: point, around: nil, spread: 0, count: 16, colours: colours, speed: 1.6...3.4, size: 0.08...0.15)
+        if count > 0 { tickets(from: point, count: count, wide: true) }
+        if gold {
+            glints(from: F3(point.x, 0.3, point.z), count: 10,
+                   colours: [Toon.col(RenderPalette.treasure), RaidArt.gold, RaidArt.pow])
+        }
+    }
+
+    /// Grey smoke curling off something nearly broken.
+    private func smoke(_ centre: Vec2, height: Float) {
+        let puff = ToonModels.puff(RaidArt.smoke)
+        let x = Float(centre.x) + Float.random(in: -0.15...0.15), z = -Float(centre.y) + Float.random(in: -0.1...0.1)
+        puff.position = SCNVector3(x, height, z)
+        effects.addChildNode(puff)
+        animate(puff, life: 0.9) { node, t in
+            node.position = SCNVector3(x + Float(0.15 * t), height + Float(0.8 * Stage3D.cubicOut(t)), z)
+            let k = max(0.001, Float(0.8 + 1.4 * t) * Float(t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8))
+            node.scale = SCNVector3(k, k, k)
+        }
+    }
+
+    // MARK: Damage bars over furniture
+
+    private enum PropKey: Hashable {
+        case arcade(ArcadeID)
+        case chest(ChestID)
+        case turret(TurretID)
+    }
+
+    private final class PropBar {
+        let node: SKNode
+        let fill: SKShapeNode
+        let full: CGFloat
+        var share: Double = 2
+        var bumpAt: Double = -9
+        var smokeAt: Double = 0
+        init(full: CGFloat, colour: SKColor) {
+            let made = BarArt.make(full: full, colour: colour)
+            node = made.node
+            fill = made.fill
+            self.full = full
+        }
+    }
+
+    private struct BarWant {
+        let key: PropKey
+        let share: Double
+        let centre: Vec2
+        let top: Float
+        let width: Double
+        let colour: SKColor
+        let holder: SCNNode
+    }
+
+    private var propBars: [PropKey: PropBar] = [:]
+
+    /// The 2D game's bar over a machine, chest or turret somebody is
+    /// shooting, in 3D: only once it is damaged, in the owner's colour. It
+    /// jumps with every hit, and smoke curls off anything nearly broken -
+    /// you can see it working.
+    private func syncPropBars(_ world: World, scene sk: SKScene, parent: SKNode) {
+        var wants: [BarWant] = []
+        for (id, machine) in world.arcades {
+            guard let owner = machine.owner, let node = arcades[id] else { continue }
+            let share = Double(machine.health) / Double(max(1, machine.kind.health))
+            guard share < 1 else { continue }
+            wants.append(BarWant(key: .arcade(id), share: share, centre: machine.centre,
+                                 top: (arcadeTops[id] ?? 2.4) + 0.3, width: 1.4,
+                                 colour: RenderPalette.colour(for: owner), holder: node))
+        }
+        for (id, chest) in world.chests {
+            guard let node = chests[id] else { continue }
+            let share = Double(chest.health) / Double(max(1, GameConfig.Chest.health))
+            guard share < 1 else { continue }
+            wants.append(BarWant(key: .chest(id), share: share, centre: chest.position,
+                                 top: rimmed == id ? 1.5 : 0.95, width: 0.8,
+                                 colour: RenderPalette.colour(for: chest.owner), holder: node))
+        }
+        for (id, turret) in world.turrets {
+            guard let rig = turrets[id] else { continue }
+            let share = Double(turret.health) / Double(max(1, turret.maxHealth))
+            guard share < 1 else { continue }
+            wants.append(BarWant(key: .turret(id), share: share, centre: turret.centre,
+                                 top: 1.45, width: 1.0,
+                                 colour: RenderPalette.colour(for: turret.owner), holder: rig.holder))
+        }
+
+        let tile = GridGeometry.length(ofTiles: 1)
+        var live = Set<PropKey>()
+        for want in wants {
+            live.insert(want.key)
+            let bar: PropBar
+            if let made = propBars[want.key] {
+                bar = made
+            } else {
+                bar = PropBar(full: tile * CGFloat(want.width), colour: want.colour)
+                overlay.addChild(bar.node)
+                propBars[want.key] = bar
+            }
+            if abs(want.share - bar.share) > 0.0005 {
+                if want.share < bar.share { bar.bumpAt = time }
+                bar.share = want.share
+                let filled = max(BarArt.height, bar.full * CGFloat(max(0, min(1, want.share))))
+                bar.fill.path = BarArt.path(full: bar.full, filled: filled)
+            }
+            if want.share < 0.35, !want.holder.isHidden, time - bar.smokeAt > 0.3 {
+                bar.smokeAt = time
+                smoke(want.centre, height: max(0.4, want.top - 0.5))
+            }
+
+            let x = Float(want.centre.x), z = -Float(want.centre.y)
+            guard !want.holder.isHidden,
+                  let head = project(F3(x, want.top, z)),
+                  let side = project(F3(x + 1, want.top, z)) else {
+                bar.node.isHidden = true
+                continue
+            }
+            bar.node.isHidden = false
+            let perTile = CGFloat(hypot(side.x - head.x, side.y - head.y))
+            let since = time - bar.bumpAt
+            let bump = since < 0.2 ? 1 + 0.2 * (1 - since / 0.2) : 1
+            bar.node.setScale(perTile / tile * CGFloat(bump))
+            bar.node.position = parent.convert(sk.convertPoint(fromView: CGPoint(x: CGFloat(head.x), y: CGFloat(head.y))),
+                                               from: sk)
+        }
+        for (key, bar) in propBars where !live.contains(key) {
+            bar.node.removeFromParent()
+            propBars[key] = nil
+        }
+    }
+
+    /// Healing-style (Dec 2026: "more particles around the player, similar to
+    /// the healing animation"): the power-up's sign - and now and then a glint
+    /// of its colours - popping up round the figure, rising, swaying and
+    /// fading, on and on while it runs. They ride along with the figure, the
+    /// way the pluses of a heal do.
+    private func perkParticles(_ rig: ActorRig, perk: Perk, bright: Col, deep: Col) {
+        let step = Int(time / 0.09)
+        guard step != rig.perkPulse else { return }
+        rig.perkPulse = step
+
+        let holder: SCNNode
+        if step % 3 != 2, let icon = ToonModels.perkIcon(perk) {
+            holder = SCNNode()
+            holder.constraints = [SCNBillboardConstraint()]
+            holder.castsShadow = false
+            let size = Float(0.13 + 0.035 * Double(step % 3))
+            icon.scale = SCNVector3(size, size, size)
+            holder.addChildNode(icon)
+        } else {
+            holder = sparkle(step % 2 == 0 ? bright : deep, size: Float(0.06 + 0.02 * Double(step % 2)))
+        }
+        let angle = Double(step) * 2.39996
+        let r = 0.4 + 0.08 * Double(step % 3)
+        let x = Float(cos(angle) * r), z = Float(sin(angle) * r)
+        let base = Float(0.2 + 0.6 * (Double(step) * 0.618).truncatingRemainder(dividingBy: 1))
+        let rise = 0.7 + 0.4 * Double(step % 2)
+        let swayPhase = Double(step % 7) * 1.7
+        holder.position = SCNVector3(x, base, z)
+        rig.holder.addChildNode(holder)
+        animate(holder, life: 0.85) { node, t in
+            let up = Float(rise * Stage3D.cubicOut(t))
+            let sway = Float(0.06 * sin(t * 7 + swayPhase))
+            node.position = SCNVector3(x + sway, base + up, z)
+            let pop = Float(min(1, Stage3D.backOut(min(1, t / 0.3))))
+            let fade = Float(t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4)
+            let k = max(0.001, pop * fade)
+            node.scale = SCNVector3(k, k, k)
+        }
+    }
+
+    /// The disco ball's show (Dec 2026: no floor lights - the ball is the star).
+    private func discoShow(_ rig: ActorRig, ball: SCNNode, ballY: Float, beat: Int, perk: Perk) {
+        // Mirrors catching the light all over the ball.
+        if time - rig.perkTick >= 0.05 {
+            rig.perkTick = time
+            let a = Double.random(in: 0..<(2 * .pi)), up = Double.random(in: -1.2...1.2)
+            let flash = sparkle(Bool.random() ? IC4.white : Toon.col(RenderPalette.hue(at: Int.random(in: 0..<12))),
+                                size: Float.random(in: 0.06...0.1))
+            let r = 0.27
+            flash.position = SCNVector3(Float(cos(a) * cos(up) * r), Float(sin(up) * r), Float(sin(a) * cos(up) * r) + 0.05)
+            ball.addChildNode(flash)
+            animate(flash, life: 0.22) { node, t in
+                let k = Float(max(0.001, sin(t * .pi)))
+                node.scale = SCNVector3(k, k, k)
+            }
+
+            // And a fleck of coloured light thrown off it, drifting out round you.
+            let fleck = sparkle(Toon.col(RenderPalette.hue(at: beat * 2 + Int.random(in: 0..<6))), size: 0.07)
+            let throwAngle = Double.random(in: 0..<(2 * .pi))
+            let from = F3(0, ballY + rig.lift.position.y, 0)
+            fleck.position = SCNVector3(from.x, from.y, from.z)
+            rig.holder.addChildNode(fleck)
+            animate(fleck, life: 0.7) { node, t in
+                let out = Float(1.7 * Stage3D.cubicOut(t))
+                node.position = SCNVector3(Float(cos(throwAngle)) * out, from.y - Float(0.9 * t), Float(sin(throwAngle)) * out)
+                let k = Float(max(0.001, 1 - t))
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+
+        // A ring of colour pulsing out of the ball on every beat.
+        if beat != rig.perkPulse {
+            rig.perkPulse = beat
+            let halo = SCNNode()
+            halo.constraints = [SCNBillboardConstraint()]
+            halo.castsShadow = false
+            let ring = ToonModels.flatRing(Toon.col(RenderPalette.hue(at: beat * 3)))
+            ring.eulerAngles = SCNVector3(Float.pi / 2, 0, 0)
+            halo.addChildNode(ring)
+            halo.position = SCNVector3(0, ballY, 0)
+            rig.lift.addChildNode(halo)
+            let big: Float = perk == .ultimate ? 0.85 : 0.7
+            animate(halo, life: 0.4) { node, t in
+                let k = Float(0.3) + (big - 0.3) * Float(Stage3D.cubicOut(t))
+                node.scale = SCNVector3(k, k, k)
+                node.opacity = CGFloat(0.9 * (1 - t))
+            }
+        }
+    }
+
+    private enum IC4 {
+        static let white = Col(1, 1, 1)
+    }
+
+    /// The disco's lights: turning round, wandering in and out, a beam from
+    /// each up to the ball, and every colour moving on one on each beat.
+    private func shine(_ lights: DiscoLights, ball height: Float) {
+        let count = lights.spots.count
+        let beatNow = Int(time * Stage3D.discoBeat)
+        let recolour = beatNow != lights.lastBeat
+        lights.lastBeat = beatNow
+        let ball = F3(0, height, 0)
+        for index in 0..<count {
+            let a = time * 0.9 + Double(index) * 2 * .pi / Double(count)
+            let r = 1.25 + 0.45 * sin(time * 1.3 + Double(index) * 1.7)
+            let spotAt = F3(Float(cos(a) * r), 0.02, Float(sin(a) * r))
+            let spot = lights.spots[index], beam = lights.beams[index]
+            spot.position = SCNVector3(spotAt.x, spotAt.y, spotAt.z)
+
+            if recolour {
+                let colour = Toon.col(RenderPalette.hue(at: beatNow + index * 2))
+                spot.childNodes.forEach { $0.removeFromParentNode() }
+                let disc = ToonModels.flatDisc(colour)
+                disc.scale = SCNVector3(0.42, 1, 0.42)
+                disc.opacity = 0.6
+                spot.addChildNode(disc)
+                beam.childNodes.forEach { $0.removeFromParentNode() }
+                let ray = ToonModels.column(colour)
+                ray.opacity = 0.55
+                beam.addChildNode(ray)
+            }
+
+            // The beam stands on the spot and leans up to the ball.
+            let up: F3 = ball - spotAt
+            let length = simd_length(up)
+            if length > 0.01 {
+                beam.position = SCNVector3(spotAt.x, spotAt.y, spotAt.z)
+                beam.simdOrientation = simd_quatf(from: F3(0, 1, 0), to: up / length)
+                beam.scale = SCNVector3(0.09, length / 1.2, 0.09)
+            }
+        }
+    }
+
     // MARK: - Effects
 
     func play(_ events: [WorldEvent]) {
@@ -935,9 +3668,10 @@ final class Stage3D {
         for event in events {
             switch event {
             case .blast(let at):
-                burst(at, warm, count: 16, speed: 1.7, lift: 0.5, size: 1.6)
+                confettiBomb(at)
+                _ = warm
             case .fireworks(let at):
-                burst(at, RenderPalette.confetti.map { Toon.col($0) }, count: 26, speed: 2.4, lift: 1.6, size: 1)
+                fireworks(at)
             case .confetti(let at):
                 burst(at, RenderPalette.confetti.map { Toon.col($0) }, count: 16, speed: 1.4, lift: 1, size: 0.8)
             case .kill(_, _, let at, _, _):
@@ -946,10 +3680,44 @@ final class Stage3D {
                 burst(at, [Toon.col(RenderPalette.treasure), IC3.yellow], count: 14, speed: 1.4, lift: 1, size: 0.9)
             case .wallHit(_, let at):
                 burst(at, [Col(0.85, 0.85, 0.8)], count: 3, speed: 0.6, lift: 0.4, size: 0.6, life: 0.35)
-            case .machineHit(let id, _):
-                if let node = arcades[id] { wobble(node) }
-            case .chestHit(let id, _):
-                if let node = chests[id] { wobble(node) }
+            case .perkStarted(let perk, let user):
+                if let rig = actors[user], !rig.holder.isHidden { charge(rig, perk: perk) }
+            case .turretHit(let id, let at):
+                if let rig = turrets[id] {
+                    struck(rig.holder, kind: .turret, at: at, colours: [rig.colour, RaidArt.steel])
+                }
+            case .spiked(let at, _):
+                if let tile = spikes.first(where: { (Stage3D.spikeCentre($0.key) - at).length < 1.5 })?.value {
+                    tile.biteAt = time
+                }
+                burst(at, [Toon.h("#BCC6D2"), Toon.h("#FF5B6E")], count: 8, speed: 1, lift: 0.6, size: 0.7)
+            case .machineHit(let id, let at):
+                if let node = arcades[id] {
+                    struck(node, kind: .arcade(top: arcadeTops[id] ?? 2.4), at: at,
+                           colours: [RaidArt.arcadeBlue, RaidArt.arcadePink, RaidArt.arcadeYellow])
+                    if time - (ticketSpurt[id] ?? -9) > 0.28 {
+                        ticketSpurt[id] = time
+                        let p = node.position
+                        tickets(from: F3(p.x, (arcadeTops[id] ?? 2.4) * 0.45, p.z), count: 2, wide: false)
+                    }
+                }
+            case .machineDestroyed(let id, let at):
+                smash(at, colours: [RaidArt.arcadeBlue, RaidArt.arcadePink, RaidArt.arcadeYellow, RaidArt.dark],
+                      height: (arcadeTops[id] ?? 2.4) * 0.5, tickets: 7, gold: false)
+                arcadeTops[id] = nil
+                ticketSpurt[id] = nil
+            case .chestHit(let id, let at):
+                if let node = chests[id] {
+                    struck(node, kind: .chest, at: at, colours: [RaidArt.chestBody, RaidArt.chestLid, RaidArt.dark])
+                }
+            case .flagCaptured(let team, let taker):
+                if let rig = flags[team] {
+                    flags[team] = nil
+                    stolen(rig, by: taker)
+                }
+            case .chestCracked(let at, _):
+                smash(at, colours: [RaidArt.chestBody, RaidArt.chestLid, RaidArt.dark],
+                      height: 0.35, tickets: 0, gold: true)
             default:
                 break
             }
@@ -1003,6 +3771,15 @@ final class Stage3D {
         }
         puffs = livePuffs
 
+        if !darkProps.isEmpty {
+            let now = time
+            darkProps.removeAll { entry in
+                guard now >= entry.until else { return false }
+                entry.node.geometry = entry.original
+                return true
+            }
+        }
+
         var liveWobbles: [(node: SCNNode, age: Double)] = []
         for var w in wobbles {
             w.age += dt
@@ -1029,5 +3806,60 @@ final class Stage3D {
             if t < 1 { liveFalls.append(f) }
         }
         falls = liveFalls
+
+        var liveFX: [FX] = []
+        for var f in fx {
+            f.age += dt
+            if f.age < f.delay {
+                liveFX.append(f)
+                continue
+            }
+            if f.owned { f.node.isHidden = false }
+            let t = min(1, (f.age - f.delay) / f.life)
+            f.step(f.node, t)
+            if t < 1 {
+                liveFX.append(f)
+            } else if f.owned {
+                f.node.removeFromParentNode()
+            }
+        }
+        fx = liveFX
+
+        var livePops: [Pop] = []
+        for var pop in pops {
+            pop.age += dt
+            switch pop.kind {
+            case .grow:
+                let t = min(1, pop.age / Stage3D.growTime)
+                let k = Float(max(0.001, Stage3D.backOut(t)))
+                pop.node.scale = SCNVector3(k, k, k)
+                if t < 1 { livePops.append(pop) }
+            case .rise:
+                // Up out of the ground with a little overshoot and a squash.
+                let t = min(1, pop.age / Stage3D.riseTime)
+                let y = Float(max(0.001, Stage3D.backOut(t)))
+                let side = Float(1 + 0.08 * sin(t * .pi) * (1 - t))
+                pop.node.scale = SCNVector3(side, y, side)
+                if t < 1 { livePops.append(pop) }
+            case .vanish:
+                let t = min(1, pop.age / Stage3D.vanishTime)
+                let k = Float(max(0.001, 1 - t * t))
+                pop.node.scale = SCNVector3(k, k, k)
+                if t < 1 { livePops.append(pop) } else { pop.node.removeFromParentNode() }
+            case .raise:
+                let t = min(1, pop.age / Stage3D.raiseTime)
+                let eased = 1 - (1 - t) * (1 - t) * (1 - t)
+                pop.node.position.y = Float(0.15 + (1.02 - 0.15) * eased)
+                if t < 1 { livePops.append(pop) }
+            }
+        }
+        pops = livePops
+    }
+
+    /// Ease out with a small overshoot past 1 before settling.
+    private static func backOut(_ t: Double) -> Double {
+        let c1 = 1.70158, c3 = c1 + 1
+        let u = t - 1
+        return 1 + c3 * u * u * u + c1 * u * u
     }
 }

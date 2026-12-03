@@ -7,7 +7,7 @@
 //
 //  A short list - sound, vibration, left-handed controls, tips on or off, and
 //  About. Difficulty went in Dec 2026: your rank sets it now - see Rank.
-//  (Dev mode no longer has a row - see Prefs.devMode.)
+//  Dev mode has a row again (Dec 2026) - take it out before release.
 //  A short page of things people actually change on a phone reads as finished; a
 //  long one reads as a checklist. Each row is its own tap target, the whole width
 //  of the card, because a switch thirty points tall is a small thing to aim at
@@ -61,7 +61,7 @@ final class SettingsSheetContent: MenuSheetContent {
     var onAbout: (() -> Void)?
 
     private enum Row: Int, CaseIterable {
-        case sound, vibration, leftHanded, tips, render3D, about
+        case sound, vibration, leftHanded, tips, render3D, devMode, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -76,6 +76,7 @@ final class SettingsSheetContent: MenuSheetContent {
     private var handToggle: MenuToggleNode?
     private var tipsToggle: MenuToggleNode?
     private var render3DToggle: MenuToggleNode?
+    private var devToggle: MenuToggleNode?
 
 
     func layOut(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
@@ -130,6 +131,13 @@ final class SettingsSheetContent: MenuSheetContent {
                 node.addChild(toggle)
                 render3DToggle = toggle
 
+            case .devMode:
+                addLabels("Dev mode", detail: "Max level, Easy bots, rank untouched", y: centreY)
+                let toggle = MenuToggleNode(isOn: Prefs.devMode)
+                toggle.position = CGPoint(x: width / 2 - MenuToggleNode.trackSize.width / 2 - 4, y: centreY)
+                node.addChild(toggle)
+                devToggle = toggle
+
             case .about:
                 addLabels("About", detail: nil, y: centreY)
                 let chevron = Sheet.chevron()
@@ -173,6 +181,11 @@ final class SettingsSheetContent: MenuSheetContent {
         case .render3D:
             Prefs.render3D.toggle()
             render3DToggle?.set(Prefs.render3D)
+            SoundPlayer.shared.play(.select)
+
+        case .devMode:
+            Prefs.devMode.toggle()
+            devToggle?.set(Prefs.devMode)
             SoundPlayer.shared.play(.select)
 
         case .about:

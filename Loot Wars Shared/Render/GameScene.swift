@@ -667,12 +667,13 @@ final class GameScene: SKScene {
 
         // A fresh map every launch. The seed is logged so any map worth keeping -
         // or worth debugging - can be pinned in GameConfig.Map.fixedSeed.
+        // Collision shapes for this match: the 3D models' in 3D - see Bodies.
+        Bodies.solid = Stage3D.wanted
+
         let seed = GameConfig.Map.fixedSeed ?? UInt64.random(in: UInt64.min...UInt64.max)
         print("Loot Wars map seed: \(seed)")
 
-        // The 3D world (Dec 2026) has no trees yet - see Stage3D.
-        let generated = Stage3D.wanted ? MapFactory.generate(seed: seed).withoutTrees
-                                       : MapFactory.generate(seed: seed)
+        let generated = MapFactory.generate(seed: seed)
         world = World(generated: generated)
 
         // What this match has in it: your level's unlocks, or everything in dev
@@ -816,7 +817,8 @@ final class GameScene: SKScene {
         // the 2D map layer is hidden and the scene is see-through. Everything
         // else - the World, the touches, the HUD - is still this scene's.
         if Stage3D.wanted {
-            Stage3D.shared.begin(map: generated.map, biomes: generated.biomes, claims: generated.claims)
+            Stage3D.shared.begin(map: generated.map, biomes: generated.biomes, claims: generated.claims,
+                                 trees: generated.trees)
             worldLayer.isHidden = true
             backgroundColor = .clear
             cameraController.node.addChild(Stage3D.shared.overlay)
@@ -897,6 +899,7 @@ final class GameScene: SKScene {
     override func willMove(from view: SKView) {
         NotificationCenter.default.removeObserver(self)
         Stage3D.shared.end()
+        Bodies.solid = false
     }
 
     #if os(iOS)
@@ -1334,6 +1337,11 @@ final class GameScene: SKScene {
         // After a stall (breakpoint, app backgrounded) do not try to catch up on
         // every missed tick at once, or the game freezes trying to fast-forward.
         accumulator = min(accumulator, 0.25)
+        // In 3D, never more than two steps in one frame (Dec 2026). A slow
+        // frame used to buy several steps in the next, which made that frame
+        // slower still - a spiral that only pausing broke. Running a touch
+        // slow for a moment is far less noticeable than stuttering.
+        if Stage3D.shared.isActive { accumulator = min(accumulator, GameConfig.fixedTimeStep * 2) }
 
         // The clock is the one thing that stops the simulation, and it stops it
         // HERE rather than inside Core. Whether the world should advance is a
@@ -1588,6 +1596,7 @@ final class GameScene: SKScene {
     /// aimed - see Stage3D. The placement ghost and the build markers are the
     /// 2D ones' decisions, drawn again in 3D.
     private func sync3D() {
+        Stage3D.shared.openChest = chestPanel.openChest
         var ghost: (type: ItemType, origin: GridPoint, valid: Bool)?
         if let type = ghostType, let origin = ghostOrigin, let player = world.localPlayer {
             ghost = (type: type, origin: origin,
@@ -2516,7 +2525,9 @@ final class GameScene: SKScene {
             wanted = .aim
         }
         cornerAction = wanted
-        openButton.isHidden = wanted == .aim
+        // In 3D your chest is tapped instead - it is ringed in white with an
+        // arrow over it (Stage3D.markChest), so there is no button for it.
+        openButton.isHidden = wanted == .aim || Stage3D.shared.isActive
     }
 
     // MARK: - Winning (Nov 2026)
@@ -4487,6 +4498,7 @@ extension GameScene {
         selectedSlot = nil
         chestPanel.open(id)
         chestRenderer.nudge(id)
+        Stage3D.shared.nudgeChest(id)
         SoundPlayer.shared.play(.select)
 
         moveStick.end()
@@ -4508,6 +4520,15 @@ extension GameScene {
         case chest(ChestID)
     }
 
+    /// Where a tap counts as a tap on a thing. In 3D a tap on the thing's top
+    /// or front lands on the ground behind it, so the area reaches further
+    /// back (north) to cover all of it as it stands.
+    private func tapArea(of box: Box) -> Box {
+        guard Stage3D.shared.isActive else { return box.expanded(by: GameScene.tapSlop) }
+        return Box(lower: Vec2(x: box.lower.x - 0.2, y: box.lower.y - 0.2),
+                   upper: Vec2(x: box.upper.x + 0.2, y: box.upper.y + 0.8))
+    }
+
     private func touchable(at pointInWorld: CGPoint) -> Touchable? {
         guard let player = world.localPlayer, player.isAlive else { return nil }
         let touched = GridGeometry.position(for: pointInWorld)
@@ -4516,12 +4537,14 @@ extension GameScene {
         // - it is inside your base and it is yours.
         if let chest = world.reachableChest(for: player),
            chest.owner == player.team,
-           chest.hitbox.expanded(by: GameScene.tapSlop).contains(touched) {
+           tapArea(of: chest.hitbox).contains(touched)
+            || Stage3D.shared.covers(chest.hitbox, height: 1.3, touched: touched) {
             return .chest(chest.id)
         }
 
         if let box = world.reachableLootbox(for: player),
-           box.hitbox.expanded(by: GameScene.tapSlop).contains(touched) {
+           tapArea(of: box.hitbox).contains(touched)
+            || Stage3D.shared.covers(box.hitbox, height: 0.9, touched: touched) {
             return .lootbox
         }
 
@@ -4580,6 +4603,22 @@ extension GameScene {
     }
 
     private func tapMap(at pointInWorld: CGPoint) {
+        // In 3D the chest or crate you are at comes first (Dec 2026: "cant even
+        // tap the chest over the player"): you stand in front of it, so your
+        // figure covers part of it on screen, and that part has to open it too.
+        if Stage3D.shared.isActive {
+            switch touchable(at: pointInWorld) {
+            case .chest(let id):
+                openOwnChest(id)
+                return
+            case .lootbox:
+                queuedCommands.append(.openLootbox)
+                return
+            case nil:
+                break
+            }
+        }
+
         // Your own figure: a tap on it is a little happy emote, not a wall. Asked
         // first, because the tile you stand on would only refuse the wall anyway.
         let me = world.localPlayerID
@@ -4590,6 +4629,13 @@ extension GameScene {
             onFigure = actorRenderer.isFigure(of: me, at: pointInWorld, in: worldLayer)
         }
         if onFigure {
+            // In 3D, with your chest in reach, tapping yourself opens it: the
+            // easiest thing on the screen to hit.
+            if Stage3D.shared.isActive, let player = world.localPlayer, player.isAlive,
+               let chest = world.reachableChest(for: player), chest.owner == player.team {
+                openOwnChest(chest.id)
+                return
+            }
             actorRenderer.cheer(me)
             return
         }
