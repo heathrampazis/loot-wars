@@ -92,6 +92,12 @@ final class HowToPlayStage {
     private var effects = EffectsRenderer()
     private var drawnMapRevision = -1
 
+    // The 3D picture (Dec 2026): the match's own 3D renderer, drawn into this
+    // picture. The 2D renderers still run underneath, hidden, for their effects.
+    private let stage3D = Stage3D()
+    private let camera3D = SKCameraNode()
+    private var pictureFrame = false
+
     // The interface, when a scene asks for it.
     private(set) var hotbar: HotbarNode?
     private(set) var leaderboard: LeaderboardNode?
@@ -124,6 +130,23 @@ final class HowToPlayStage {
         // depths, which start a hundred below zero with the ground.
         stage.content.zPosition = 101
         root.addChild(stage.content)
+
+        // The 3D picture: rendered off screen each frame onto a sprite, its
+        // corners rounded like the 2D ground's. The 2D picture underneath is
+        // hidden; its renderers still run, but only the 3D one is seen.
+        let picture = SKSpriteNode(color: .clear, size: size)
+        stage.stage3D.attach(to: picture, size: size)
+        let crop = SKCropNode()
+        let mask = SKShapeNode(rect: CGRect(x: -size.width / 2, y: -size.height / 2,
+                                            width: size.width, height: size.height),
+                               cornerRadius: 11)
+        mask.fillColor = .white
+        mask.strokeColor = .clear
+        crop.maskNode = mask
+        crop.addChild(picture)
+        crop.zPosition = 102
+        root.addChild(crop)
+        stage.content.alpha = 0
 
         stage.overlay.zPosition = 500
         root.addChild(stage.overlay)
@@ -345,6 +368,10 @@ final class HowToPlayStage {
 
         setup(self)
         cues.sort { $0.at < $1.at }
+        if let world {
+            stage3D.begin(map: world.map, biomes: BiomeMap(width: world.map.width, height: world.map.height),
+                          claims: world.claims, trees: world.trees)
+        }
         draw(dt: 0)
     }
 
@@ -483,7 +510,18 @@ final class HowToPlayStage {
         leaderboard?.update(with: world)
         matchPanel?.update(with: world)
 
-        dispatch(world.takeEvents())
+        let events = world.takeEvents()
+        if let scene = root?.scene, scene.size.height > 0 {
+            camera3D.position = GridGeometry.point(for: centre)
+            camera3D.yScale = CGFloat(view.height) * GridGeometry.length(ofTiles: 1) / scene.size.height
+            stage3D.play(events)
+            stage3D.sync(world: world, dt: dt, scene: scene, camera: camera3D, shake: .zero,
+                         ghost: nil, markers: [])
+            // Thirty pictures a second is plenty for a tutorial, and half the work.
+            pictureFrame.toggle()
+            if pictureFrame || dt == 0 { stage3D.drawPicture() }
+        }
+        dispatch(events)
     }
 
     /// The match's own answers to what just happened, minus the sounds and minus

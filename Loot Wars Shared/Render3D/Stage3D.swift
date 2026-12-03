@@ -20,6 +20,7 @@
 //
 
 import Foundation
+import Metal
 import simd
 import SceneKit
 import SpriteKit
@@ -255,7 +256,17 @@ final class Stage3D {
     }
     private var scenery: [Planted] = []
 
-    private init() {
+    /// How many How to Play pictures are alive - while any are, items are
+    /// pictured in 3D there too (ItemArt).
+    static private(set) var pictures = 0
+    private var isPicture = false
+
+    deinit {
+        if isPicture { Stage3D.pictures -= 1 }
+    }
+
+    /// The game's own is `shared`; How to Play makes one per picture.
+    init() {
         let camera = SCNCamera()
         camera.fieldOfView = Stage3D.lens
         camera.zNear = 0.3
@@ -300,6 +311,38 @@ final class Stage3D {
         scene.rootNode.addChildNode(content)
         scene.rootNode.addChildNode(effects)
         overlay.zPosition = -20
+    }
+
+    /// For a picture inside SpriteKit (How to Play, Dec 2026: "I want the how
+    /// to play tutorials to be in 3D"): rendered off screen and handed to a
+    /// sprite as its texture. (An SK3DNode was tried first: it drew nothing in
+    /// a crop node, upside down out of one, and upset the sprites drawn after
+    /// it.) No name tags there.
+    func attach(to sprite: SKSpriteNode, size: CGSize) {
+        if !isPicture {
+            isPicture = true
+            Stage3D.pictures += 1
+        }
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let renderer = SCNRenderer(device: device, options: nil)
+        renderer.scene = scene
+        renderer.pointOfView = cameraNode
+        renderer.autoenablesDefaultLighting = false
+        pictureRenderer = renderer
+        pictureSprite = sprite
+        viewSize = size
+    }
+
+    private var pictureRenderer: SCNRenderer?
+    private weak var pictureSprite: SKSpriteNode?
+
+    /// Renders the picture and puts it on its sprite.
+    func drawPicture(pixelsPerPoint: CGFloat = 2) {
+        guard let renderer = pictureRenderer, let sprite = pictureSprite, viewSize.width > 0 else { return }
+        let pixels = CGSize(width: viewSize.width * pixelsPerPoint, height: viewSize.height * pixelsPerPoint)
+        let image = renderer.snapshot(atTime: time, with: pixels, antialiasingMode: .multisampling2X)
+        sprite.texture = SKTexture(image: image)
+        sprite.size = viewSize
     }
 
     /// The SceneKit view, made by GameViewController behind the SpriteKit one.
