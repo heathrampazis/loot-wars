@@ -534,7 +534,7 @@ final class ActorRenderer {
     /// Fills a name tag: a team-coloured dot and the name in white, on a dark
     /// pill sized to fit. The dot is the same one the leaderboard uses, so a
     /// name over a head and a row on the board read as the same person.
-    private static func dress(_ tag: SKNode, with name: String, team: TeamID, mine: Bool) {
+    static func dress(_ tag: SKNode, with name: String, team: TeamID, mine: Bool) {
         tag.removeAllChildren()
         guard !name.isEmpty else { return }
 

@@ -61,7 +61,7 @@ final class SettingsSheetContent: MenuSheetContent {
     var onAbout: (() -> Void)?
 
     private enum Row: Int, CaseIterable {
-        case sound, vibration, leftHanded, tips, about
+        case sound, vibration, leftHanded, tips, render3D, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -75,6 +75,7 @@ final class SettingsSheetContent: MenuSheetContent {
     private var vibrationToggle: MenuToggleNode?
     private var handToggle: MenuToggleNode?
     private var tipsToggle: MenuToggleNode?
+    private var render3DToggle: MenuToggleNode?
 
 
     func layOut(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
@@ -122,6 +123,13 @@ final class SettingsSheetContent: MenuSheetContent {
                 node.addChild(toggle)
                 tipsToggle = toggle
 
+            case .render3D:
+                addLabels("3D world", detail: "Beta - from your next match", y: centreY)
+                let toggle = MenuToggleNode(isOn: Prefs.render3D)
+                toggle.position = CGPoint(x: width / 2 - MenuToggleNode.trackSize.width / 2 - 4, y: centreY)
+                node.addChild(toggle)
+                render3DToggle = toggle
+
             case .about:
                 addLabels("About", detail: nil, y: centreY)
                 let chevron = Sheet.chevron()
@@ -160,6 +168,11 @@ final class SettingsSheetContent: MenuSheetContent {
         case .tips:
             Prefs.tipsOn.toggle()
             tipsToggle?.set(Prefs.tipsOn)
+            SoundPlayer.shared.play(.select)
+
+        case .render3D:
+            Prefs.render3D.toggle()
+            render3DToggle?.set(Prefs.render3D)
             SoundPlayer.shared.play(.select)
 
         case .about:

@@ -670,13 +670,17 @@ final class GameScene: SKScene {
         let seed = GameConfig.Map.fixedSeed ?? UInt64.random(in: UInt64.min...UInt64.max)
         print("Loot Wars map seed: \(seed)")
 
-        let generated = MapFactory.generate(seed: seed)
+        // The 3D world (Dec 2026) has no trees yet - see Stage3D.
+        let generated = Stage3D.wanted ? MapFactory.generate(seed: seed).withoutTrees
+                                       : MapFactory.generate(seed: seed)
         world = World(generated: generated)
 
         // What this match has in it: your level's unlocks, or everything in dev
         // mode - see Progress. Before the first step, so nothing is ever rolled
         // or handed out from a fuller set.
         world.unlocks = Progress.matchUnlocks
+        // And in 3D, without what has no 3D model yet - see Stage3D.withheld.
+        if Stage3D.wanted { world.unlocks.withheld = Stage3D.withheld }
         world.duration = Progress.matchLength
         // Your rank's difficulty (Dec 2026) - see Rank. From here the match
         // counts for your rank: walk out and it is last place.
@@ -808,6 +812,16 @@ final class GameScene: SKScene {
         addChild(cameraController.node)
         cameraController.node.addChild(hud)
 
+        // The 3D world (Dec 2026): SceneKit draws the map behind this view, so
+        // the 2D map layer is hidden and the scene is see-through. Everything
+        // else - the World, the touches, the HUD - is still this scene's.
+        if Stage3D.wanted {
+            Stage3D.shared.begin(map: generated.map, biomes: generated.biomes, claims: generated.claims)
+            worldLayer.isHidden = true
+            backgroundColor = .clear
+            cameraController.node.addChild(Stage3D.shared.overlay)
+        }
+
         let cover = SKSpriteNode(color: .black, size: CGSize(width: 6000, height: 6000))
         cover.zPosition = 10_000
         cameraController.node.addChild(cover)
@@ -882,6 +896,7 @@ final class GameScene: SKScene {
 
     override func willMove(from view: SKView) {
         NotificationCenter.default.removeObserver(self)
+        Stage3D.shared.end()
     }
 
     #if os(iOS)
@@ -1450,6 +1465,8 @@ final class GameScene: SKScene {
     }
 
     private func refreshGlass() {
+        // Nothing to frost in 3D: the map is not in this scene - see Stage3D.
+        guard !Stage3D.shared.isActive else { return }
         // Everywhere, or just behind the shop while it is open.
         // And round the edges of the win replay, its dream border, and behind
         // the results (Nov 2026).
@@ -1558,11 +1575,36 @@ final class GameScene: SKScene {
         let events = world.takeEvents()
         replayRecorder.attach(events)
         knockedOutNow.removeAll()
+        Stage3D.shared.play(events)
         dispatch(events, in: world)
         aimCamera(in: world)
+        if Stage3D.shared.isActive { sync3D() }
         updateDownEdge()
         placeKillFeed()
         watchGear()
+    }
+
+    /// The 3D world (Dec 2026), brought up to date after the camera has been
+    /// aimed - see Stage3D. The placement ghost and the build markers are the
+    /// 2D ones' decisions, drawn again in 3D.
+    private func sync3D() {
+        var ghost: (type: ItemType, origin: GridPoint, valid: Bool)?
+        if let type = ghostType, let origin = ghostOrigin, let player = world.localPlayer {
+            ghost = (type: type, origin: origin,
+                     valid: PlacementSystem.canPlace(type, at: origin, by: player, in: world))
+        }
+        Stage3D.shared.sync(world: world, dt: frameDelta, scene: self, camera: cameraController.node,
+                            shake: worldLayer.position, ghost: ghost, markers: blueprint.markers)
+    }
+
+    /// A point on the map layer as a point in the HUD - through the 3D camera
+    /// when the map is 3D, `lift` tiles off the ground.
+    private func hudPoint(fromMap point: CGPoint, lift: Double = 0) -> CGPoint {
+        if Stage3D.shared.isActive,
+           let onView = Stage3D.shared.viewPoint(of: GridGeometry.position(for: point), height: lift) {
+            return hud.convert(convertPoint(fromView: onView), from: self)
+        }
+        return hud.convert(point, from: worldLayer)
     }
 
     /// A short, hard screen shake for fireworks (Nov 2026), stronger the
@@ -1662,7 +1704,7 @@ final class GameScene: SKScene {
         let icon = SKSpriteNode(texture: texture, size: ItemArt.size(of: texture, fittingInto: 30))
         icon.zPosition = 1040
         let from = lying ?? GridGeometry.point(for: player.position + Vec2(x: 0, y: 0.3))
-        let start = hud.convert(from, from: worldLayer)
+        let start = hudPoint(fromMap: from, lift: 0.3)
         let end = hud.convert(hotbar.slotCentre(index), from: hotbar)
         icon.position = start
         hud.addChild(icon)
@@ -1711,8 +1753,7 @@ final class GameScene: SKScene {
 
         let icon = flight.icon
         icon.removeAllActions()
-        let body = hud.convert(GridGeometry.point(for: player.position + Vec2(x: 0, y: 0.25)),
-                               from: worldLayer)
+        let body = hudPoint(fromMap: GridGeometry.point(for: player.position + Vec2(x: 0, y: 0.25)), lift: 0.6)
         icon.run(.sequence([
             .group([Motion.eased(.move(to: body, duration: 0.14), Motion.cubicOut),
                     Motion.eased(.scale(to: 1.3, duration: 0.14), Motion.cubicOut)]),
@@ -3538,13 +3579,15 @@ final class GameScene: SKScene {
     /// Input becomes a Command. Later, AI brains and network packets produce their
     /// Commands exactly the same way, and the world cannot tell them apart.
     private func gatherCommands() -> [ActorID: [Command]] {
-        var commands: [Command] = [.move(moveStick.direction)]
+        // In 3D the sticks mean the direction on screen - see Stage3D.groundDirection.
+        let stage = Stage3D.shared
+        var commands: [Command] = [.move(stage.groundDirection(moveStick.direction))]
 
         // Any deflection of the aim stick is both an aim and a trigger pull.
         // WeaponSystem owns the fire rate, so holding it over cannot shoot faster
         // than the blaster allows.
         if aimStick.direction.length > 0.01 {
-            commands.append(.shoot(aimStick.direction))
+            commands.append(.shoot(stage.groundDirection(aimStick.direction)))
         }
         commands.append(contentsOf: queuedCommands)
         queuedCommands.removeAll()
@@ -3794,7 +3837,7 @@ extension GameScene {
             if placingType != nil {
                 if placingTouch == nil {
                     placingTouch = touch
-                    aimPlacement(at: touch.location(in: worldLayer))
+                    aimPlacement(at: mapLocation(of: touch))
                 }
                 continue
             }
@@ -3823,7 +3866,7 @@ extension GameScene {
         }
 
         if let active = placingTouch, touches.contains(active) {
-            aimPlacement(at: active.location(in: worldLayer))
+            aimPlacement(at: mapLocation(of: active))
         }
 
         // A finger that wanders was neither a tap nor a hold. On the map it is now
@@ -3841,7 +3884,7 @@ extension GameScene {
         // Beginning a run and then waiting for the next touch event to lay anything
         // reads as the wall lagging a tile behind the finger.
         if let active = paintTouch, touches.contains(active) {
-            paint(at: active.location(in: worldLayer))
+            paint(at: mapLocation(of: active))
         }
     }
 
@@ -3873,7 +3916,7 @@ extension GameScene {
         if !press.fired {
             switch press.target {
             case .map:
-                tapMap(at: press.touch.location(in: worldLayer))
+                tapMap(at: mapLocation(of: press.touch))
             case .hotbar(let slot):
                 tapHotbar(slot)
             }
@@ -3914,7 +3957,7 @@ extension GameScene {
 
         pending = PendingPress(touch: touch,
                                screenOrigin: touch.location(in: cameraController.node),
-                               worldOrigin: touch.location(in: worldLayer),
+                               worldOrigin: mapLocation(of: touch),
                                // UITouch timestamps share the frame clock's base,
                                // so this is directly comparable in resolveHold.
                                beganAt: touch.timestamp,
@@ -3928,7 +3971,7 @@ extension GameScene {
                              price: GameScene.holdSells ? price : nil)
         }
 
-        if case .map = target { beginPrising(at: touch.location(in: worldLayer)) }
+        if case .map = target { beginPrising(at: mapLocation(of: touch)) }
     }
 
     /// Starts a wall working loose under a finger, when that is what the finger is
@@ -4526,11 +4569,27 @@ extension GameScene {
         }
     }
 
+    /// Where a touch is on the map, in the map layer's points: straight off the
+    /// layer in 2D, or where the finger's line of sight meets the ground in 3D.
+    private func mapLocation(of touch: UITouch) -> CGPoint {
+        if Stage3D.shared.isActive, let view,
+           let ground = Stage3D.shared.groundPoint(viewPoint: touch.location(in: view)) {
+            return GridGeometry.point(for: ground)
+        }
+        return touch.location(in: worldLayer)
+    }
+
     private func tapMap(at pointInWorld: CGPoint) {
         // Your own figure: a tap on it is a little happy emote, not a wall. Asked
         // first, because the tile you stand on would only refuse the wall anyway.
         let me = world.localPlayerID
-        if actorRenderer.isFigure(of: me, at: pointInWorld, in: worldLayer) {
+        let onFigure: Bool
+        if Stage3D.shared.isActive, let player = world.localPlayer {
+            onFigure = Stage3D.shared.isFigure(player, at: GridGeometry.position(for: pointInWorld))
+        } else {
+            onFigure = actorRenderer.isFigure(of: me, at: pointInWorld, in: worldLayer)
+        }
+        if onFigure {
             actorRenderer.cheer(me)
             return
         }
