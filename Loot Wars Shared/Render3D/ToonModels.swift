@@ -620,9 +620,11 @@ enum ToonModels {
 
     // MARK: - Ticket (a token on the ground), centred on its origin
 
-    static func ticket(_ g: TG) {
+    static func ticket(_ g: TG, golden: Bool = false) {
         let W: Float = 0.56, H: Float = 0.3, T: Float = 0.07
-        let red = Toon.h("#FF517B"), dot = Toon.h("#C23A5C")
+        // A golden token (Dec 2026) is the same ticket in gold.
+        let red = golden ? Toon.h("#FFC21A") : Toon.h("#FF517B")
+        let dot = golden ? Toon.h("#C98A00") : Toon.h("#C23A5C")
         g.add(Toon.rbox(W - 0.12, H, T, 0.016, 8), Toon.X(), red)
         for sx: Float in [-1, 1] {
             for sy: Float in [-1, 1] {
@@ -1198,7 +1200,8 @@ enum ToonModels {
         case .perk(.ultimate):
             return (cached(key, scale: 0.85) { discoItem(discoMythic, IC.yellow, Toon.h("#3E2C72"), $0) }, 0.85)
         case .perk(let perk):
-            return (cached(key, scale: 0.62) { candy(candyColour(perk), $0) }, 0.62)
+            // A bit bigger than the HTML's 0.62 (Dec 2026: Heath).
+            return (cached(key, scale: 0.76) { candy(candyColour(perk), $0) }, 0.76)
         case .chest:
             return (cached(key, scale: 0.6) { chest($0, scale: 0.6) }, 0.6)
         case .turret:
@@ -1216,8 +1219,8 @@ enum ToonModels {
         }
     }
 
-    static func ticketNode() -> SCNNode {
-        cached("ticket", scale: 1) { ticket($0) }
+    static func ticketNode(golden: Bool = false) -> SCNNode {
+        cached(golden ? "ticket-gold" : "ticket", scale: 1) { ticket($0, golden: golden) }
     }
 
     static func chestNode() -> SCNNode {

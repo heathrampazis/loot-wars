@@ -343,13 +343,15 @@ extension MapFactory {
             // a crate and stand up behind your own wall - the point of the four out
             // here is that they are the best machines on the board and the risky
             // way to earn, and a small one in the open would be neither.
-            let size = ArcadeKind.full
+            // In the 3D world there are no big cabinets: the map's are minis.
+            let size: ArcadeKind = Bodies.solid ? .mini : .full
 
             let col = Int.random(in: 2...(map.width - size.width - 2), using: &rng)
             let row = Int.random(in: 2...(map.height - size.height - 2), using: &rng)
             let stagger = Double.random(in: 0...GameConfig.Arcade.emitInterval, using: &rng)
 
             let candidate = Arcade(id: ArcadeID(placed.count),
+                                   kind: size,
                                    origin: GridPoint(col: col, row: row),
                                    owner: nil,
                                    emitTimer: stagger)

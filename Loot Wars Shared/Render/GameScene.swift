@@ -2837,6 +2837,8 @@ final class GameScene: SKScene {
             switch event {
             case .blast, .fireworks, .confetti, .spiked, .hurt:
                 dispatch([event], in: world)
+                // The 3D picture's own blasts too (Dec 2026: bombs in replays).
+                if Stage3D.shared.isActive { Stage3D.shared.play([event]) }
             case .kill(let victim, let killer, let position, _, _):
                 effectsRenderer.mark(killAt: position, mine: killer == world.localPlayerID)
                 if let killer, killer != victim { actorRenderer.cheer(killer) }
