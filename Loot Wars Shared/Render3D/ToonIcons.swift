@@ -36,7 +36,11 @@ enum ToonIcons {
     /// keeps its 2D art).
     static func texture(for pickup: Pickup) -> SKTexture? {
         let key: Pickup
-        if case .token = pickup { key = .token(1) } else { key = pickup }
+        if case .token(let value) = pickup {
+            key = .token(value >= GameConfig.Arcade.goldenValue ? GameConfig.Arcade.goldenValue : 1)
+        } else {
+            key = pickup
+        }
         if let made = cache[key] { return made }
         guard let image = render(key) else { return nil }
         let texture = SKTexture(image: image)
@@ -66,8 +70,9 @@ enum ToonIcons {
 
     private static func build(_ pickup: Pickup, _ g: TG) -> Bool {
         switch pickup {
-        case .token:
-            ToonModels.ticket(g.sub(Toon.X(F3(0, 0, 0), F3(0, 0, -8), 1)))
+        case .token(let value):
+            ToonModels.ticket(g.sub(Toon.X(F3(0, 0, 0), F3(0, 0, -8), 1)),
+                              golden: value >= GameConfig.Arcade.goldenValue)
             return true
         case .item(let type):
             switch type {

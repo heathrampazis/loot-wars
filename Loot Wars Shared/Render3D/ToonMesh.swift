@@ -582,6 +582,10 @@ enum ToonMaterials {
         m.diffuse.wrapT = .clamp
         m.shaderModifiers = [.fragment: fragment(mode, dark: dark, heal: heal)]
         m.isDoubleSided = false
+        // Fading figures (invisibility, foam) draw only their front-most
+        // surface, so no part shows through another and flickers as the
+        // sort order shifts (Dec 2026: "jittery").
+        m.transparencyMode = .singleLayer
         m.name = dark ? "toon-dark" : (heal ? "toon-heal" : "toon-\(mode)")
         return m
     }
@@ -623,6 +627,7 @@ enum ToonMaterials {
         m.lightingModel = .constant
         m.diffuse.contents = UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
         m.cullMode = .front
+        m.transparencyMode = .singleLayer
         return m
     }()
 

@@ -40,7 +40,7 @@ final class Stage3D {
     static let shared = Stage3D()
 
     /// Features a 3D match goes without, because they have no 3D model yet.
-    static let withheld: Set<Feature> = [.confettiPoppers]
+    static let withheld: Set<Feature> = [.confettiPoppers, .fullArcade]
 
     /// Whether the next match should be 3D - the Settings switch.
     static var wanted: Bool { Prefs.render3D }
@@ -52,8 +52,12 @@ final class Stage3D {
     // aiming to 72% of east-west and shows far more ahead than behind. At 60
     // degrees with a 30 degree lens it is 87%, and the player is framed so the
     // ground shown above and below them is equal, as in 2D.
-    static let pitch: Float = 60 * .pi / 180
-    private static let lens: CGFloat = 30
+    // Dec 2026 ("elevated a bit more, and slightly more birds eye view, not
+    // too much"): 64 degrees, and a longer 25 degree lens - the camera stands
+    // further off and higher for the same ground, so the view is calmer and
+    // flatter, with less stretch at the edges.
+    static let pitch: Float = 64 * .pi / 180
+    private static let lens: CGFloat = 25
     private static let targetHeight: Float = 0.4
     /// How much of the 2D camera's height of ground to show, top to bottom.
     private static let framing: Float = 1.0
@@ -296,7 +300,7 @@ final class Stage3D {
         light.shadowSampleCount = 2
         light.shadowRadius = 1.5
         light.automaticallyAdjustsShadowProjection = true
-        light.maximumShadowDistance = 22
+        light.maximumShadowDistance = 34   // the camera stands further off since the 25 degree lens
         sun.light = light
         sun.position = SCNVector3(L.x * 20, L.y * 20, L.z * 20)
         sun.look(at: SCNVector3(0, 0, 0))
@@ -828,8 +832,12 @@ final class Stage3D {
         var lastHealth: Int?
         /// How far into foam the figure has faded: 1 out of it.
         var foamAlpha: Double = 1
+        /// Whether the outline shells are off while the figure is see-through.
+        var shellsHidden = false
         /// When an invisible figure last gave off a glint.
         var invisTick: Double = 0
+        /// When the last poison bubble rose.
+        var poisonTick: Double = 0
         var disco: Double = 0
         var discoLights: DiscoLights?
         /// Strength's bulk, eased in and out.
@@ -994,6 +1002,40 @@ final class Stage3D {
             let shown = actor.isAlive && !actor.isOut && rig.foamAlpha > 0.02 && inView(actor.feet, pad: 1)
             rig.holder.isHidden = !shown
             rig.holder.opacity = CGFloat(rig.foamAlpha)
+            // While see-through, no outline shells: a half-clear figure showed
+            // its own black shell through itself, shifting as it moved
+            // (Dec 2026: "rendering is a bit funky as it moves around").
+            let faded = rig.foamAlpha < 0.99
+            if faded != rig.shellsHidden {
+                rig.shellsHidden = faded
+                rig.holder.enumerateHierarchy { node, _ in
+                    if node.name == "outline" { node.isHidden = faded }
+                }
+            }
+
+            // Poisoned (Dec 2026): standing in stink gas, green bubbles rise
+            // off you and pop.
+            if actor.isAlive, !rig.holder.isHidden, time - rig.poisonTick >= 0.12,
+               world.gasClouds.values.contains(where: { cloud in
+                   cloud.kind == .stink && cloud.density > 0.25
+                       && (cloud.centre - actor.position).length < cloud.radius * (0.55 + 0.33 * cloud.density)
+               }) {
+                rig.poisonTick = time
+                let angle = Double.random(in: 0..<(2 * .pi))
+                let x = Float(cos(angle) * 0.3), z = Float(sin(angle) * 0.3)
+                let start = Float.random(in: 0.2...0.8)
+                let bubble = ToonModels.puff(Bool.random() ? Toon.h("#9BE38A") : Toon.h("#6FCB5E"))
+                let size = Float.random(in: 0.5...0.9)
+                bubble.position = SCNVector3(x, start, z)
+                rig.holder.addChildNode(bubble)
+                let drift = Float.random(in: -0.1...0.1)
+                animate(bubble, life: 0.6) { node, t in
+                    node.position = SCNVector3(x + drift * Float(t), start + Float(0.7 * t), z)
+                    // Swells, then pops.
+                    let k = size * Float(t < 0.8 ? 0.4 + 0.6 * t / 0.8 : max(0.001, 1 - (t - 0.8) / 0.2 * 1.0) * 1.3)
+                    node.scale = SCNVector3(k, k, k)
+                }
+            }
 
             // An invisible enemy gives itself away now and then: a faint
             // glint where it is, left behind as it moves - so you know one is
@@ -1137,9 +1179,9 @@ final class Stage3D {
             holder.addChildNode(sway)
             sway.addChildNode(tilt)
             switch pickup {
-            case .token:
+            case .token(let value):
                 tilt.simdTransform = Toon.X(F3(0, 0, 0), F3(-18, 0, 0), 1)
-                tilt.addChildNode(ToonModels.ticketNode())
+                tilt.addChildNode(ToonModels.ticketNode(golden: value >= GameConfig.Arcade.goldenValue))
             case .item(let type):
                 let model = ToonModels.pickup(type)
                 tilt.simdTransform = Toon.X(F3(0, 0, 0), F3(-24, 0, 0), model.scale)
@@ -1367,8 +1409,16 @@ final class Stage3D {
     /// closes when you are done.
     private func openLids(_ world: World) {
         for id in chestLids.keys where world.chests[id] == nil { chestLids[id] = nil }
+        // Anybody else standing at their own chest opens it too (Dec 2026:
+        // "enemies should open chests"), whether or not they take anything.
+        var visited = Set<ChestID>()
+        for (actorID, actor) in world.actors where actorID != world.localPlayerID && actor.isAlive {
+            guard (actors[actorID]?.stillness ?? 0) > 0.5,
+                  let chest = world.reachableChest(for: actor), chest.owner == actor.team else { continue }
+            visited.insert(chest.id)
+        }
         for (id, lid) in chestLids {
-            let wanted: Double = id == openChest ? 1 : 0
+            let wanted: Double = id == openChest || visited.contains(id) ? 1 : 0
             guard wanted != 0 || lid.open > 0.001 else { continue }
             // Opening springs; closing settles.
             let rate = wanted > lid.open ? 11.0 : 9.0

@@ -124,7 +124,8 @@ enum ArcadeKind: Hashable, CaseIterable {
     var rarity: Rarity {
         switch self {
         case .full: return .mythical
-        case .mini: return .legendary
+        // In the 3D world, with no big cabinets, the mini is the Mythical one.
+        case .mini: return Bodies.solid ? .mythical : .legendary
         }
     }
 }
