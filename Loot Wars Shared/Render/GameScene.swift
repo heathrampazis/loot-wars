@@ -1586,7 +1586,10 @@ final class GameScene: SKScene {
         Stage3D.shared.play(events)
         dispatch(events, in: world)
         aimCamera(in: world)
-        if Stage3D.shared.isActive { sync3D() }
+        if Stage3D.shared.isActive {
+            sync3D()
+            updatePerkTint()
+        }
         updateDownEdge()
         placeKillFeed()
         watchGear()
@@ -1595,6 +1598,45 @@ final class GameScene: SKScene {
     /// The 3D world (Dec 2026), brought up to date after the camera has been
     /// aimed - see Stage3D. The placement ghost and the build markers are the
     /// 2D ones' decisions, drawn again in 3D.
+    /// Your power-up felt on the screen (3D, Dec 2026: "make the screen feel
+    /// more like you are using that power up"): its colour soaked softly into
+    /// the edges of the view, breathing while it runs, fading as it ends.
+    /// The disco balls cycle through their colours.
+    private lazy var perkTint: SKSpriteNode = {
+        let side = 128
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let colours = [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: 0.9).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours, locations: [0.45, 1]) {
+                let centre = CGPoint(x: side / 2, y: side / 2)
+                context.cgContext.drawRadialGradient(gradient, startCenter: centre, startRadius: 0,
+                                                     endCenter: centre, endRadius: CGFloat(side) * 0.72,
+                                                     options: [.drawsAfterEndLocation])
+            }
+        }
+        let node = SKSpriteNode(texture: SKTexture(image: image))
+        node.colorBlendFactor = 1
+        node.alpha = 0
+        node.zPosition = -100
+        self.hud.addChild(node)
+        return node
+    }()
+
+    private func updatePerkTint() {
+        let player = world.localPlayer
+        let perk = (player?.isAlive ?? false) ? player?.perk : nil
+        var target: CGFloat = 0
+        if let perk, perk != .invisibility {
+            perkTint.color = RenderPalette.colours(for: perk, at: Int(world.elapsed * 3)).bright
+            target = 0.3 + 0.07 * CGFloat(sin(world.elapsed * 4))
+        }
+        perkTint.alpha += (target - perkTint.alpha) * min(1, CGFloat(frameDelta) * 4)
+        let scale = max(0.01, hud.xScale)
+        perkTint.size = CGSize(width: size.width / scale, height: size.height / scale)
+    }
+
     private func sync3D() {
         Stage3D.shared.openChest = chestPanel.openChest
         var ghost: (type: ItemType, origin: GridPoint, valid: Bool)?
