@@ -247,14 +247,16 @@ enum ToonIcons {
     private static func render(_ pickup: Pickup) -> UIImage? {
         // Nothing to draw for a pickup with no 3D model: it keeps its 2D art.
         guard build(pickup, ToonBuilder(scale: outlineScale).root) else { return nil }
-        return snapshot { root in _ = build(pickup, root) }
+        let decal: SCNNode? = pickup == .item(.foam) ? ToonModels.foamDecal() : nil
+        return snapshot(decal: decal) { root in _ = build(pickup, root) }
     }
 
-    private static func snapshot(_ make: (TG) -> Void) -> UIImage? {
+    private static func snapshot(decal: SCNNode? = nil, _ make: (TG) -> Void) -> UIImage? {
         let builder = ToonBuilder(scale: outlineScale)
         make(builder.root)
         guard let renderer = setUp() else { return nil }
         let model = builder.node(castsShadow: false)
+        if let decal { model.addChildNode(decal) }
         scene.rootNode.addChildNode(model)
         defer { model.removeFromParentNode() }
 

@@ -1944,6 +1944,49 @@ final class Stage3D {
     /// The gas's own green, for wisps.
     private static let wispGreen = UIColor(red: 0.78, green: 0.96, blue: 0.6, alpha: 1)
 
+    /// The foam's own pale pink, for its wisps.
+    private static let wispPink = UIColor(red: 1, green: 0.78, blue: 0.91, alpha: 1)
+
+    /// A question mark made of foam, in the smoke skull's style: warped puffs
+    /// along a hook, a stem and a dot. Three wobbled versions.
+    static func questionMaterial(_ variant: Int, white: Bool = false) -> SCNMaterial {
+        wispMaterial("smoke-question-derpy-\(variant)\(white ? "-white" : "")") { _ in
+            var seed = UInt32(variant * 7919 + 29)
+            func roll() -> CGFloat {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                return CGFloat((seed >> 16) & 0x7FFF) / 32_767
+            }
+            func warp(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ wobble: CGFloat) {
+                let phase = roll() * 6
+                let path = UIBezierPath()
+                for i in 0..<40 {
+                    let a = CGFloat(i) / 40 * 2 * .pi
+                    let w = 1 + wobble * (0.6 * sin(a * 3 + phase) + 0.4 * sin(a * 5 - phase * 1.7))
+                    let point = CGPoint(x: cx + cos(a) * rx * w, y: cy + sin(a) * ry * w)
+                    if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                path.close()
+                path.fill()
+            }
+            // Derpy (Dec 2026): every one its own lopsided hook - a wider or
+            // tighter curl, lumps of all sizes knocked about, a stem that
+            // wanders and a dot that never quite sits under it.
+            (white ? UIColor.white : wispPink).setFill()
+            let curl = 21 + roll() * 9
+            let cx = 64 + (roll() - 0.5) * 8, cy = 42 + (roll() - 0.5) * 6
+            for degrees in [165, 130, 95, 60, 25, -10, -42] as [CGFloat] {
+                let a = (degrees + (roll() - 0.5) * 16) * .pi / 180
+                let r = 10 + roll() * 8
+                warp(cx + cos(a) * curl + (roll() - 0.5) * 7, cy - sin(a) * curl + (roll() - 0.5) * 7,
+                     r, r * (0.75 + roll() * 0.5), 0.2)
+            }
+            let lean = (roll() - 0.5) * 10
+            warp(cx + 6 + lean * 0.5, cy + 31, 10 + roll() * 4, 10 + roll() * 4, 0.18)
+            warp(cx + 2 + lean, cy + 40 + roll() * 2, 9 + roll() * 3, 9 + roll() * 3, 0.18)
+            warp(cx + 1 + lean + (roll() - 0.5) * 10, cy + 70 + roll() * 3, 8 + roll() * 3, 7 + roll() * 3, 0.2)
+        }
+    }
+
     private static func sprite(_ material: SCNMaterial, size: Float, name: String) -> SCNNode {
         let plane = SCNPlane(width: CGFloat(size), height: CGFloat(size))
         plane.materials = [material]
@@ -1959,14 +2002,15 @@ final class Stage3D {
     /// smoke"): a puff swells, the skull forms out of it - drawn in the gas's
     /// own green, as a line, hollow eyes - rises, and comes apart into little
     /// puffs that drift off and fade. `size` across.
-    private func skullWisp(at start: SCNVector3, size: Float, rise: Float, life: Double, in parent: SCNNode) {
+    private func skullWisp(at start: SCNVector3, size: Float, rise: Float, life: Double, in parent: SCNNode,
+                           question: Bool = false) {
         // The skull is built out of puffs (Dec 2026: "skulls made of smoke",
         // after Brawl Stars): one flat gas green, a lumpy edge of round beads
         // round the head, bumps for the jaw, and bubbly eye holes, nose and
         // tooth gaps cut through. Three hand-wobbled versions, so no two look
         // machine-made ("too perfect").
-        let variant = Int.random(in: 0..<3)
-        let face = Stage3D.wispMaterial("smoke-skull-wide-\(variant)") { gc in
+        let variant = Int.random(in: 0..<(question ? 6 : 3))
+        let face = question ? Stage3D.questionMaterial(variant) : Stage3D.wispMaterial("smoke-skull-wide-\(variant)", draw: { gc in
             var seed = UInt32(variant * 7919 + 17)
             func roll() -> CGFloat {
                 seed = seed &* 1_664_525 &+ 1_013_904_223
@@ -2003,9 +2047,9 @@ final class Stage3D {
             }
             warp(64, 72, 5, 5.5, 0.2)
             gc.setBlendMode(.normal)
-        }
-        let puffMaterial = Stage3D.wispMaterial("puff") { _ in
-            Stage3D.wispGreen.withAlphaComponent(0.9).setFill()
+        })
+        let puffMaterial = Stage3D.wispMaterial(question ? "puff-foam" : "puff") { _ in
+            (question ? Stage3D.wispPink : Stage3D.wispGreen).withAlphaComponent(0.9).setFill()
             UIBezierPath(ovalIn: CGRect(x: 8, y: 8, width: 112, height: 112)).fill()
         }
         let holder = SCNNode()
@@ -2198,14 +2242,15 @@ final class Stage3D {
             let k = Float(0.62 + density * 0.38)
             rig.holder.scale = SCNVector3(k, 1, k)
 
-            // Cartoon skulls drifting up out of stink gas (Dec 2026).
-            if !rig.foam, density > 0.3, time - rig.skullAt >= 0.45 {
+            // Cartoon skulls drifting up out of stink gas, question marks out
+            // of foam (Dec 2026).
+            if density > 0.3, time - rig.skullAt >= 0.45 {
                 rig.skullAt = time + Double.random(in: 0...0.2)
                 let angle = Double.random(in: 0..<(2 * .pi))
                 let reach = cloud.radius * Double(k) * Double.random(in: 0.1...0.7)
                 let x = Float(cloud.centre.x + cos(angle) * reach), z = -Float(cloud.centre.y + sin(angle) * reach)
                 skullWisp(at: SCNVector3(x, 0.4, z), size: Float.random(in: 0.45...0.65), rise: 1.0,
-                          life: 1.8, in: effects)
+                          life: 1.8, in: effects, question: rig.foam)
             }
         }
     }
