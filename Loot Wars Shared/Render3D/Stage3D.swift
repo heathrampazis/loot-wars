@@ -257,6 +257,10 @@ final class Stage3D {
     private struct Planted {
         let node: SCNNode
         let centre: Vec2
+        var kind: ToonModels.Scenery = .rock
+        var radius: Double = 1
+        var phase: Double = 0
+        var base = SCNVector3(0, 0, 0)
     }
     private var scenery: [Planted] = []
 
@@ -443,6 +447,10 @@ final class Stage3D {
         let o = TileMapRenderer.overhang
         let width = map.width + o * 2, height = map.height + o * 2
         let base = TileMapRenderer().bakeImage(of: map, biomes: biomes)
+        if Stage3D.smoothGround,
+           let smooth = Stage3D.smoothGround(base, map: map, claims: claims, width: width, height: height) {
+            return groundPlane(smooth, map: map, width: width, height: height, smooth: true)
+        }
 
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
@@ -459,13 +467,123 @@ final class Stage3D {
             }
         }
 
+        return groundPlane(picture, map: map, width: width, height: height, smooth: false)
+    }
+
+    /// Dec 2026 ("move from the pixel grid look ... into a more 3d friendly
+    /// floor"): no checker, soft blends between biomes, a gentle mottle, and
+    /// each base's ground a soft-cornered tint with a line round it. False
+    /// brings back the 2D map picture.
+    private static let smoothGround = false
+
+    /// Pixels a tile in the smooth ground.
+    private static let groundDetail = 8
+
+    private static func smoothGround(_ base: UIImage, map: TileMap, claims: [TeamID: BaseClaim],
+                                     width: Int, height: Int) -> UIImage? {
+        guard let cg = base.cgImage else { return nil }
+        // The 2D picture read back one pixel a tile, and each tile averaged
+        // with its neighbours - the checker goes, the biomes stay.
+        var raw = [UInt8](repeating: 0, count: width * height * 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let read: Bool = raw.withUnsafeMutableBytes { bytes in
+            guard let ctx = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.interpolationQuality = .none
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard read else { return nil }
+        var soft = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                var sum = (0, 0, 0), count = 0
+                for dy in -1...1 {
+                    for dx in -1...1 {
+                        let px = min(width - 1, max(0, x + dx)), py = min(height - 1, max(0, y + dy))
+                        let i = (py * width + px) * 4
+                        sum.0 += Int(raw[i])
+                        sum.1 += Int(raw[i + 1])
+                        sum.2 += Int(raw[i + 2])
+                        count += 1
+                    }
+                }
+                let i = (y * width + x) * 4
+                soft[i] = UInt8(sum.0 / count)
+                soft[i + 1] = UInt8(sum.1 / count)
+                soft[i + 2] = UInt8(sum.2 / count)
+            }
+        }
+        let small: CGImage? = soft.withUnsafeMutableBytes { bytes in
+            CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                      bytesPerRow: width * 4, space: space,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        }
+        guard let small else { return nil }
+
+        // A low mottle, the same every match.
+        let nw = max(2, width / 3), nh = max(2, height / 3)
+        var noise = [UInt8](repeating: 255, count: nw * nh * 4)
+        var seed: UInt32 = 0x2F6B_1D3
+        for i in 0..<(nw * nh) {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let v = UInt8(118 + Int((seed >> 24) % 20))
+            noise[i * 4] = v
+            noise[i * 4 + 1] = v
+            noise[i * 4 + 2] = v
+        }
+        let mottle: CGImage? = noise.withUnsafeMutableBytes { bytes in
+            CGContext(data: bytes.baseAddress, width: nw, height: nh, bitsPerComponent: 8,
+                      bytesPerRow: nw * 4, space: space,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        }
+
+        let p = CGFloat(groundDetail)
+        let o = TileMapRenderer.overhang
+        let size = CGSize(width: CGFloat(width) * p, height: CGFloat(height) * p)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let gc = context.cgContext
+            gc.interpolationQuality = .high
+            // CGContext draws images bottom-up; UIKit's renderer context is top-down.
+            gc.saveGState()
+            gc.translateBy(x: 0, y: size.height)
+            gc.scaleBy(x: 1, y: -1)
+            gc.draw(small, in: CGRect(origin: .zero, size: size))
+            if let mottle {
+                gc.setBlendMode(.softLight)
+                gc.setAlpha(0.5)
+                gc.draw(mottle, in: CGRect(origin: .zero, size: size))
+                gc.setBlendMode(.normal)
+                gc.setAlpha(1)
+            }
+            gc.restoreGState()
+            for (team, claim) in claims {
+                let colour = RenderPalette.colour(for: team)
+                let rect = CGRect(x: CGFloat(claim.origin.col + o) * p,
+                                  y: CGFloat(map.height + o - claim.origin.row - claim.size) * p,
+                                  width: CGFloat(claim.size) * p, height: CGFloat(claim.size) * p)
+                let shape = UIBezierPath(roundedRect: rect, cornerRadius: p * 0.8)
+                colour.withAlphaComponent(ClaimRenderer.tintAlpha).setFill()
+                shape.fill()
+                colour.withAlphaComponent(0.55).setStroke()
+                shape.lineWidth = p * 0.14
+                shape.stroke()
+            }
+        }
+    }
+
+    private func groundPlane(_ picture: UIImage, map: TileMap, width: Int, height: Int, smooth: Bool) -> SCNNode {
         let plane = SCNPlane(width: CGFloat(width), height: CGFloat(height))
         let material = SCNMaterial()
         material.lightingModel = .lambert
         material.diffuse.contents = picture
-        material.diffuse.magnificationFilter = .nearest
-        material.diffuse.minificationFilter = .nearest
-        material.diffuse.mipFilter = .none
+        material.diffuse.magnificationFilter = smooth ? .linear : .nearest
+        material.diffuse.minificationFilter = smooth ? .linear : .nearest
+        material.diffuse.mipFilter = smooth ? .linear : .none
         material.locksAmbientWithDiffuse = true
         plane.materials = [material]
         let node = SCNNode(geometry: plane)
@@ -2216,10 +2334,9 @@ final class Stage3D {
             let roll = (((patch.origin.col &* 73_856_093) ^ (patch.origin.row &* 19_349_663)) & 0x7FFF_FFFF) % 100
             let kind: ToonModels.Scenery
             switch biome {
-            // The plains: big trees on the bigger patches, bushes and some more
-            // big trees on the small ones, the odd rock.
-            case .plains: kind = roll < 12 ? .rock : (patch.size >= 3 || roll >= 55 ? .tree : .shrub)
-            case .forest: kind = roll < 10 ? .rock : (roll < 20 ? .shrub : (roll < 50 ? .tree : .pine))
+            // The plains: big trees, the odd rock. No berry bushes (Dec 2026).
+            case .plains: kind = roll < 12 ? .rock : .tree
+            case .forest: kind = roll < 10 ? .rock : (roll < 50 ? .tree : .pine)
             case .snow: kind = roll < 25 ? .rock : .snowPine
             case .desert: kind = roll < 35 ? .sandRock : .cactus
             }
@@ -2242,7 +2359,8 @@ final class Stage3D {
             }
             holder.position = Stage3D.spot(patch.centre)
             content.addChildNode(holder)
-            scenery.append(Planted(node: holder, centre: patch.centre))
+            scenery.append(Planted(node: holder, centre: patch.centre, kind: kind, radius: patch.radius,
+                                   phase: Double(roll) * 0.37))
         }
     }
 
@@ -2300,6 +2418,15 @@ final class Stage3D {
     private func syncScenery(_ world: World) {
         for planted in scenery {
             planted.node.isHidden = !inView(planted.centre, pad: 2)
+            guard !planted.node.isHidden else { continue }
+            let t = time + planted.phase
+            switch planted.kind {
+            case .tree, .pine, .snowPine:
+                // A slow sway in the breeze, from the foot (Dec 2026).
+                planted.node.eulerAngles = SCNVector3(Float(0.012 * sin(t * 0.9)), 0, Float(0.022 * sin(t * 1.3)))
+            default:
+                break
+            }
         }
     }
 
