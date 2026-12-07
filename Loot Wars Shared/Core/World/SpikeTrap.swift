@@ -23,6 +23,12 @@ struct SpikeTrap {
     /// Seconds until it can bite again.
     var rearm: Double = 0
 
+    /// A sticky trap rather than spikes (Dec 2026): holds whoever steps on
+    /// it fast for stickTime, then is used up.
+    var sticky = false
+
+    static let stickTime = 2.0
+
     /// Tiles a side.
     static let size = 2
 

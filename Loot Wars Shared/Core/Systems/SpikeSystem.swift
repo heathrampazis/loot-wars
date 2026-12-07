@@ -11,6 +11,12 @@ enum SpikeSystem {
 
     static func update(_ world: World, commands: [ActorID: [Command]], dt: Double) {
         place(world, commands: commands)
+        // Working loose of a sticky trap.
+        for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard var actor = world.actors[id], actor.stuck > 0 else { continue }
+            actor.stuck = max(0, actor.stuck - dt)
+            world.actors[id] = actor
+        }
         guard !world.spikes.isEmpty else { return }
 
         // Tile order, so a seed replays the same.
@@ -28,6 +34,16 @@ enum SpikeSystem {
             trap.rearm = max(0, trap.rearm - dt)
 
             if trap.rearm <= 0, let victim = victim(on: tile, of: trap, in: world) {
+                if trap.sticky {
+                    // Caught fast, and the trap is spent.
+                    if var caught = world.actors[victim] {
+                        caught.stuck = SpikeTrap.stickTime
+                        world.actors[victim] = caught
+                    }
+                    world.record(.spiked(at: trap.centre, by: trap.owner))
+                    world.spikes[tile] = nil
+                    continue
+                }
                 bite(victim, with: &trap, in: world)
             }
 
@@ -62,8 +78,8 @@ enum SpikeSystem {
     // MARK: - Setting them
 
     /// - Parameter tile: the bottom-left of the two by two.
-    static func canPlace(at tile: GridPoint, by actor: Actor, in world: World) -> Bool {
-        guard actor.inventory.firstSlot(holding: .spikes) != nil,
+    static func canPlace(at tile: GridPoint, by actor: Actor, in world: World, item: ItemType = .spikes) -> Bool {
+        guard actor.inventory.firstSlot(holding: item) != nil,
               world.spikeCount(ownedBy: actor.team) < GameConfig.Spikes.maxPerBase,
               // Not until the base has been built (Nov 2026) - see
               // ChestSystem.canPlace.
@@ -90,22 +106,27 @@ enum SpikeSystem {
     }
 
     @discardableResult
-    static func place(at tile: GridPoint, by actor: Actor, in world: World) -> Bool {
-        guard canPlace(at: tile, by: actor, in: world) else { return false }
+    static func place(at tile: GridPoint, by actor: Actor, in world: World, item: ItemType = .spikes) -> Bool {
+        guard canPlace(at: tile, by: actor, in: world, item: item) else { return false }
         var owner = actor
-        guard let slot = owner.inventory.firstSlot(holding: .spikes),
+        guard let slot = owner.inventory.firstSlot(holding: item),
               owner.inventory.consume(at: slot) != nil else { return false }
         world.actors[actor.id] = owner
-        world.spikes[tile] = SpikeTrap(tile: tile, owner: actor.team)
+        world.spikes[tile] = SpikeTrap(tile: tile, owner: actor.team, sticky: item == .sticky)
         return true
     }
 
     private static func place(_ world: World, commands: [ActorID: [Command]]) {
         for id in commands.keys.sorted(by: { $0.raw < $1.raw }) {
             for command in commands[id] ?? [] {
-                guard case .placeSpikes(let tile) = command else { continue }
+                let tile: GridPoint, item: ItemType
+                switch command {
+                case .placeSpikes(let spot): tile = spot; item = .spikes
+                case .placeSticky(let spot): tile = spot; item = .sticky
+                default: continue
+                }
                 guard let actor = world.actors[id], actor.isAlive else { break }
-                place(at: tile, by: actor, in: world)
+                place(at: tile, by: actor, in: world, item: item)
             }
         }
     }

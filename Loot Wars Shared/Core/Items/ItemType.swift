@@ -50,6 +50,11 @@ enum ItemType: Hashable {
     /// enemies until one steps on it - see SpikeSystem.
     case spikes
 
+    /// A sticky trap (Dec 2026, 3D only): set into your base's floor like spikes,
+    /// hidden from enemies; the first one to step on it is stuck fast for a
+    /// couple of seconds - they can still shoot - and the trap is used up.
+    case sticky
+
     case chest
 
     /// Gear you can carry rather than wear.
@@ -102,7 +107,7 @@ enum ItemType: Hashable {
         case .stink:   return 2
         case .foam:    return 2
         case .popper:  return 6
-        case .spikes:  return 4
+        case .spikes, .sticky: return 4
         case .fireworks: return 2
         // One apiece. You can only have one running, so a second in the same slot
         // would be a queue - and a queue of power-ups is a different game.
@@ -178,7 +183,7 @@ enum ItemType: Hashable {
         switch self {
         case .bandage: return 0.50
         case .medkit:  return 1.00
-        case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .chest, .helmet, .blaster, .arcade, .turret, .perk: return 0
+        case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .helmet, .blaster, .arcade, .turret, .perk: return 0
         }
     }
 
@@ -213,7 +218,7 @@ enum ItemType: Hashable {
         case .bandage, .medkit, .helmet, .blaster, .perk: return .instant
         case .bomb, .stink, .foam, .popper, .fireworks: return .thrown
         // Both want you to say WHERE.
-        case .chest, .arcade, .turret, .spikes: return .mapTap
+        case .chest, .arcade, .turret, .spikes, .sticky: return .mapTap
         }
     }
 
@@ -221,7 +226,7 @@ enum ItemType: Hashable {
     var isGear: Bool {
         switch self {
         case .helmet, .blaster: return true
-        case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .chest, .arcade, .turret, .perk: return false
+        case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .perk: return false
         }
     }
 

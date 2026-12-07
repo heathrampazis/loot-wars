@@ -16,7 +16,8 @@ enum MovementSystem {
             // The perk multiplies the standard speed rather than replacing it, so
             // there is still exactly one number that says how fast anybody walks.
             let speed = GameConfig.Player.moveSpeed * actor.speedMultiplier
-            let step = actor.moveInput.clampedToUnit() * (speed * dt)
+            // Stuck in a sticky trap: going nowhere (Dec 2026).
+            let step = actor.stuck > 0 ? Vec2(x: 0, y: 0) : actor.moveInput.clampedToUnit() * (speed * dt)
 
             // Where this tick started, which was a legal place to stand. Kept
             // so a tick that cannot be resolved can simply not happen.

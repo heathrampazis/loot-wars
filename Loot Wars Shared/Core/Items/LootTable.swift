@@ -103,6 +103,7 @@ enum LootTable {
             (.item(.popper),  40),
             // Up from 16 (Dec 2026): base defences earlier in a match.
             (.item(.spikes),  26),
+            (.item(.sticky),  16),
 
             // Three helmet rows became two, at the same total weight, so gear is
             // exactly as likely to come out of an early crate as it was - there is
@@ -120,6 +121,7 @@ enum LootTable {
             (.item(.foam),    8),
             (.item(.popper),  40),
             (.item(.spikes),  22),
+            (.item(.sticky),  12),
 
             // The Blaster 2 is gone: by now everybody has better, so that row was a
             // roll that produced nothing.
@@ -142,6 +144,7 @@ enum LootTable {
             (.item(.foam),    7),
             (.item(.popper),  37),
             (.item(.spikes),  14),
+            (.item(.sticky),  9),
 
             // Legendary is where the crates stop, and everything above it is bought.
             //
@@ -169,6 +172,7 @@ enum LootTable {
             (.item(.foam),    6),
             (.item(.popper),  34),
             (.item(.spikes),  12),
+            (.item(.sticky),  8),
 
             // Gear is commoner here than in any other band, and a rung up: the
             // point of this band is that everybody finishes the match kitted out.
