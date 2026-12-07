@@ -246,10 +246,16 @@ final class Stage3D {
     private final class SpikeRig {
         let holder = SCNNode()
         let teeth = ToonModels.spikeTeeth()
+        let sticky: Bool
         var biteAt: Double = -9
-        init(_ team: TeamID) {
-            holder.addChildNode(ToonModels.spikePlate(team))
-            holder.addChildNode(teeth)
+        init(_ team: TeamID, sticky: Bool = false, variant: Int = 0) {
+            self.sticky = sticky
+            if sticky {
+                holder.addChildNode(ToonModels.stickyGoo(variant: variant))
+            } else {
+                holder.addChildNode(ToonModels.spikePlate(team))
+                holder.addChildNode(teeth)
+            }
         }
     }
     private var spikes: [GridPoint: SpikeRig] = [:]
@@ -952,6 +958,8 @@ final class Stage3D {
         var foamAlpha: Double = 1
         /// Whether the outline shells are off while the figure is see-through.
         var shellsHidden = false
+        /// The goo round the feet while stuck in a sticky trap.
+        var goo: SCNNode?
         /// When an invisible figure last gave off a glint.
         var invisTick: Double = 0
         /// When the last poison bubble rose.
@@ -1133,6 +1141,22 @@ final class Stage3D {
                 rig.holder.enumerateHierarchy { node, _ in
                     if node.name == "outline" { node.isHidden = faded }
                 }
+            }
+
+            // Stuck in a sticky trap (Dec 2026): a puddle of goo round the
+            // feet, and a struggle to get loose.
+            if actor.stuck > 0, actor.isAlive {
+                if rig.goo == nil {
+                    let goo = ToonModels.stickyGoo(variant: Int.random(in: 0..<ToonModels.stickyVariants))
+                    goo.scale = SCNVector3(0.5, 1, 0.5)
+                    rig.holder.addChildNode(goo)
+                    rig.goo = goo
+                }
+                rig.react.eulerAngles.z = Float(0.12 * sin(time * 16))
+            } else if let goo = rig.goo {
+                vanish(goo)
+                rig.goo = nil
+                rig.react.eulerAngles.z = 0
             }
 
             // Poisoned (Dec 2026): standing in stink gas, green bubbles rise
@@ -2649,7 +2673,7 @@ final class Stage3D {
             if let held = spikes[tile] {
                 rig = held
             } else {
-                rig = SpikeRig(trap.owner)
+                rig = SpikeRig(trap.owner, sticky: trap.sticky, variant: tile.col &* 7 &+ tile.row &* 13)
                 rig.holder.position = Stage3D.spot(centre)
                 content.addChildNode(rig.holder)
                 spikes[tile] = rig
@@ -2693,6 +2717,8 @@ final class Stage3D {
             switch wanted.type {
             case .chest: model = held(ToonModels.chestNode())
             case .turret: model = ToonModels.turret(ItemArt.viewer ?? TeamID.all[0])
+            case .sticky:
+                model = ToonModels.stickyGoo()
             case .spikes:
                 let trap = SCNNode()
                 trap.addChildNode(ToonModels.spikePlate(ItemArt.viewer ?? TeamID.all[0]))
@@ -4231,10 +4257,14 @@ final class Stage3D {
                     struck(rig.holder, kind: .turret, at: at, colours: [rig.colour, RaidArt.steel])
                 }
             case .spiked(let at, _):
-                if let tile = spikes.first(where: { (Stage3D.spikeCentre($0.key) - at).length < 1.5 })?.value {
-                    tile.biteAt = time
+                let trap = spikes.first(where: { (Stage3D.spikeCentre($0.key) - at).length < 1.5 })?.value
+                if trap?.sticky == true {
+                    // A sticky trap catching somebody: a splat of goo.
+                    burst(at, [Toon.h("#FF6FB8"), Toon.h("#FF9BD0")], count: 10, speed: 1.1, lift: 0.5, size: 1)
+                } else {
+                    trap?.biteAt = time
+                    burst(at, [Toon.h("#BCC6D2"), Toon.h("#FF5B6E")], count: 8, speed: 1, lift: 0.6, size: 0.7)
                 }
-                burst(at, [Toon.h("#BCC6D2"), Toon.h("#FF5B6E")], count: 8, speed: 1, lift: 0.6, size: 0.7)
             case .machineHit(let id, let at):
                 if let node = arcades[id] {
                     struck(node, kind: .arcade(top: arcadeTops[id] ?? 2.4), at: at,

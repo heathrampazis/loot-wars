@@ -72,6 +72,8 @@ enum Command {
 
     /// Set a carried spike trap into this floor tile of your base (Nov 2026).
     case placeSpikes(GridPoint)
+    /// Set a sticky trap here (3D) - see SpikeSystem.
+    case placeSticky(GridPoint)
 
     /// Move one item from a hotbar slot into an open chest, and back again.
     ///

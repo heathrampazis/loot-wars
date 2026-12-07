@@ -109,6 +109,10 @@ struct Actor {
     /// GameConfig.Foam. Set every tick by GasSystem.
     var inFoam: Bool = false
 
+    /// Seconds left stuck fast in a sticky trap (Dec 2026) - no moving, but
+    /// still shooting. See SpikeSystem.
+    var stuck: Double = 0
+
     /// Counts down to the next thing a running perk does.
     var perkTick: Double = 0
 
@@ -246,7 +250,7 @@ struct Actor {
         case .perk:
             return perk == nil
 
-        case .chest, .arcade, .turret, .spikes:
+        case .chest, .arcade, .turret, .spikes, .sticky:
             // Always tappable. Whether either can go down HERE depends on the tile
             // you then pick, which is the placing system's call - the hotbar cannot
             // answer it and should not pretend to.

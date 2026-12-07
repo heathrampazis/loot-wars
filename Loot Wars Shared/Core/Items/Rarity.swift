@@ -78,7 +78,7 @@ extension ItemType {
         case .popper:  return .legendary
 
         // Green (Nov 2026): a cheap thing to make a raid hurt.
-        case .spikes:  return .epic
+        case .spikes, .sticky: return .epic
 
         // Gold - the top rung, .cosmic in code (Nov 2026): the best thing you
         // can throw. Heath: "fireworks need to be mythical (gold) rarity".

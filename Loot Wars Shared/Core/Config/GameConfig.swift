@@ -421,6 +421,7 @@ enum GameConfig {
             .foam: 12,
             .popper: 5,
             .spikes: 8,
+            .sticky: 7,
             .fireworks: 30,
             // The starter blaster, in case one is ever in a bag rather than in a
             // hand. Half a Blaster 2.

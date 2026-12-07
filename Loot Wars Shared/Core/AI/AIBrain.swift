@@ -1236,7 +1236,7 @@ enum AIBrain {
             case .bomb:              return 6
             case .medkit:            return healingShort ? 7 : 3
             case .bandage:           return healingShort ? 5 : 2
-            case .popper, .foam, .stink, .spikes: return 4
+            case .popper, .foam, .stink, .spikes, .sticky: return 4
             case .turret, .chest, .arcade: return 3
             }
         }
@@ -3166,7 +3166,7 @@ enum AIBrain {
         case .bandage, .medkit:
             return actor.inventory.totalHealing(of: actor.maxHealth)
                  < GameConfig.AI.buysHealingBelow
-        case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .chest, .arcade, .turret, .perk:
+        case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .perk:
             return false
         }
     }

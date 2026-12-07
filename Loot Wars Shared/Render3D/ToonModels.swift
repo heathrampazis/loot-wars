@@ -1211,12 +1211,48 @@ enum ToonModels {
             node.addChildNode(spikePlate(ItemArt.viewer ?? TeamID.all[0]))
             node.addChildNode(spikeTeeth())
             return (node, 0.42)
+        case .sticky:
+            return (stickyGoo(), 0.42)
         case .arcade:
             return (cached(key, scale: 0.45) { arcade($0, scale: 0.45) }, 0.45)
         default:
             // Withheld in 3D (stink, foam, poppers, spikes, turrets); a bomb if one turns up.
             return (cached("item-bomb", scale: 0.66) { bombItem($0) }, 0.66)
         }
+    }
+
+    /// A flat, soft-edged blob whose outline swells and pinches on three
+    /// waves - a splat. Radius R, height h, centred at (ox, oz).
+    private static func warpBlob(_ R: Float, _ h: Float, _ seed: Float, _ ox: Float = 0, _ oz: Float = 0,
+                                 _ amp: Float = 1) -> Mesh {
+        func w(_ t: Float) -> Float {
+            1 + amp * (0.13 * sin(3 * t + seed) + 0.08 * sin(5 * t + seed * 2.1) + 0.05 * sin(7 * t + seed * 0.7))
+        }
+        return Toon.grid(64, 8) { u, v in
+            let t = u * 2 * .pi, f = v * .pi / 2, r = R * w(t)
+            let p = F3(ox + cos(t) * r * sin(f), h * cos(f), oz + sin(t) * r * sin(f))
+            let n = Toon.norm(F3(cos(t) * sin(f) / r, cos(f) / h, sin(t) * sin(f) / r))
+            return (p, n)
+        }
+    }
+
+    /// A sticky trap (Dec 2026, Heath's pick): a warped splat of bubblegum
+    /// pink filling most of its two by two, a darker rim peeking out under it
+    /// and a lighter middle. Centred, lying on the ground.
+    static func addStickyGoo(_ g: TG, variant: Int = 0) {
+        // Each variant wobbles its own way (Dec 2026: "different variants").
+        let seeds: [Float] = [0.4, 2.2, 4.1, 5.6]
+        let seed = seeds[abs(variant) % seeds.count]
+        g.add(warpBlob(0.95, 0.06, seed), Toon.X(), Toon.h("#E25C9C"))
+        g.add(warpBlob(0.84, 0.12, seed + 0.3), Toon.X(), Toon.h("#FF7FC8"), 0)
+        g.add(warpBlob(0.45, 0.125, seed + 2, -0.15, 0.05, 1.4), Toon.X(), Toon.h("#FFA3D8"), 0)
+    }
+
+    static let stickyVariants = 4
+
+    static func stickyGoo(variant: Int = 0) -> SCNNode {
+        let v = abs(variant) % stickyVariants
+        return cached("sticky-goo-\(v)", scale: 1) { addStickyGoo($0, variant: v) }
     }
 
     static func ticketNode(golden: Bool = false) -> SCNNode {

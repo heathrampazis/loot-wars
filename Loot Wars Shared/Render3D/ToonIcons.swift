@@ -61,7 +61,7 @@ enum ToonIcons {
         for tier in BlasterTier.allCases { all.append(.item(.blaster(tier))) }
         for perk in Perk.allCases { all.append(.item(.perk(perk))) }
         let others: [ItemType] = [.bomb, .stink, .foam, .fireworks, .bandage, .medkit, .chest, .arcade(.full), .arcade(.mini),
-                                  .turret, .spikes]
+                                  .turret, .spikes, .sticky]
         for type in others { all.append(.item(type)) }
         for pickup in all { _ = texture(for: pickup) }
     }
@@ -106,6 +106,8 @@ enum ToonIcons {
                 let view = g.sub(Toon.X(F3(0, 0, 0), F3(18, -28, 0), 1))
                 ToonModels.addTurretBase(view, team)
                 ToonModels.addTurretHead(view.sub(Toon.X(F3(0, 0.82, 0), F3(0, 30, 0), 1)), team)
+            case .sticky:
+                ToonModels.addStickyGoo(g.sub(Toon.X(F3(0, 0, 0), F3(38, -20, 0), 1)))
             case .spikes:
                 let team = ItemArt.viewer ?? TeamID.all[0]
                 let view = g.sub(Toon.X(F3(0, 0, 0), F3(38, -20, 0), 1))

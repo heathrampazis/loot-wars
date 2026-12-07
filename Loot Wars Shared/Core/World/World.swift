@@ -2485,7 +2485,7 @@ final class World {
                     }
                 case .placeBlock, .removeBlock, .shoot, .openLootbox, .useItem,
                      .placeChest, .placeArcade, .placeTurret, .storeItem, .takeItem,
-                     .dropItem, .buyItem, .sellItem, .upgradeBase, .placeSpikes:
+                     .dropItem, .buyItem, .sellItem, .upgradeBase, .placeSpikes, .placeSticky:
                     break   // other systems' business, not movement's
                 }
             }
