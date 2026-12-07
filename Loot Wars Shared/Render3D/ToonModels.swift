@@ -1635,7 +1635,7 @@ enum ToonModels {
     /// What stands on a tree patch in 3D. Leafy trees on the plains, pines in
     /// the forest and the snow, cacti in the desert - and a rock now and then
     /// anywhere. Built a patch's radius of 1 across; shown at its radius.
-    enum Scenery { case tree, shrub, pine, snowPine, cactus, rock, sandRock }
+    enum Scenery { case tree, shrub, pine, snowPine, cactus, rock, sandRock, grass, flowers }
 
     static func scenery(_ kind: Scenery) -> SCNNode {
         cached("scenery-\(kind)", scale: 1.1) { g in
@@ -1663,6 +1663,25 @@ enum ToonModels {
                 let berries: [F3] = [F3(-0.3, 0.62, 0.38), F3(0.35, 0.55, 0.36), F3(-0.62, 0.42, 0.42)]
                 for spot in berries {
                     g.add(Toon.sphere(0.06, 12), Toon.X(spot), berry)
+                }
+            case .grass:
+                // A tuft of blades - small and unoutlined, so a field of them
+                // reads as texture, not clutter.
+                let blade = Toon.h("#7DB54E")
+                for k in 0..<6 {
+                    let a = Float(k) * 63
+                    let lean = Float(10 + 8 * (k % 3))
+                    g.add(Toon.cone(0.045, 0.26 + 0.05 * Float(k % 3), 6),
+                          Toon.X(F3(0.06 * cos(Toon.rad(a)), 0, 0.06 * sin(Toon.rad(a))), F3(lean, a, 0)), blade, 0)
+                }
+            case .flowers:
+                let stem = Toon.h("#6FA84A")
+                let petals: [Col] = [Toon.h("#FF7FAE"), Toon.h("#FFE066"), Toon.h("#FFFFFF")]
+                let spots: [F3] = [F3(0, 0, 0), F3(0.14, 0, 0.08), F3(-0.1, 0, 0.12)]
+                for (k, spot) in spots.enumerated() {
+                    let h: Float = 0.22 + 0.05 * Float(k)
+                    g.add(Toon.rcyl(0.015, h, 0.005, 6, 1), Toon.X(F3(spot.x, h / 2, spot.z)), stem, 0)
+                    g.add(Toon.sphere(0.05, 10), Toon.X(F3(spot.x, h, spot.z)), petals[k % petals.count], 0)
                 }
             case .pine, .snowPine:
                 let needles = kind == .pine ? Toon.h("#3F9A5E") : Toon.h("#4E9A72")
@@ -1725,6 +1744,11 @@ enum ToonModels {
             guard area > 1e-6 else { continue }
             var n = cross / area
             if simd_dot(n, (a + b + c) / 3) < 0 { n = -n }
+            // Softened (Dec 2026: "shading on rocks could be improved"): half
+            // the facet, half the way out from the middle, so the faces still
+            // break the light but the shadow side reads as one shape.
+            let out = simd_normalize((a + b + c) / 3 + F3(0, 0.25 * r, 0))
+            n = simd_normalize(n * 0.55 + out * 0.45)
             m.tri(a, b, c, n)
         }
         return m

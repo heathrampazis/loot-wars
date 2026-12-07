@@ -168,6 +168,20 @@ enum ToonIcons {
         return frames
     }
 
+    private static var crate: SKTexture?
+
+    /// The golden supply crate, turned a little - for the supply compass.
+    static func supplyCrate() -> SKTexture? {
+        if let made = crate { return made }
+        guard let image = snapshot({ root in
+            ToonModels.esky(root.sub(Toon.X(F3(0, 0, 0), F3(14, -20, 0), 1)), kind: .supply, scale: 1)
+        }) else { return nil }
+        let texture = SKTexture(image: image)
+        texture.usesMipmaps = true
+        crate = texture
+        return texture
+    }
+
     private static var trophies: [Int: SKTexture] = [:]
 
     /// The results card's trophy as a 3D picture (Dec 2026): a plain cup on a

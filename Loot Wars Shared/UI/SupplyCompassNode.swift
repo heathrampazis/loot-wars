@@ -48,7 +48,9 @@ final class SupplyCompassNode: SKNode {
 
     private static let radius: CGFloat = 21
 
-    private lazy var crate: SKTexture = SKTexture(imageNamed: "LootboxGold")
+    // The 3D supply crate's own picture in a 3D match (Dec 2026).
+    private lazy var crate: SKTexture = (Stage3D.wanted ? ToonIcons.supplyCrate() : nil)
+        ?? SKTexture(imageNamed: "LootboxGold")
 
     override init() {
         super.init()
