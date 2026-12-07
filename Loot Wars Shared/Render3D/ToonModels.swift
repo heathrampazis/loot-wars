@@ -465,26 +465,48 @@ enum ToonModels {
 
     /// The stink bomb (Dec 2026): the foam bomb's can, in greens.
     static func stinkItem(_ root: TG) {
-        canItem(root, body: Toon.h("#7FD86A"), trim: Toon.h("#3E8E4E"), puff: Toon.h("#C8F59A"))
+        canItem(root, label: Toon.h("#7FD86A"), cap: Toon.h("#3E8E4E"), skull: true)
     }
 
     /// The foam bomb, after the 2D art (Dec 2026): a pink can with a purple
     /// band and cap, a yellow ring pull, and a puff of foam out of the top.
     static func foamItem(_ root: TG) {
-        canItem(root, body: Toon.h("#FF6FB5"), trim: Toon.h("#7E4CE0"), puff: Toon.h("#E7C6FF"))
+        canItem(root, label: Toon.h("#FF6FB5"), cap: Toon.h("#7E4CE0"), skull: false)
     }
 
-    private static func canItem(_ root: TG, body pink: Col, trim purple: Col, puff foam: Col) {
-        let yellow = Toon.h("#FFC45E")
+    /// The foam's own derpy question mark (Heath's pick, the second one), in
+    /// white on the front of the foam can's label.
+    /// The sign on a can's label, laid on as a picture: the foam's derpy
+    /// question mark (Heath's pick, the second) or the stink's smoke skull
+    /// (the first), in white.
+    static func canDecal(_ material: SCNMaterial) -> SCNNode {
+        let plane = SCNPlane(width: 0.21, height: 0.21)
+        plane.materials = [material]
+        let node = SCNNode(geometry: plane)
+        node.position = SCNVector3(0.135, 0.33, 0.258)
+        node.eulerAngles = SCNVector3(0, 0, -25 * Float.pi / 180)
+        node.castsShadow = false
+        return node
+    }
+
+    /// A spray can (Dec 2026: "more aluminium"): a silver can with a ridged
+    /// top and bottom, a band of label in its colour with its sign on the
+    /// front - a skull for stink, a question mark for foam - and a cap in
+    /// the darker colour. No smoke.
+    private static func canItem(_ root: TG, label: Col, cap: Col, skull: Bool) {
+        let metal = Toon.h("#C9D1DB"), dark = Toon.h("#8E99A8")
         let g = root.sub(Toon.X(F3(0, 0.04, 0), F3(0, 0, -25), 1))
-        g.add(Toon.rcyl(0.24, 0.58, 0.09, 32, 6), Toon.X(F3(0, 0.33, 0)), pink)
-        g.add(Toon.rcyl(0.248, 0.09, 0.01, 32, 2), Toon.X(F3(0, 0.24, 0)), purple, 0)
-        g.add(Toon.rcyl(0.2, 0.13, 0.04, 28, 4), Toon.X(F3(0, 0.66, 0)), purple)
-        g.add(Toon.torus(0.07, 0.022, .pi * 2, 20, 6), Toon.X(F3(-0.14, 0.79, 0)), yellow)
-        let puffs: [(F3, Float)] = [(F3(0.06, 0.86, 0), 0.11), (F3(0.2, 0.96, 0.02), 0.13), (F3(0.35, 0.9, 0), 0.1)]
-        for puff in puffs {
-            g.add(Toon.sphere(puff.1, 20), Toon.X(puff.0), foam)
-        }
+        g.add(Toon.rcyl(0.24, 0.6, 0.06, 32, 6), Toon.X(F3(0, 0.33, 0)), metal)
+        // Rims round the bottom and the shoulder.
+        g.add(Toon.rcyl(0.246, 0.035, 0.01, 32, 2), Toon.X(F3(0, 0.07, 0)), dark, 0)
+        g.add(Toon.rcyl(0.246, 0.035, 0.01, 32, 2), Toon.X(F3(0, 0.58, 0)), dark, 0)
+        // The label, and its sign facing out.
+        g.add(Toon.rcyl(0.247, 0.3, 0.01, 32, 2), Toon.X(F3(0, 0.32, 0)), label, 0)
+        // (The sign - skull or question mark - is a picture laid on: canDecal.)
+        _ = skull
+        // The cap and its nozzle.
+        g.add(Toon.rcyl(0.19, 0.12, 0.04, 28, 4), Toon.X(F3(0, 0.69, 0)), cap)
+        g.add(Toon.rcyl(0.05, 0.07, 0.015, 14, 2), Toon.X(F3(0.06, 0.78, 0)), dark)
     }
 
     static func fireworkItem(_ root: TG) {
@@ -1185,9 +1207,14 @@ enum ToonModels {
         case .bomb:
             return (cached(key, scale: 0.66) { bombItem($0) }, 0.66)
         case .stink:
-            return (cached(key, scale: 0.66) { stinkItem($0) }, 0.66)
+            // Bigger on the ground (Dec 2026: "cans item drops should be bigger").
+            let node = cached(key, scale: 0.84) { stinkItem($0) }
+            node.addChildNode(canDecal(Stage3D.skullMaterial(0, white: true)))
+            return (node, 0.84)
         case .foam:
-            return (cached(key, scale: 0.64) { foamItem($0) }, 0.64)
+            let node = cached(key, scale: 0.84) { foamItem($0) }
+            node.addChildNode(canDecal(Stage3D.questionMaterial(1, white: true)))
+            return (node, 0.84)
         case .fireworks:
             return (cached(key, scale: 0.7) { fireworkItem($0) }, 0.7)
         // Bigger than the HTML's 0.6 and 0.56 (Dec 2026: Heath, "need to be bigger").
