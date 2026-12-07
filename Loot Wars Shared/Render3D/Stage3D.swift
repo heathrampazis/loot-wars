@@ -3456,33 +3456,14 @@ final class Stage3D {
             }
         }
 
-        // ...a ring of its signs springing out round you and floating up
-        // (Dec 2026: no ripple on the floor - "more like the healing")...
-        if ToonModels.perkIcon(perk) != nil {
-            for index in 0..<9 {
-                guard let icon = ToonModels.perkIcon(perk) else { break }
-                let holder = SCNNode()
-                holder.constraints = [SCNBillboardConstraint()]
-                holder.castsShadow = false
-                let size = Float(0.2 + 0.05 * Double(index % 2))
-                icon.scale = SCNVector3(size, size, size)
-                holder.addChildNode(icon)
-                let angle = Double(index) / 9 * 2 * .pi
-                let base = Float(0.4 + 0.18 * Double(index % 3))
-                let swayPhase = Double(index) * 1.7
-                holder.position = SCNVector3(0, base, 0)
-                rig.holder.addChildNode(holder)
-                animate(holder, delay: 0.3 + Double(index) * 0.025, life: 0.95) { node, t in
-                    let out = 0.7 * Stage3D.cubicOut(min(1, t / 0.45))
-                    let up = Float(1.1 * Stage3D.cubicOut(t))
-                    let sway = 0.05 * sin(t * 7 + swayPhase)
-                    node.position = SCNVector3(Float(cos(angle) * (out + sway)), base + up, Float(sin(angle) * (out + sway)))
-                    let pop = Float(min(1, Stage3D.backOut(min(1, t / 0.3))))
-                    let fade = Float(t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4)
-                    let k = max(0.001, pop * fade)
-                    node.scale = SCNVector3(k, k, k)
-                }
-            }
+        // ...a burst of smoky bubbles in its colours rolling out round you
+        // and up (Dec 2026: "smokey bubbles in the colour themes")...
+        for index in 0..<16 {
+            let angle = Double(index) / 16 * 2 * .pi
+            let at = SCNVector3(Float(cos(angle) * 0.3), Float(0.3 + 0.2 * Double(index % 4)), Float(sin(angle) * 0.3))
+            powerMote(index % 2 == 0 ? bright : deep, at: at, in: rig.holder, size: 0.2,
+                      drift: SCNVector3(Float(cos(angle) * 0.6), 1.0, Float(sin(angle) * 0.6)),
+                      life: 0.9, delay: 0.3 + Double(index) * 0.015)
         }
 
         // ...and a column of its light going up.
@@ -4107,33 +4088,114 @@ final class Stage3D {
         guard step != rig.perkPulse else { return }
         rig.perkPulse = step
 
-        let holder: SCNNode
-        if step % 3 != 2, let icon = ToonModels.perkIcon(perk) {
-            holder = SCNNode()
-            holder.constraints = [SCNBillboardConstraint()]
-            holder.castsShadow = false
-            let size = Float(0.13 + 0.035 * Double(step % 3))
-            icon.scale = SCNVector3(size, size, size)
-            holder.addChildNode(icon)
-        } else {
-            holder = sparkle(step % 2 == 0 ? bright : deep, size: Float(0.06 + 0.02 * Double(step % 2)))
-        }
+        // Smoky bubbles in its colours (Dec 2026: no arrows, chevrons or
+        // signs any more), drifting up round the figure and popping into
+        // little puffs, with a glint now and then.
         let angle = Double(step) * 2.39996
-        let r = 0.4 + 0.08 * Double(step % 3)
-        let x = Float(cos(angle) * r), z = Float(sin(angle) * r)
-        let base = Float(0.2 + 0.6 * (Double(step) * 0.618).truncatingRemainder(dividingBy: 1))
-        let rise = 0.7 + 0.4 * Double(step % 2)
-        let swayPhase = Double(step % 7) * 1.7
-        holder.position = SCNVector3(x, base, z)
-        rig.holder.addChildNode(holder)
-        animate(holder, life: 0.85) { node, t in
-            let up = Float(rise * Stage3D.cubicOut(t))
-            let sway = Float(0.06 * sin(t * 7 + swayPhase))
-            node.position = SCNVector3(x + sway, base + up, z)
-            let pop = Float(min(1, Stage3D.backOut(min(1, t / 0.3))))
-            let fade = Float(t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4)
-            let k = max(0.001, pop * fade)
+        let r = 0.38 + 0.08 * Double(step % 3)
+        let at = SCNVector3(Float(cos(angle) * r), Float(0.15 + 0.5 * (Double(step) * 0.618).truncatingRemainder(dividingBy: 1)),
+                            Float(sin(angle) * r))
+        if step % 4 == 3 {
+            let glint = sparkle(bright, size: 0.07)
+            glint.position = at
+            rig.holder.addChildNode(glint)
+            animate(glint, life: 0.6) { node, t in
+                node.position = SCNVector3(at.x, at.y + Float(0.7 * t), at.z)
+                let k = Float(max(0.001, sin(t * .pi)))
+                node.scale = SCNVector3(k, k, k)
+            }
+        } else {
+            powerMote(step % 2 == 0 ? bright : deep, at: at, in: rig.holder,
+                      size: Float(0.15 + 0.035 * Double(step % 3)),
+                      drift: SCNVector3(0, 0.9, 0), life: 0.9)
+        }
+    }
+
+    /// A power-up particle (Dec 2026: "small and subtle ... somewhat like
+    /// minecraft"): a little square mote of its colour with a bright middle,
+    /// spiralling up round the figure and fading - the size of a heal's plus.
+    private func powerMote(_ colour: Col, at start: SCNVector3, in parent: SCNNode, size: Float,
+                           drift: SCNVector3, life: Double, delay: Double = 0) {
+        let key = "mote-\(colour.x)-\(colour.y)-\(colour.z)"
+        let material: SCNMaterial
+        if let made = Stage3D.bubbleMaterials[key] {
+            material = made
+        } else {
+            let tint = UIColor(red: CGFloat(colour.x), green: CGFloat(colour.y), blue: CGFloat(colour.z), alpha: 1)
+            material = Stage3D.wispMaterial(key) { _ in
+                tint.setFill()
+                UIBezierPath(roundedRect: CGRect(x: 30, y: 30, width: 68, height: 68), cornerRadius: 10).fill()
+                UIColor(white: 1, alpha: 0.55).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 48, y: 48, width: 32, height: 32), cornerRadius: 6).fill()
+            }
+            Stage3D.bubbleMaterials[key] = material
+        }
+        let mote = Stage3D.sprite(material, size: size, name: "mote")
+        mote.position = start
+        parent.addChildNode(mote)
+        let spin = Float.random(in: -1...1)
+        let phase = Double.random(in: 0..<(2 * .pi))
+        let tilt = mote.eulerAngles.x
+        animate(mote, delay: delay, life: life) { node, t in
+            let e = Float(Stage3D.cubicOut(t))
+            // A small spiral as it climbs.
+            let swirl = Float(0.08 * t)
+            node.position = SCNVector3(start.x + drift.x * e + swirl * Float(cos(t * 9 + phase)),
+                                       start.y + drift.y * e,
+                                       start.z + drift.z * e + swirl * Float(sin(t * 9 + phase)))
+            node.eulerAngles = SCNVector3(tilt, 0, spin * Float(t) * 3)
+            let k = Float(t < 0.15 ? Stage3D.backOut(t / 0.15) : (t < 0.7 ? 1 : max(0.001, 1 - (t - 0.7) / 0.3)))
             node.scale = SCNVector3(k, k, k)
+        }
+    }
+
+    private static var bubbleMaterials: [String: SCNMaterial] = [:]
+
+    /// A smoky bubble (Dec 2026, after the gas): a soft puff of a colour that
+    /// swells as it drifts, then pops into three little puffs that fade.
+    private func smokeBubble(_ colour: Col, at start: SCNVector3, in parent: SCNNode, size: Float,
+                             drift: SCNVector3, life: Double, delay: Double = 0) {
+        let key = "\(colour.x)-\(colour.y)-\(colour.z)"
+        let material: SCNMaterial
+        if let made = Stage3D.bubbleMaterials[key] {
+            material = made
+        } else {
+            let tint = UIColor(red: CGFloat(colour.x), green: CGFloat(colour.y), blue: CGFloat(colour.z), alpha: 1)
+            material = Stage3D.wispMaterial("bubble-" + key) { _ in
+                tint.withAlphaComponent(0.85).setFill()
+                UIBezierPath(ovalIn: CGRect(x: 8, y: 8, width: 112, height: 112)).fill()
+                UIColor(white: 1, alpha: 0.35).setFill()
+                UIBezierPath(ovalIn: CGRect(x: 30, y: 22, width: 34, height: 24)).fill()
+            }
+            Stage3D.bubbleMaterials[key] = material
+        }
+        let holder = SCNNode()
+        holder.position = start
+        let body = Stage3D.sprite(material, size: size, name: "bubble")
+        holder.addChildNode(body)
+        var bits: [(node: SCNNode, angle: Float)] = []
+        for index in 0..<3 {
+            let bit = Stage3D.sprite(material, size: size * 0.38, name: "bit")
+            bit.opacity = 0
+            holder.addChildNode(bit)
+            bits.append((node: bit, angle: Float(index) * 2.1 + 0.5))
+        }
+        parent.addChildNode(holder)
+        let sway = Double.random(in: 0..<(2 * .pi))
+        animate(holder, delay: delay, life: life) { node, t in
+            let e = Float(Stage3D.cubicOut(t))
+            node.position = SCNVector3(start.x + drift.x * e + Float(0.05 * sin(t * 8 + sway)),
+                                       start.y + drift.y * e, start.z + drift.z * e)
+            // Swells, then pops.
+            let grow = Float(t < 0.25 ? Stage3D.backOut(t / 0.25) : 1 + 0.25 * (t - 0.25))
+            body.scale = SCNVector3(grow, grow, grow)
+            body.opacity = CGFloat(t < 0.7 ? 0.9 : max(0, 0.9 * (1 - (t - 0.7) / 0.08)))
+            let apart = t > 0.7 ? (t - 0.7) / 0.3 : 0
+            for bit in bits {
+                let out = Float(Stage3D.cubicOut(apart)) * size * 0.8
+                bit.node.position = SCNVector3(cos(bit.angle) * out, sin(bit.angle) * out * 0.7, 0)
+                bit.node.opacity = CGFloat(apart > 0 ? 0.85 * (1 - apart) : 0)
+            }
         }
     }
 
