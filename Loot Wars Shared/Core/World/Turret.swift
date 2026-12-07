@@ -34,7 +34,7 @@ struct Turret {
     let id: TurretID
 
     /// Bottom-left tile of the footprint. It extends right and up, like a machine.
-    let origin: GridPoint
+    var origin: GridPoint   // var: a turret can be carried (3D, Dec 2026)
 
     /// Whose base it defends. Always somebody's - there are no turrets on the map
     /// that nobody owns, because a gun that shoots everybody is a hazard rather

@@ -317,6 +317,9 @@ final class World {
 
     private func structuresChanged() { structureRevision &+= 1 }
 
+    /// A turret lifted or set back down in place (3D carrying, Dec 2026).
+    func furnitureMoved() { structuresChanged() }
+
     let claims: [TeamID: BaseClaim]
 
     /// Round obstacles. Not tiles - see TreePatch for why.
@@ -2485,7 +2488,7 @@ final class World {
                     }
                 case .placeBlock, .removeBlock, .shoot, .openLootbox, .useItem,
                      .placeChest, .placeArcade, .placeTurret, .storeItem, .takeItem,
-                     .dropItem, .buyItem, .sellItem, .upgradeBase, .placeSpikes, .placeSticky:
+                     .dropItem, .buyItem, .sellItem, .upgradeBase, .placeSpikes, .placeSticky, .moveDefense:
                     break   // other systems' business, not movement's
                 }
             }

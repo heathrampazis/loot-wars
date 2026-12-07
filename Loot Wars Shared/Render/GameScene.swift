@@ -383,6 +383,12 @@ final class GameScene: SKScene {
     /// Core is the finished intent - put it HERE - and only on release.
     private var ghostOrigin: GridPoint?
 
+    /// One of your own turrets or traps lifted by a hold and being carried
+    /// (3D only, Dec 2026). `grab` is where the finger took it, in tiles, so it
+    /// moves with the finger rather than jumping to sit under it. `dropped`
+    /// counts frames after letting go, while the ghost waits for the move to land.
+    private var carry: (type: ItemType, from: GridPoint, grab: Vec2, to: GridPoint, dropped: Int?)?
+
     /// Throws whatever throwable you have picked out, tucked above the corner.
     ///
     /// THIS BUTTON CAME BACK, and it is worth being precise about what was wrong
@@ -569,6 +575,9 @@ final class GameScene: SKScene {
     }
 
     private var pending: PendingPress?
+
+    /// The finger carrying a defence - see carry.
+    private var carryTouch: UITouch?
 
     /// Slide further than this and it was a drag - neither a tap nor a hold.
     private let tapSlop: CGFloat = 24
@@ -1644,6 +1653,24 @@ final class GameScene: SKScene {
             ghost = (type: type, origin: origin,
                      valid: PlacementSystem.canPlace(type, at: origin, by: player, in: world))
         }
+        if var held = carry, let player = world.localPlayer {
+            if let frames = held.dropped {
+                // Let go: wait for the simulation to carry it, then hand back to
+                // the real model in the same frame the ghost goes.
+                if frames > 20 || PlacementSystem.defence(at: held.from, of: player.team, in: world) == nil {
+                    carry = nil
+                } else {
+                    held.dropped = frames + 1
+                    carry = held
+                    ghost = (type: held.type, origin: held.to, valid: true)
+                }
+            } else {
+                ghost = (type: held.type, origin: held.to,
+                         valid: held.to == held.from
+                            || PlacementSystem.canMove(from: held.from, to: held.to, by: player, in: world))
+            }
+        }
+        Stage3D.shared.carrying = carry?.from
         Stage3D.shared.sync(world: world, dt: frameDelta, scene: self, camera: cameraController.node,
                             shake: worldLayer.position, ghost: ghost, markers: blueprint.markers)
     }
@@ -3957,6 +3984,10 @@ extension GameScene {
             aimPlacement(at: mapLocation(of: active))
         }
 
+        if let active = carryTouch, touches.contains(active) {
+            aimCarry(at: mapLocation(of: active))
+        }
+
         // A finger that wanders was neither a tap nor a hold. On the map it is now
         // a third thing - a run of wall - and everywhere else it is still nothing.
         if let press = pending, touches.contains(press.touch) {
@@ -3997,6 +4028,8 @@ extension GameScene {
             commitPlacement()
         }
 
+        if let active = carryTouch, touches.contains(active) { dropCarry(commit: true) }
+
         guard let press = pending, touches.contains(press.touch) else { return }
 
         // A hold that already fired has had its turn. Letting the release act too
@@ -4015,6 +4048,8 @@ extension GameScene {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         releaseControls(matching: touches)
+
+        if let active = carryTouch, touches.contains(active) { dropCarry(commit: false) }
 
         // A cancelled shop finger buys nothing; a half swipe springs back.
         if let active = shopTouch, touches.contains(active) {
@@ -4116,6 +4151,7 @@ extension GameScene {
 
         switch press.target {
         case .map:
+            if Bodies.solid, pickUpDefence(press) { break }
             // Walls are not taken down by hand since Nov 2026 - see manualBuilding.
             guard GameScene.manualBuilding else { break }
             let tile = GridGeometry.gridPoint(for: press.worldOrigin)
@@ -4149,6 +4185,66 @@ extension GameScene {
             Prefs.taughtSelling = true
             hint.hide()
         }
+    }
+
+    // MARK: - Carrying a defence (3D only, Dec 2026)
+    //
+    // Heath: "the player can move base defenses around by holding down
+    // defenses and moving them". Hold one of your own turrets or traps, drag,
+    // let go. Green under it where it can go, red where it can't.
+
+    private func pickUpDefence(_ press: PendingPress) -> Bool {
+        guard carry == nil, placingType == nil, !matchDone,
+              chestPanel.openChest == nil, !shopPanel.isOpen,
+              let player = world.localPlayer, player.isAlive,
+              let held = defence(near: press.worldOrigin, of: player.team) else { return false }
+        let grab = GridGeometry.position(for: press.worldOrigin)
+        carry = (type: held.type, from: held.from, grab: grab, to: held.from, dropped: nil)
+        carryTouch = press.touch
+        SoundPlayer.shared.play(.tap)
+        return true
+    }
+
+    /// Your own turret or trap under (or just beside) a finger. Turrets stand
+    /// tall, so their height on screen counts as well - see Stage3D.covers.
+    private func defence(near pointInWorld: CGPoint, of team: TeamID) -> (type: ItemType, from: GridPoint)? {
+        let touched = GridGeometry.position(for: pointInWorld)
+        var best: (type: ItemType, from: GridPoint, d: Double)?
+        for turret in world.turrets.values where turret.owner == team {
+            let d = (turret.centre - touched).length
+            guard d < 1.4 || Stage3D.shared.covers(turret.hitbox, height: 1.1, touched: touched) else { continue }
+            if d < (best?.d ?? .infinity) { best = (.turret, turret.origin, d) }
+        }
+        for trap in world.spikes.values where trap.owner == team {
+            let d = (trap.centre - touched).length
+            if d < 1.3, d < (best?.d ?? .infinity) { best = (trap.sticky ? .sticky : .spikes, trap.tile, d) }
+        }
+        return best.map { (type: $0.type, from: $0.from) }
+    }
+
+    private func aimCarry(at pointInWorld: CGPoint) {
+        guard var held = carry, held.dropped == nil else { return }
+        let p = GridGeometry.position(for: pointInWorld)
+        let to = GridPoint(col: held.from.col + Int((p.x - held.grab.x).rounded()),
+                           row: held.from.row + Int((p.y - held.grab.y).rounded()))
+        guard to != held.to else { return }
+        held.to = to
+        carry = held
+    }
+
+    private func dropCarry(commit: Bool) {
+        carryTouch = nil
+        guard var held = carry else { return }
+        guard commit, held.to != held.from, !matchDone,
+              let player = world.localPlayer,
+              PlacementSystem.canMove(from: held.from, to: held.to, by: player, in: world) else {
+            carry = nil
+            return
+        }
+        queuedCommands.append(.moveDefense(held.from, held.to))
+        held.dropped = 0
+        carry = held
+        SoundPlayer.shared.play(.tap)
     }
 
     private func releaseControls(matching touches: Set<UITouch>) {

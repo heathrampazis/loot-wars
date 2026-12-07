@@ -116,6 +116,40 @@ enum SpikeSystem {
         return true
     }
 
+    // MARK: - Carrying (3D only, Dec 2026) - see TurretSystem.canMove.
+
+    static func canMove(from: GridPoint, to tile: GridPoint, by actor: Actor, in world: World) -> Bool {
+        guard Bodies.solid,
+              from != tile,
+              let trap = world.spikes[from],
+              trap.owner == actor.team,
+              world.baseBuilt(actor.team),
+              let claim = world.claim(for: actor.team),
+              claim.contains(GridPoint(containing: actor.feet)) else { return false }
+
+        let ground = world.baseGround(of: actor.team)
+        var moved = trap
+        moved.tile = tile
+        for spot in moved.tiles {
+            guard ground.contains(spot),
+                  spot != claim.centreTile,
+                  world.map[spot] == .floor,
+                  !world.structureOccupies(spot),
+                  !world.treeTiles.contains(spot),
+                  !world.spikes.values.contains(where: { $0.tile != from && $0.covers(spot) }) else { return false }
+        }
+        return true
+    }
+
+    @discardableResult
+    static func move(from: GridPoint, to tile: GridPoint, by actor: Actor, in world: World) -> Bool {
+        guard canMove(from: from, to: tile, by: actor, in: world), var trap = world.spikes[from] else { return false }
+        trap.tile = tile
+        world.spikes[from] = nil
+        world.spikes[tile] = trap
+        return true
+    }
+
     private static func place(_ world: World, commands: [ActorID: [Command]]) {
         for id in commands.keys.sorted(by: { $0.raw < $1.raw }) {
             for command in commands[id] ?? [] {
@@ -123,6 +157,11 @@ enum SpikeSystem {
                 switch command {
                 case .placeSpikes(let spot): tile = spot; item = .spikes
                 case .placeSticky(let spot): tile = spot; item = .sticky
+                case .moveDefense(let from, let to):
+                    guard world.spikes[from] != nil,
+                          let actor = world.actors[id], actor.isAlive else { continue }
+                    move(from: from, to: to, by: actor, in: world)
+                    continue
                 default: continue
                 }
                 guard let actor = world.actors[id], actor.isAlive else { break }
