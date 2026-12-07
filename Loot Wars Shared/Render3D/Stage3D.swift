@@ -192,6 +192,15 @@ final class Stage3D {
     }
     private var flags: [TeamID: FlagRig] = [:]
     private var ghost: SCNNode?
+    /// The ghost's parts that change from frame to frame (Dec 2026).
+    private var ghostPad: SCNNode?
+    private var ghostModel: SCNNode?
+    private var ghostArrows: [SCNNode] = []
+    private var ghostValid: Bool?
+
+    /// One of your own defences being carried, by where it stands - its model
+    /// hides while the ghost carries it. Set by GameScene (3D only, Dec 2026).
+    var carrying: GridPoint?
     private var ghostKey = ""
     private var markers: [SCNNode] = []
 
@@ -2683,6 +2692,13 @@ final class Stage3D {
             let rig: TurretRig
             if let held = turrets[id] {
                 rig = held
+                // Carried somewhere new: set down there with the same pop it
+                // was first stood up with.
+                let spot = Stage3D.spot(turret.centre)
+                if rig.holder.position.x != spot.x || rig.holder.position.z != spot.z {
+                    rig.holder.position = spot
+                    appear(rig.holder)
+                }
             } else {
                 rig = TurretRig(turret.owner)
                 rig.holder.position = Stage3D.spot(turret.centre)
@@ -2691,6 +2707,7 @@ final class Stage3D {
                 appear(rig.holder)
             }
             rig.holder.isHidden = !inView(turret.centre, pad: 2)
+                || (carrying == turret.origin && turret.owner == world.localPlayer?.team)
             rig.head.eulerAngles = SCNVector3(0, Float(turret.heading), 0)
             // A kick back along the barrel each time it fires.
             if turret.cooldown > rig.lastCooldown + 0.01 {
@@ -2713,16 +2730,25 @@ final class Stage3D {
     /// Yours always show; an enemy's only once it has given itself away. The
     /// spikes sit sunk in the plate, tips showing, and shoot up when they bite.
     private func syncSpikes(_ world: World) {
+        // Gone ones are held a moment: a trap carried to a new tile takes its own
+        // model with it rather than vanishing and growing a new one.
+        var gone: [GridPoint: SpikeRig] = [:]
         for tile in spikes.keys where world.spikes[tile] == nil {
-            if let rig = spikes[tile] { vanish(rig.holder) }
+            gone[tile] = spikes[tile]
             spikes[tile] = nil
         }
+        defer { for rig in gone.values { vanish(rig.holder) } }
         let myTeam = world.localPlayer?.team
         for (tile, trap) in world.spikes {
             let centre = Stage3D.spikeCentre(tile)
             let rig: SpikeRig
             if let held = spikes[tile] {
                 rig = held
+            } else if let from = carrying, trap.owner == myTeam, let moved = gone.removeValue(forKey: from) {
+                rig = moved
+                rig.holder.position = Stage3D.spot(centre)
+                spikes[tile] = rig
+                appear(rig.holder)
             } else {
                 rig = SpikeRig(trap.owner, sticky: trap.sticky, variant: tile.col &* 7 &+ tile.row &* 13)
                 rig.holder.position = Stage3D.spot(centre)
@@ -2731,7 +2757,7 @@ final class Stage3D {
                 appear(rig.holder)
             }
             let seen = trap.owner == myTeam || trap.revealed > 0
-            rig.holder.isHidden = !seen || !inView(centre, pad: 2)
+            rig.holder.isHidden = !seen || !inView(centre, pad: 2) || (carrying == tile && trap.owner == myTeam)
             let since = time - rig.biteAt
             let up: Double
             if since < 0.08 {
@@ -2747,6 +2773,10 @@ final class Stage3D {
 
     // MARK: Placing things
 
+    /// The ghost of something being placed or carried (Dec 2026 look): a soft
+    /// rounded pad - mint where it can go, coral and hatched where it can't -
+    /// that breathes a little, and four arrows round it while carrying.
+    /// Heath: "It should look interactive and easy to understand."
     private func syncGhost(_ wanted: (type: ItemType, origin: GridPoint, valid: Bool)?) {
         guard let wanted, let size = PlacementSystem.footprint(of: wanted.type) else {
             ghost?.removeFromParentNode()
@@ -2754,16 +2784,19 @@ final class Stage3D {
             ghostKey = ""
             return
         }
-        let key = "\(wanted.type)-\(wanted.valid)"
+        let carried = carrying != nil
+        let w = Float(size.width), h = Float(size.height)
+        let key = "\(wanted.type)-\(carried)"
         if key != ghostKey {
             ghost?.removeFromParentNode()
             let holder = SCNNode()
-            let tint = wanted.valid ? UIColor(red: 0.3, green: 0.85, blue: 0.4, alpha: 0.4)
-                                    : UIColor(red: 1, green: 0.3, blue: 0.35, alpha: 0.4)
-            let square = ToonModels.groundSquare(tint)
-            square.position = SCNVector3(0, 0.01, 0)
-            square.scale = SCNVector3(Float(size.width), 1, Float(size.height))
-            holder.addChildNode(square)
+            let pad = SCNNode(geometry: SCNPlane(width: 1, height: 1))
+            pad.eulerAngles.x = -.pi / 2
+            pad.position = SCNVector3(0, 0.012, 0)
+            pad.scale = SCNVector3(w + 0.16, h + 0.16, 1)
+            pad.castsShadow = false
+            pad.renderingOrder = 40
+            holder.addChildNode(pad)
             var model: SCNNode?
             switch wanted.type {
             case .chest: model = held(ToonModels.chestNode())
@@ -2780,16 +2813,115 @@ final class Stage3D {
                 model = held(ToonModels.arcadeNode(scale: s), scale: s)
             default: model = nil
             }
+            let lifted = SCNNode()
             if let model {
-                model.opacity = 0.55
-                holder.addChildNode(model)
+                model.opacity = carried ? 0.85 : 0.55
+                lifted.addChildNode(model)
+            }
+            holder.addChildNode(lifted)
+            var arrows: [SCNNode] = []
+            if carried {
+                for side in 0..<4 {
+                    let flat = SCNNode(geometry: SCNPlane(width: 0.62, height: 0.62))
+                    flat.geometry?.materials = [Stage3D.arrowMaterial]
+                    flat.castsShadow = false
+                    flat.renderingOrder = 41
+                    flat.eulerAngles.x = -.pi / 2
+                    // Flat on the ground, pointing out: right, up, left, down.
+                    let arrow = SCNNode()
+                    arrow.eulerAngles.y = Float(side) * .pi / 2
+                    arrow.addChildNode(flat)
+                    holder.addChildNode(arrow)
+                    arrows.append(arrow)
+                }
             }
             content.addChildNode(holder)
             ghost = holder
+            ghostPad = pad
+            ghostModel = lifted
+            ghostArrows = arrows
+            ghostValid = nil
             ghostKey = key
         }
-        ghost?.position = SCNVector3(Float(wanted.origin.col) + Float(size.width) / 2, 0,
-                                     -(Float(wanted.origin.row) + Float(size.height) / 2))
+        if ghostValid != wanted.valid {
+            ghostValid = wanted.valid
+            ghostPad?.geometry?.materials = [Stage3D.padMaterial(valid: wanted.valid)]
+            if !wanted.valid, let pad = ghostPad {
+                // A small shake when it turns red, so the "no" is felt.
+                animate(pad, life: 0.22, owned: false) { node, t in
+                    node.position.x = Float(sin(t * 28) * 0.06 * (1 - t))
+                }
+            }
+        }
+        let beat = sin(time * 5)
+        ghostPad?.opacity = CGFloat(0.85 + 0.15 * beat)
+        ghostModel?.position.y = carried ? Float(0.32 + 0.06 * sin(time * 4)) : 0
+        let reach = Float(0.5 + 0.08 * (1 + sin(time * 6)))
+        for (side, arrow) in ghostArrows.enumerated() {
+            let half = side % 2 == 0 ? w / 2 : h / 2
+            let out = half + reach
+            let dirs: [(Float, Float)] = [(1, 0), (0, -1), (-1, 0), (0, 1)]
+            let dir = dirs[side]
+            arrow.position = SCNVector3(dir.0 * out, 0.03, dir.1 * out)
+            arrow.opacity = wanted.valid ? 1 : 0.55
+        }
+        ghost?.position = SCNVector3(Float(wanted.origin.col) + w / 2, 0,
+                                     -(Float(wanted.origin.row) + h / 2))
+    }
+
+    /// The placing pad, drawn once each way.
+    private static func padMaterial(valid: Bool) -> SCNMaterial {
+        wispMaterial(valid ? "pad-yes" : "pad-no") { g in
+            let fill = valid ? UIColor(red: 0.36, green: 0.92, blue: 0.56, alpha: 1)
+                             : UIColor(red: 1, green: 0.38, blue: 0.42, alpha: 1)
+            let box = CGRect(x: 6, y: 6, width: 116, height: 116)
+            let shape = UIBezierPath(roundedRect: box, cornerRadius: 18)
+            g.setFillColor(fill.withAlphaComponent(0.3).cgColor)
+            g.addPath(shape.cgPath)
+            g.fillPath()
+            if !valid {
+                // Hatched, so red reads as "no" even to anyone who can't tell the colours apart.
+                g.saveGState()
+                g.addPath(shape.cgPath)
+                g.clip()
+                g.setStrokeColor(fill.withAlphaComponent(0.35).cgColor)
+                g.setLineWidth(7)
+                var x: CGFloat = -128
+                while x < 128 {
+                    g.move(to: CGPoint(x: x, y: 128))
+                    g.addLine(to: CGPoint(x: x + 128, y: 0))
+                    x += 22
+                }
+                g.strokePath()
+                g.restoreGState()
+            }
+            g.setStrokeColor(fill.withAlphaComponent(0.95).cgColor)
+            g.setLineWidth(6)
+            g.addPath(UIBezierPath(roundedRect: box.insetBy(dx: 3, dy: 3), cornerRadius: 15).cgPath)
+            g.strokePath()
+        }
+    }
+
+    /// A chunky arrow pointing right, white with a soft dark edge.
+    private static let arrowMaterial: SCNMaterial = Stage3D.wispMaterial("carry-arrow") { g in
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 112, y: 64))
+        path.addLine(to: CGPoint(x: 66, y: 22))
+        path.addLine(to: CGPoint(x: 66, y: 46))
+        path.addLine(to: CGPoint(x: 20, y: 46))
+        path.addLine(to: CGPoint(x: 20, y: 82))
+        path.addLine(to: CGPoint(x: 66, y: 82))
+        path.addLine(to: CGPoint(x: 66, y: 106))
+        path.close()
+        path.lineJoinStyle = .round
+        g.setStrokeColor(UIColor(white: 0, alpha: 0.35).cgColor)
+        g.setLineWidth(12)
+        g.setLineJoin(.round)
+        g.addPath(path.cgPath)
+        g.strokePath()
+        g.setFillColor(UIColor.white.cgColor)
+        g.addPath(path.cgPath)
+        g.fillPath()
     }
 
     private func syncMarkers(_ shown: [(tile: GridPoint, alpha: CGFloat, scale: CGFloat)]) {

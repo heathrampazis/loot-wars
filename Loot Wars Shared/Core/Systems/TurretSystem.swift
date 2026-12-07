@@ -83,9 +83,65 @@ enum TurretSystem {
         return true
     }
 
+    // MARK: - Carrying (3D only, Dec 2026)
+    //
+    // Heath: "the player can move base defenses around by holding down
+    // defenses and moving them". The same rules as standing one up, less the
+    // carrying of it in the bag - and the turret is lifted out of the world
+    // while it is asked, so it is never in its own way.
+
+    static func turretID(at origin: GridPoint, of team: TeamID, in world: World) -> TurretID? {
+        world.turrets.values.first { $0.owner == team && $0.origin == origin }?.id
+    }
+
+    static func canMove(_ id: TurretID, to origin: GridPoint, by actor: Actor, in world: World) -> Bool {
+        guard Bodies.solid,
+              let turret = world.turrets[id],
+              turret.owner == actor.team,
+              turret.origin != origin,
+              world.baseBuilt(actor.team),
+              let claim = world.claim(for: actor.team),
+              claim.contains(GridPoint(containing: actor.feet)) else { return false }
+
+        world.turrets[id] = nil
+        world.furnitureMoved()
+        defer {
+            world.turrets[id] = turret
+            world.furnitureMoved()
+        }
+
+        var moved = turret
+        moved.origin = origin
+        let ground = world.baseGround(of: actor.team)
+        for tile in moved.tiles {
+            guard ground.contains(tile),
+                  tile != claim.centreTile,
+                  world.map[tile] == .floor,
+                  !world.furnitureOccupies(tile),
+                  !world.treeTiles.contains(tile) else { return false }
+        }
+        guard world.keepsBaseOpen(placing: moved.tiles, for: actor.team) else { return false }
+        return !world.actors.values.contains { $0.isAlive && $0.hitbox.intersects(moved.hitbox) }
+    }
+
+    @discardableResult
+    static func move(_ id: TurretID, to origin: GridPoint, by actor: Actor, in world: World) -> Bool {
+        guard canMove(id, to: origin, by: actor, in: world), var turret = world.turrets[id] else { return false }
+        turret.origin = origin
+        world.turrets[id] = turret
+        world.furnitureMoved()
+        return true
+    }
+
     private static func place(_ world: World, commands: [ActorID: [Command]]) {
         for id in commands.keys.sorted(by: { $0.raw < $1.raw }) {
             for command in commands[id] ?? [] {
+                if case .moveDefense(let from, let to) = command {
+                    guard let actor = world.actors[id], actor.isAlive,
+                          let moving = turretID(at: from, of: actor.team, in: world) else { continue }
+                    move(moving, to: to, by: actor, in: world)
+                    continue
+                }
                 guard case .placeTurret(let origin) = command else { continue }
                 guard let actor = world.actors[id], actor.isAlive else { break }
                 place(at: origin, by: actor, in: world)

@@ -105,6 +105,23 @@ enum PlacementSystem {
         }
     }
 
+    /// One of this team's own defences standing at `from` (a turret's origin or
+    /// a trap's tile), as the item it was - 3D carrying, Dec 2026.
+    static func defence(at from: GridPoint, of team: TeamID, in world: World) -> ItemType? {
+        if TurretSystem.turretID(at: from, of: team, in: world) != nil { return .turret }
+        if let trap = world.spikes[from], trap.owner == team { return trap.sticky ? .sticky : .spikes }
+        return nil
+    }
+
+    /// Whether the defence at `from` could be carried to `to` - the simulation
+    /// asks the same, so the green under the finger is never a promise it breaks.
+    static func canMove(from: GridPoint, to: GridPoint, by actor: Actor, in world: World) -> Bool {
+        if let id = TurretSystem.turretID(at: from, of: actor.team, in: world) {
+            return TurretSystem.canMove(id, to: to, by: actor, in: world)
+        }
+        return SpikeSystem.canMove(from: from, to: to, by: actor, in: world)
+    }
+
     static func command(for type: ItemType, at origin: GridPoint) -> Command? {
         switch type {
         case .arcade(let kind): return .placeArcade(origin, kind)

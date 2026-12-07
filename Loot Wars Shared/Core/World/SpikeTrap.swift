@@ -11,7 +11,7 @@
 struct SpikeTrap {
     /// The bottom-left of the floor it is set into - two by two (Nov 2026:
     /// "spikes should be 2x2"). The key it is stored under in World.spikes.
-    let tile: GridPoint
+    var tile: GridPoint   // var: a trap can be carried (3D, Dec 2026)
 
     /// Whose base it guards. It never hurts them.
     let owner: TeamID

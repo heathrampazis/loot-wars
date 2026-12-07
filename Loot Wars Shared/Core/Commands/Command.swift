@@ -74,6 +74,9 @@ enum Command {
     case placeSpikes(GridPoint)
     /// Set a sticky trap here (3D) - see SpikeSystem.
     case placeSticky(GridPoint)
+    /// Carry one of your own turrets or traps from where it stands (its origin
+    /// tile) to a new one - 3D only (Dec 2026), see PlacementSystem.canMove.
+    case moveDefense(GridPoint, GridPoint)
 
     /// Move one item from a hotbar slot into an open chest, and back again.
     ///
