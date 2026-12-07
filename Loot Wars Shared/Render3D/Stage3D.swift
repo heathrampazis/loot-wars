@@ -968,6 +968,10 @@ final class Stage3D {
 
         var darkUntil: Double = 0
         var healUntil: Double = 0
+        /// Poisoned: a sickly green while standing in stink gas.
+        var sickUntil: Double = 0
+        /// How sick the figure looks, eased.
+        var sickness: Double = 0
         /// Which look the body and helmet have on: 0 normal, 1 hit, 2 healed.
         var look = 0
         /// While darkened: the nodes and the geometry to put back.
@@ -1139,6 +1143,12 @@ final class Stage3D {
                        && (cloud.centre - actor.position).length < cloud.radius * (0.55 + 0.33 * cloud.density)
                }) {
                 rig.poisonTick = time
+                rig.sickUntil = time + 0.35
+                // Every other one a little skull off the head.
+                if Bool.random() {
+                    skullWisp(at: SCNVector3(Float.random(in: -0.25...0.25), 1.0, 0.1),
+                              size: Float.random(in: 0.26...0.34), rise: 0.8, life: 1.1, in: rig.holder)
+                }
                 let angle = Double.random(in: 0..<(2 * .pi))
                 let x = Float(cos(angle) * 0.3), z = Float(sin(angle) * 0.3)
                 let start = Float.random(in: 0.2...0.8)
@@ -1212,9 +1222,19 @@ final class Stage3D {
             let lead = Stage3D.lookYaw(t + 0.25) * s
             rig.turn.eulerAngles = SCNVector3(0, Float(facing + yaw), 0)
             rig.pupilTurn.eulerAngles = SCNVector3(0, Float((lead - yaw) * 0.9), 0)
-            let b = Float(Stage3D.blink(t))
+            // Poisoned: droopy half-shut eyes and a woozy wobble (Dec 2026:
+            // "look sad/sick").
+            rig.sickness += ((time < rig.sickUntil ? 1 : 0) - rig.sickness) * min(1, lastDt * 4)
+            let b = Float(Stage3D.blink(t) * (1 - 0.5 * rig.sickness))
             rig.eyes.scale = SCNVector3(1, b, 1)
             rig.pupilBlink.scale = SCNVector3(1, b, 1)
+            if rig.sickness > 0.01 {
+                rig.turn.eulerAngles.z = Float(0.07 * rig.sickness * sin(time * 2.6))
+                rig.turn.eulerAngles.x = Float(0.05 * rig.sickness)
+            } else {
+                rig.turn.eulerAngles.z = 0
+                rig.turn.eulerAngles.x = 0
+            }
 
             // The walk: feet stay on the ground. A small, smooth bob with a
             // touch of squash as each step lands and the faintest rock - kept small (Dec 2026: the bigger
@@ -1271,7 +1291,7 @@ final class Stage3D {
                 }
             }
             rig.lastHealth = actor.isAlive ? actor.health : nil
-            shade(rig, look: time < rig.darkUntil ? 1 : (time < rig.healUntil ? 2 : 0))
+            shade(rig, look: time < rig.darkUntil ? 1 : (time < rig.healUntil ? 2 : (time < rig.sickUntil ? 3 : 0)))
 
             // The blaster points where you aim, held at the side you aim to.
             let aim = actor.aim
@@ -1875,6 +1895,134 @@ final class Stage3D {
     // whose edge rolls in slow lobes, and a smaller core drifting inside it,
     // both from the same outline maths, rebuilt a dozen times a second.
 
+    private static var wispMaterials: [String: SCNMaterial] = [:]
+
+    /// A flat, unlit sprite material from a drawing, cached by name.
+    private static func wispMaterial(_ name: String, draw: (CGContext) -> Void) -> SCNMaterial {
+        if let made = wispMaterials[name] { return made }
+        let side: CGFloat = 128
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            draw(context.cgContext)
+        }
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = image
+        m.blendMode = .alpha
+        m.writesToDepthBuffer = false
+        m.isDoubleSided = true
+        wispMaterials[name] = m
+        return m
+    }
+
+    /// The gas's own green, for wisps.
+    private static let wispGreen = UIColor(red: 0.78, green: 0.96, blue: 0.6, alpha: 1)
+
+    private static func sprite(_ material: SCNMaterial, size: Float, name: String) -> SCNNode {
+        let plane = SCNPlane(width: CGFloat(size), height: CGFloat(size))
+        plane.materials = [material]
+        let node = SCNNode(geometry: plane)
+        node.eulerAngles = SCNVector3(-Stage3D.pitch, 0, 0)
+        node.castsShadow = false
+        node.renderingOrder = 60
+        node.name = name
+        return node
+    }
+
+    /// A skull made of gas (Dec 2026, after Brawl Stars: "integrated into the
+    /// smoke"): a puff swells, the skull forms out of it - drawn in the gas's
+    /// own green, as a line, hollow eyes - rises, and comes apart into little
+    /// puffs that drift off and fade. `size` across.
+    private func skullWisp(at start: SCNVector3, size: Float, rise: Float, life: Double, in parent: SCNNode) {
+        // The skull is built out of puffs (Dec 2026: "skulls made of smoke",
+        // after Brawl Stars): one flat gas green, a lumpy edge of round beads
+        // round the head, bumps for the jaw, and bubbly eye holes, nose and
+        // tooth gaps cut through. Three hand-wobbled versions, so no two look
+        // machine-made ("too perfect").
+        let variant = Int.random(in: 0..<3)
+        let face = Stage3D.wispMaterial("smoke-skull-wide-\(variant)") { gc in
+            var seed = UInt32(variant * 7919 + 17)
+            func roll() -> CGFloat {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                return CGFloat((seed >> 16) & 0x7FFF) / 32_767
+            }
+            // A warped oval: its edge swells and pinches on two slow waves.
+            func warp(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ wobble: CGFloat) {
+                let phase = roll() * 6
+                let path = UIBezierPath()
+                for i in 0..<40 {
+                    let a = CGFloat(i) / 40 * 2 * .pi
+                    let w = 1 + wobble * (0.6 * sin(a * 3 + phase) + 0.4 * sin(a * 5 - phase * 1.7))
+                    let point = CGPoint(x: cx + cos(a) * rx * w, y: cy + sin(a) * ry * w)
+                    if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                path.close()
+                path.fill()
+            }
+            // Wide, with a lumpy edge of warped puffs round it and a row of
+            // drips for the jaw (Dec 2026, after Heath's Brawl Stars crop).
+            Stage3D.wispGreen.setFill()
+            warp(64, 56, 40, 26, 0.06)
+            for k in 0..<12 {
+                let a = CGFloat(k) / 12 * 2 * .pi
+                let r = 13 + roll() * 4
+                warp(64 + cos(a) * 44, 54 + sin(a) * 30, r, r * (0.85 + roll() * 0.3), 0.12)
+            }
+            for x in [44, 57, 71, 84] as [CGFloat] {
+                warp(x + (roll() - 0.5) * 3, 88 + (roll() - 0.5) * 3, 9 + roll() * 3, 8 + roll() * 3, 0.12)
+            }
+            gc.setBlendMode(.clear)
+            for eye in [44, 84] as [CGFloat] {
+                warp(eye + (roll() - 0.5) * 3, 54 + (roll() - 0.5) * 3, 12 + roll() * 2, 13 + roll() * 2, 0.14)
+            }
+            warp(64, 72, 5, 5.5, 0.2)
+            gc.setBlendMode(.normal)
+        }
+        let puffMaterial = Stage3D.wispMaterial("puff") { _ in
+            Stage3D.wispGreen.withAlphaComponent(0.9).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 8, y: 8, width: 112, height: 112)).fill()
+        }
+        let holder = SCNNode()
+        holder.position = start
+        let skull = Stage3D.sprite(face, size: size, name: "face")
+        // Each one leaning its own way.
+        skull.eulerAngles.z = Float.random(in: -0.3...0.3)
+        holder.addChildNode(skull)
+        var puffs: [(node: SCNNode, angle: Float)] = []
+        for index in 0..<5 {
+            let puff = Stage3D.sprite(puffMaterial, size: size * (index == 0 ? 0.7 : 0.32), name: "puff")
+            puff.opacity = 0
+            holder.addChildNode(puff)
+            puffs.append((node: puff, angle: Float(index) * 1.57 + 0.4))
+        }
+        parent.addChildNode(holder)
+        let sway = Double.random(in: 0..<(2 * .pi))
+        animate(holder, life: life) { node, t in
+            node.position = SCNVector3(start.x + Float(0.1 * sin(t * 5 + sway)), start.y + rise * Float(t), start.z)
+            // Forms out of a puff...
+            let form = min(1, t / 0.22)
+            let shown: Double = t < 0.22 ? form : (t < 0.58 ? 1 : max(0, 1 - (t - 0.58) / 0.2))
+            let grow = Float(0.45 + 0.55 * Stage3D.backOut(form))
+            skull.scale = SCNVector3(grow, grow, grow)
+            skull.opacity = CGFloat(shown)
+            let birth = puffs[0].node
+            birth.opacity = CGFloat(t < 0.3 ? 0.85 * sin(t / 0.3 * .pi) : 0)
+            let b = Float(0.5 + t / 0.3 * 0.7)
+            birth.scale = SCNVector3(b, b, b)
+            // ...and comes apart into little puffs.
+            let apart = t > 0.55 ? (t - 0.55) / 0.45 : 0
+            for puff in puffs.dropFirst() {
+                let out = Float(Stage3D.cubicOut(apart)) * size * 0.7
+                puff.node.position = SCNVector3(cos(puff.angle) * out, sin(puff.angle) * out * 0.6, 0)
+                puff.node.opacity = CGFloat(apart > 0 ? 0.85 * (1 - apart) : 0)
+                let k = Float(0.6 + 0.8 * apart)
+                puff.node.scale = SCNVector3(k, k, k)
+            }
+        }
+    }
+
     private final class CloudRig {
         let holder = SCNNode()
         let body = SCNNode()
@@ -1884,6 +2032,7 @@ final class Stage3D {
         var layers: [SCNNode] = []
         var phase: Double
         var rebuiltAt: Double = -1
+        var skullAt: Double = 0
         let foam: Bool
         init(foam: Bool, phase: Double) {
             self.foam = foam
@@ -2024,6 +2173,16 @@ final class Stage3D {
             rig.holder.opacity = CGFloat(density * (inside ? 0.6 : 1))
             let k = Float(0.62 + density * 0.38)
             rig.holder.scale = SCNVector3(k, 1, k)
+
+            // Cartoon skulls drifting up out of stink gas (Dec 2026).
+            if !rig.foam, density > 0.3, time - rig.skullAt >= 0.45 {
+                rig.skullAt = time + Double.random(in: 0...0.2)
+                let angle = Double.random(in: 0..<(2 * .pi))
+                let reach = cloud.radius * Double(k) * Double.random(in: 0.1...0.7)
+                let x = Float(cloud.centre.x + cos(angle) * reach), z = -Float(cloud.centre.y + sin(angle) * reach)
+                skullWisp(at: SCNVector3(x, 0.4, z), size: Float.random(in: 0.45...0.65), rise: 1.0,
+                          life: 1.8, in: effects)
+            }
         }
     }
 
@@ -3115,7 +3274,8 @@ final class Stage3D {
         for case let node? in [rig.body, rig.helmet] {
             guard let geometry = node.geometry, let copy = geometry.copy() as? SCNGeometry else { continue }
             copy.materials = geometry.materials.map {
-                look == 1 ? ToonMaterials.darkened($0) : ToonMaterials.healed($0)
+                look == 1 ? ToonMaterials.darkened($0)
+                    : (look == 3 ? ToonMaterials.sickened($0) : ToonMaterials.healed($0))
             }
             rig.lit.append((node: node, geometry: geometry))
             node.geometry = copy

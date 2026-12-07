@@ -570,8 +570,9 @@ enum ToonMaterials {
     private static var modes: [Int: SCNMaterial] = [:]
     private static var darkModes: [Int: SCNMaterial] = [:]
     private static var healModes: [Int: SCNMaterial] = [:]
+    private static var sickModes: [Int: SCNMaterial] = [:]
 
-    private static func make(_ mode: Int, dark: Bool = false, heal: Bool = false) -> SCNMaterial {
+    private static func make(_ mode: Int, dark: Bool = false, heal: Bool = false, sick: Bool = false) -> SCNMaterial {
         let m = SCNMaterial()
         m.lightingModel = cheapLighting ? .constant : .lambert
         m.diffuse.contents = ToonPalette.image ?? UIColor.white
@@ -580,7 +581,7 @@ enum ToonMaterials {
         m.diffuse.mipFilter = .none
         m.diffuse.wrapS = .clamp
         m.diffuse.wrapT = .clamp
-        m.shaderModifiers = [.fragment: fragment(mode, dark: dark, heal: heal)]
+        m.shaderModifiers = [.fragment: fragment(mode, dark: dark, heal: heal, sick: sick)]
         m.isDoubleSided = false
         // Fading figures (invisibility, foam) draw only their front-most
         // surface, so no part shows through another and flickers as the
@@ -615,7 +616,17 @@ enum ToonMaterials {
         return m
     }
 
+    /// The same material gone a sickly olive green - poisoned (Dec 2026).
+    static func sickened(_ material: SCNMaterial) -> SCNMaterial {
+        guard let mode = modes.first(where: { $0.value === material })?.key else { return material }
+        if let made = sickModes[mode] { return made }
+        let m = make(mode, sick: true)
+        sickModes[mode] = m
+        return m
+    }
+
     static func usePalette(_ image: UIImage) {
+        for (_, m) in sickModes { m.diffuse.contents = image }
         for (_, m) in modes { m.diffuse.contents = image }
         for (_, m) in darkModes { m.diffuse.contents = image }
         for (_, m) in healModes { m.diffuse.contents = image }
@@ -631,7 +642,7 @@ enum ToonMaterials {
         return m
     }()
 
-    private static func fragment(_ mode: Int, dark: Bool = false, heal: Bool = false) -> String {
+    private static func fragment(_ mode: Int, dark: Bool = false, heal: Bool = false, sick: Bool = false) -> String {
         let L = Toon.norm(Toon.lightDirection)
         let tint = Toon.shadowTint
         var body = """
@@ -658,6 +669,7 @@ enum ToonMaterials {
         float3 o = mix(s * float3(\(tint.x), \(tint.y), \(tint.z)), s, lit);
         \(dark ? "o *= 0.65;" : "")
         \(heal ? "o = mix(o, float3(0.42, 0.9, 0.5), 0.45);" : "")
+        \(sick ? "o = mix(o, float3(0.62, 0.78, 0.3), 0.42) * 0.88;" : "")
         float3 outL = mix(o / 12.92, pow((o + 0.055) / 1.055, float3(2.4)), step(float3(0.04045), o));
         _output.color.rgb = outL * _output.color.a;
 
