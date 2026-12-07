@@ -23,6 +23,9 @@ enum Bodies {
     /// How much further than the body a pickup reaches, in tiles, in 3D.
     static let pickupReach = 0.3
 
+    /// How much further a chest can be reached from, in tiles, in 3D.
+    static let chestReachBonus = 0.6
+
     static var solid = false
 
     /// Half the figure's footprint: its body is 0.33 tiles round, and a box a

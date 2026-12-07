@@ -185,6 +185,9 @@ final class MatchPanelNode: SKNode {
         }
     }
 
+    /// Where the purse sits, for tokens flying into it.
+    var pursePoint: CGPoint { purse.position }
+
     func update(with world: World) {
         if let player = world.localPlayer { purse.setValue(player.tokens) }
         kills.setValue(world.stats[world.localPlayerID]?.kills ?? 0)
