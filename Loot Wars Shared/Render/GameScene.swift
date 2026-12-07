@@ -1698,6 +1698,38 @@ final class GameScene: SKScene {
     /// Heath, "a bit more animation for picking up items". It arcs up off
     /// your figure and drops into the slot it went to, which swells to catch
     /// it. Gear you put straight on gets nothing extra.
+    /// Tokens you picked up fly from you up into the purse (3D, Dec 2026):
+    /// one ticket for a golden token, up to three for ordinary ones, each on
+    /// its own arc, shrinking as they go in.
+    private func flyTokens(_ amount: Int) {
+        guard let player = world.localPlayer, player.isAlive, !matchDone else { return }
+        let golden = amount >= GameConfig.Arcade.goldenValue
+        let texture = ItemArt.texture(for: .token(amount))
+        let start = hudPoint(fromMap: GridGeometry.point(for: player.position), lift: 0.6)
+        let end = hud.convert(matchPanel.pursePoint, from: matchPanel)
+        let count = golden ? 1 : min(max(amount, 1), 3)
+        for index in 0..<count {
+            let icon = SKSpriteNode(texture: texture, size: ItemArt.size(of: texture, fittingInto: golden ? 30 : 24))
+            icon.zPosition = 1040
+            icon.position = CGPoint(x: start.x + CGFloat(index - count / 2) * 10, y: start.y)
+            icon.setScale(0.01)
+            hud.addChild(icon)
+            let path = CGMutablePath()
+            path.move(to: icon.position)
+            let peak = CGPoint(x: (icon.position.x + end.x) / 2 + CGFloat.random(in: -40...40),
+                               y: max(icon.position.y, end.y) + 50)
+            path.addQuadCurve(to: end, control: peak)
+            let flight = Motion.eased(.follow(path, asOffset: false, orientToPath: false, duration: 0.5),
+                                      Motion.cubicOut)
+            icon.run(.sequence([
+                .wait(forDuration: Double(index) * 0.07),
+                .scale(to: 1, duration: 0.08),
+                .group([flight, .sequence([.wait(forDuration: 0.3), .scale(to: 0.55, duration: 0.2)])]),
+                .removeFromParent()
+            ]))
+        }
+    }
+
     private func flyPickup(_ type: ItemType, worn: Bool) {
         // Where it was lying - GroundItemRenderer took it off the map at once
         // for this, so there is only ever one of it on screen. Read every time
@@ -2268,10 +2300,11 @@ final class GameScene: SKScene {
                 SoundPlayer.shared.play(worn ? .upgrade : .collect)
                 flyPickup(type, worn: worn)
 
-            case .tokensPickedUp(_, let who):
+            case .tokensPickedUp(let amount, let who):
                 // Yours only, like any other pickup.
                 guard who == world.localPlayerID else { break }
                 SoundPlayer.shared.play(.token)
+                if Stage3D.shared.isActive { flyTokens(amount) }
 
             case .flagPlaced(let team):
                 // Yours going up is worth a line; everybody else's is not news.

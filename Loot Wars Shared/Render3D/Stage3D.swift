@@ -1172,6 +1172,9 @@ final class Stage3D {
         var glow: SCNNode?
         let phase: Double
         let ticket: Bool
+        /// Thrown out of something (a machine paying out): where from, and when.
+        var launchFrom: Vec2?
+        var launchAt: Double = 0
 
         init(_ pickup: Pickup, phase: Double) {
             self.phase = phase
@@ -1195,7 +1198,16 @@ final class Stage3D {
         }
     }
 
+    /// Each machine's payout timer last frame: it jumps back up the moment the
+    /// machine pays out, which is when it should pulse.
+    private var emitTimers: [ArcadeID: Double] = [:]
+    private var paidOutAt: [ArcadeID: Double] = [:]
+
     private func syncItems(_ world: World) {
+        for (id, machine) in world.arcades {
+            if machine.emitTimer > (emitTimers[id] ?? 0) + 0.05 { paidOutAt[id] = time }
+            emitTimers[id] = machine.emitTimer
+        }
         for id in items.keys where world.groundItems[id] == nil {
             if let rig = items[id] { vanish(rig.holder) }
             items[id] = nil
@@ -1208,7 +1220,35 @@ final class Stage3D {
                 rig = ItemRig(item.pickup, phase: Double(id.raw) * 0.9)
                 content.addChildNode(rig.holder)
                 items[id] = rig
-                appear(rig.holder)
+                // A token a machine has just paid out comes out of that machine.
+                var source = item.launchedFrom
+                if source == nil, case .token = item.pickup, time > 0.5 {
+                    source = world.arcades.values
+                        .filter { time - (paidOutAt[$0.id] ?? -9) < 0.15 && ($0.centre - item.position).length < 3.5 }
+                        .min { ($0.centre - item.position).length < ($1.centre - item.position).length }?
+                        .centre
+                }
+                if let source, time > 0.5 {
+                    // Dispensed (Dec 2026): it flies out of the machine.
+                    rig.launchFrom = source
+                    rig.launchAt = time
+                    dispense(near: source)
+                } else {
+                    appear(rig.holder)
+                }
+            }
+            let flight = rig.launchFrom.map { _ in (time - rig.launchAt) / 0.5 } ?? 1
+            if let source = rig.launchFrom, flight < 1 {
+                let from = Stage3D.spot(source, 1.1), to = Stage3D.spot(item.position)
+                let e = Float(flight)
+                rig.holder.position = SCNVector3(from.x + (to.x - from.x) * e,
+                                                 from.y + (to.y - from.y) * e + Float(1.2 * sin(flight * .pi)),
+                                                 from.z + (to.z - from.z) * e)
+                continue
+            }
+            if rig.launchFrom != nil {
+                rig.launchFrom = nil
+                rig.holder.eulerAngles = SCNVector3(0, 0, 0)
             }
             rig.holder.position = Stage3D.spot(item.position)
             rig.holder.isHidden = !inView(item.position)
@@ -1308,6 +1348,7 @@ final class Stage3D {
             target = chest
         }
         if target?.id != rimmed {
+            if let old = rimmed, let holder = chests[old] { holder.scale = SCNVector3(1, 1, 1) }
             chestRim?.removeFromParentNode()
             chestPointer?.removeFromParentNode()
             chestRim = nil
@@ -1335,6 +1376,12 @@ final class Stage3D {
             rim.opacity = CGFloat(0.7 + 0.3 * pulse)
         }
         chestPointer?.position = SCNVector3(0, Float(1.05 + 0.1 * sin(time * 4)), 0)
+        // In reach, it swells a little and breathes (Dec 2026: "appear more
+        // easily interactive").
+        if let rimmed, let holder = chests[rimmed] {
+            let k = Float(1.1 + 0.03 * pulse)
+            holder.scale = SCNVector3(k, k, k)
+        }
     }
 
     /// A white rim round a model: its outline shell again, white and a little
@@ -1443,6 +1490,115 @@ final class Stage3D {
         }
     }
 
+    private static let arcadeCarpet = false
+    private static var rugNode: SCNNode?
+
+    /// An old-school arcade carpet, 1 x 1: dark navy scattered with neon
+    /// squiggles, triangles, rings and dots, inside a pink border. Lit like
+    /// the ground, so shadows fall on it.
+    private static func arcadeRug() -> SCNNode {
+        if let made = rugNode { return made.clone() }
+        let side = 256
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let gc = context.cgContext
+            let frame = CGRect(x: 6, y: 6, width: side - 12, height: side - 12)
+            let shape = UIBezierPath(roundedRect: frame, cornerRadius: 26)
+            UIColor(red: 0.16, green: 0.13, blue: 0.3, alpha: 1).setFill()
+            shape.fill()
+            gc.saveGState()
+            shape.addClip()
+            let neon: [UIColor] = [UIColor(red: 1, green: 0.32, blue: 0.62, alpha: 1),
+                                   UIColor(red: 0.25, green: 0.9, blue: 0.95, alpha: 1),
+                                   UIColor(red: 1, green: 0.85, blue: 0.25, alpha: 1),
+                                   UIColor(red: 0.6, green: 0.45, blue: 1, alpha: 1)]
+            var seed: UInt32 = 7
+            func roll() -> CGFloat {
+                seed = seed &* 1_103_515_245 &+ 12_345
+                return CGFloat((seed >> 16) & 0x7FFF) / 32_767
+            }
+            for index in 0..<34 {
+                let colour = neon[index % neon.count]
+                let x = 16 + roll() * CGFloat(side - 32), y = 16 + roll() * CGFloat(side - 32)
+                let size = 8 + roll() * 12
+                colour.setStroke()
+                colour.setFill()
+                let path = UIBezierPath()
+                switch index % 4 {
+                case 0:
+                    path.move(to: CGPoint(x: x - size, y: y))
+                    path.addCurve(to: CGPoint(x: x + size, y: y),
+                                  controlPoint1: CGPoint(x: x - size / 3, y: y - size),
+                                  controlPoint2: CGPoint(x: x + size / 3, y: y + size))
+                    path.lineWidth = 3
+                    path.stroke()
+                case 1:
+                    path.move(to: CGPoint(x: x, y: y - size * 0.6))
+                    path.addLine(to: CGPoint(x: x + size * 0.6, y: y + size * 0.5))
+                    path.addLine(to: CGPoint(x: x - size * 0.6, y: y + size * 0.5))
+                    path.close()
+                    path.lineWidth = 3
+                    path.stroke()
+                case 2:
+                    UIBezierPath(ovalIn: CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size)).fill()
+                    UIColor(red: 0.16, green: 0.13, blue: 0.3, alpha: 1).setFill()
+                    UIBezierPath(ovalIn: CGRect(x: x - size / 4, y: y - size / 4, width: size / 2, height: size / 2)).fill()
+                default:
+                    UIBezierPath(ovalIn: CGRect(x: x - 3, y: y - 3, width: 6, height: 6)).fill()
+                }
+            }
+            gc.restoreGState()
+            UIColor(red: 1, green: 0.32, blue: 0.62, alpha: 1).setStroke()
+            shape.lineWidth = 7
+            shape.stroke()
+        }
+        let plane = SCNPlane(width: 1, height: 1)
+        let material = SCNMaterial()
+        material.lightingModel = .lambert
+        material.diffuse.contents = image
+        material.writesToDepthBuffer = true
+        plane.materials = [material]
+        let node = SCNNode(geometry: plane)
+        node.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
+        node.castsShadow = false
+        let holder = SCNNode()
+        holder.addChildNode(node)
+        rugNode = holder
+        return holder.clone()
+    }
+
+    private var lastDispense: [ObjectIdentifier: Double] = [:]
+
+    /// A machine paying out (Dec 2026: "arcade machines should animate and
+    /// drop the tokens"): it dips and bounces as the token flies out of it.
+    private func dispense(near source: Vec2) {
+        let at = Stage3D.spot(source)
+        var nearest: SCNNode?
+        var best: Float = 2.5
+        for node in arcades.values {
+            let dx = node.position.x - at.x, dz = node.position.z - at.z
+            let d = (dx * dx + dz * dz).squareRoot()
+            if d < best {
+                best = d
+                nearest = node
+            }
+        }
+        guard let node = nearest, !node.isHidden,
+              let knock = node.childNode(withName: "knock", recursively: false) else { return }
+        let key = ObjectIdentifier(node)
+        guard time - (lastDispense[key] ?? -9) > 0.2 else { return }
+        lastDispense[key] = time
+        animate(knock, life: 0.45, owned: false) { n, t in
+            let s = t * 0.45
+            let k = exp(-7 * s) * sin(22 * s)
+            n.scale = SCNVector3(Float(1 + 0.09 * k), Float(1 - 0.12 * k), Float(1 + 0.09 * k))
+            n.position = SCNVector3(0, 0, 0)
+            n.rotation = SCNVector4(0, 1, 0, 0)
+        }
+    }
+
     private static func arcadeScale(_ kind: ArcadeKind) -> Float {
         kind == .full ? 1.7 : 1.3
     }
@@ -1463,6 +1619,14 @@ final class Stage3D {
             content.addChildNode(node)
             arcades[id] = node
             arcadeTops[id] = 1.72 * s
+            // The map's own machines on an arcade carpet (Dec 2026) - off for
+            // now: "too aggressive and random".
+            if Stage3D.arcadeCarpet, machine.owner == nil {
+                let rug = Stage3D.arcadeRug()
+                rug.scale = SCNVector3(Float(machine.kind.width) + 0.5, 1, Float(machine.kind.height) + 0.5)
+                rug.position = SCNVector3(0, 0.012, 0)
+                node.addChildNode(rug)
+            }
             appear(node)
         }
     }

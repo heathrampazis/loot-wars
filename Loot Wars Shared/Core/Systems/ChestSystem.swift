@@ -488,7 +488,10 @@ enum ChestSystem {
     /// you out of reach - so an open panel is a picture of a chest, never a claim
     /// on it.
     static func canReach(_ chest: Chest, from actor: Actor) -> Bool {
-        actor.hitbox.expanded(by: GameConfig.Chest.openReach).intersects(chest.hitbox)
+        // Further in the 3D world (Dec 2026: "interact with the chest from a
+        // further distance").
+        let reach = GameConfig.Chest.openReach + (Bodies.solid ? Bodies.chestReachBonus : 0)
+        return actor.hitbox.expanded(by: reach).intersects(chest.hitbox)
     }
 
     /// Putting something IN is still yours alone - stocking somebody else's base
