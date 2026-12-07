@@ -247,7 +247,9 @@ enum ToonIcons {
     private static func render(_ pickup: Pickup) -> UIImage? {
         // Nothing to draw for a pickup with no 3D model: it keeps its 2D art.
         guard build(pickup, ToonBuilder(scale: outlineScale).root) else { return nil }
-        let decal: SCNNode? = pickup == .item(.foam) ? ToonModels.foamDecal() : nil
+        var decal: SCNNode?
+        if pickup == .item(.foam) { decal = ToonModels.canDecal(Stage3D.questionMaterial(1, white: true)) }
+        if pickup == .item(.stink) { decal = ToonModels.canDecal(Stage3D.skullMaterial(0, white: true)) }
         return snapshot(decal: decal) { root in _ = build(pickup, root) }
     }
 

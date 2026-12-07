@@ -476,9 +476,12 @@ enum ToonModels {
 
     /// The foam's own derpy question mark (Heath's pick, the second one), in
     /// white on the front of the foam can's label.
-    static func foamDecal() -> SCNNode {
+    /// The sign on a can's label, laid on as a picture: the foam's derpy
+    /// question mark (Heath's pick, the second) or the stink's smoke skull
+    /// (the first), in white.
+    static func canDecal(_ material: SCNMaterial) -> SCNNode {
         let plane = SCNPlane(width: 0.21, height: 0.21)
-        plane.materials = [Stage3D.questionMaterial(1, white: true)]
+        plane.materials = [material]
         let node = SCNNode(geometry: plane)
         node.position = SCNVector3(0.135, 0.33, 0.258)
         node.eulerAngles = SCNVector3(0, 0, -25 * Float.pi / 180)
@@ -491,7 +494,7 @@ enum ToonModels {
     /// front - a skull for stink, a question mark for foam - and a cap in
     /// the darker colour. No smoke.
     private static func canItem(_ root: TG, label: Col, cap: Col, skull: Bool) {
-        let metal = Toon.h("#C9D1DB"), dark = Toon.h("#8E99A8"), white = Toon.h("#FFFFFF"), ink = Toon.h("#2B2F3A")
+        let metal = Toon.h("#C9D1DB"), dark = Toon.h("#8E99A8")
         let g = root.sub(Toon.X(F3(0, 0.04, 0), F3(0, 0, -25), 1))
         g.add(Toon.rcyl(0.24, 0.6, 0.06, 32, 6), Toon.X(F3(0, 0.33, 0)), metal)
         // Rims round the bottom and the shoulder.
@@ -499,15 +502,8 @@ enum ToonModels {
         g.add(Toon.rcyl(0.246, 0.035, 0.01, 32, 2), Toon.X(F3(0, 0.58, 0)), dark, 0)
         // The label, and its sign facing out.
         g.add(Toon.rcyl(0.247, 0.3, 0.01, 32, 2), Toon.X(F3(0, 0.32, 0)), label, 0)
-        let z: Float = 0.252
-        if skull {
-            g.add(Toon.sphere(0.075, 16), Toon.X(F3(0, 0.345, z), F3(0, 0, 0), F3(1, 0.9, 0.25)), white, 0)
-            g.add(Toon.rbox(0.07, 0.045, 0.02, 0.012, 4), Toon.X(F3(0, 0.282, z - 0.004)), white, 0)
-            for x: Float in [-0.028, 0.028] {
-                g.add(Toon.sphere(0.022, 10), Toon.X(F3(x, 0.345, z + 0.016), F3(0, 0, 0), F3(1, 1.1, 0.3)), ink, 0)
-            }
-        }
-        // (The foam can's question mark is a picture laid on - foamDecal.)
+        // (The sign - skull or question mark - is a picture laid on: canDecal.)
+        _ = skull
         // The cap and its nozzle.
         g.add(Toon.rcyl(0.19, 0.12, 0.04, 28, 4), Toon.X(F3(0, 0.69, 0)), cap)
         g.add(Toon.rcyl(0.05, 0.07, 0.015, 14, 2), Toon.X(F3(0.06, 0.78, 0)), dark)
@@ -1211,11 +1207,14 @@ enum ToonModels {
         case .bomb:
             return (cached(key, scale: 0.66) { bombItem($0) }, 0.66)
         case .stink:
-            return (cached(key, scale: 0.66) { stinkItem($0) }, 0.66)
+            // Bigger on the ground (Dec 2026: "cans item drops should be bigger").
+            let node = cached(key, scale: 0.84) { stinkItem($0) }
+            node.addChildNode(canDecal(Stage3D.skullMaterial(0, white: true)))
+            return (node, 0.84)
         case .foam:
-            let node = cached(key, scale: 0.64) { foamItem($0) }
-            node.addChildNode(foamDecal())
-            return (node, 0.64)
+            let node = cached(key, scale: 0.84) { foamItem($0) }
+            node.addChildNode(canDecal(Stage3D.questionMaterial(1, white: true)))
+            return (node, 0.84)
         case .fireworks:
             return (cached(key, scale: 0.7) { fireworkItem($0) }, 0.7)
         // Bigger than the HTML's 0.6 and 0.56 (Dec 2026: Heath, "need to be bigger").

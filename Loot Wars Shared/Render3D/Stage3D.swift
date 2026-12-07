@@ -1944,6 +1944,49 @@ final class Stage3D {
     /// The gas's own green, for wisps.
     private static let wispGreen = UIColor(red: 0.78, green: 0.96, blue: 0.6, alpha: 1)
 
+    /// The smoke skull (wide, lumpy, warped - see skullWisp), as a picture:
+    /// in the gas's green, or white for the stink can's label.
+    static func skullMaterial(_ variant: Int, white: Bool = false) -> SCNMaterial {
+        wispMaterial("smoke-skull-wide-\(variant)\(white ? "-white" : "")", draw: { gc in
+            var seed = UInt32(variant * 7919 + 17)
+            func roll() -> CGFloat {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                return CGFloat((seed >> 16) & 0x7FFF) / 32_767
+            }
+            // A warped oval: its edge swells and pinches on two slow waves.
+            func warp(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ wobble: CGFloat) {
+                let phase = roll() * 6
+                let path = UIBezierPath()
+                for i in 0..<40 {
+                    let a = CGFloat(i) / 40 * 2 * .pi
+                    let w = 1 + wobble * (0.6 * sin(a * 3 + phase) + 0.4 * sin(a * 5 - phase * 1.7))
+                    let point = CGPoint(x: cx + cos(a) * rx * w, y: cy + sin(a) * ry * w)
+                    if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                path.close()
+                path.fill()
+            }
+            // Wide, with a lumpy edge of warped puffs round it and a row of
+            // drips for the jaw (Dec 2026, after Heath's Brawl Stars crop).
+            (white ? UIColor.white : wispGreen).setFill()
+            warp(64, 56, 40, 26, 0.06)
+            for k in 0..<12 {
+                let a = CGFloat(k) / 12 * 2 * .pi
+                let r = 13 + roll() * 4
+                warp(64 + cos(a) * 44, 54 + sin(a) * 30, r, r * (0.85 + roll() * 0.3), 0.12)
+            }
+            for x in [44, 57, 71, 84] as [CGFloat] {
+                warp(x + (roll() - 0.5) * 3, 88 + (roll() - 0.5) * 3, 9 + roll() * 3, 8 + roll() * 3, 0.12)
+            }
+            gc.setBlendMode(.clear)
+            for eye in [44, 84] as [CGFloat] {
+                warp(eye + (roll() - 0.5) * 3, 54 + (roll() - 0.5) * 3, 12 + roll() * 2, 13 + roll() * 2, 0.14)
+            }
+            warp(64, 72, 5, 5.5, 0.2)
+            gc.setBlendMode(.normal)
+        })
+    }
+
     /// The foam's own pale pink, for its wisps.
     private static let wispPink = UIColor(red: 1, green: 0.78, blue: 0.91, alpha: 1)
 
@@ -2010,44 +2053,7 @@ final class Stage3D {
         // tooth gaps cut through. Three hand-wobbled versions, so no two look
         // machine-made ("too perfect").
         let variant = Int.random(in: 0..<(question ? 6 : 3))
-        let face = question ? Stage3D.questionMaterial(variant) : Stage3D.wispMaterial("smoke-skull-wide-\(variant)", draw: { gc in
-            var seed = UInt32(variant * 7919 + 17)
-            func roll() -> CGFloat {
-                seed = seed &* 1_664_525 &+ 1_013_904_223
-                return CGFloat((seed >> 16) & 0x7FFF) / 32_767
-            }
-            // A warped oval: its edge swells and pinches on two slow waves.
-            func warp(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ wobble: CGFloat) {
-                let phase = roll() * 6
-                let path = UIBezierPath()
-                for i in 0..<40 {
-                    let a = CGFloat(i) / 40 * 2 * .pi
-                    let w = 1 + wobble * (0.6 * sin(a * 3 + phase) + 0.4 * sin(a * 5 - phase * 1.7))
-                    let point = CGPoint(x: cx + cos(a) * rx * w, y: cy + sin(a) * ry * w)
-                    if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                }
-                path.close()
-                path.fill()
-            }
-            // Wide, with a lumpy edge of warped puffs round it and a row of
-            // drips for the jaw (Dec 2026, after Heath's Brawl Stars crop).
-            Stage3D.wispGreen.setFill()
-            warp(64, 56, 40, 26, 0.06)
-            for k in 0..<12 {
-                let a = CGFloat(k) / 12 * 2 * .pi
-                let r = 13 + roll() * 4
-                warp(64 + cos(a) * 44, 54 + sin(a) * 30, r, r * (0.85 + roll() * 0.3), 0.12)
-            }
-            for x in [44, 57, 71, 84] as [CGFloat] {
-                warp(x + (roll() - 0.5) * 3, 88 + (roll() - 0.5) * 3, 9 + roll() * 3, 8 + roll() * 3, 0.12)
-            }
-            gc.setBlendMode(.clear)
-            for eye in [44, 84] as [CGFloat] {
-                warp(eye + (roll() - 0.5) * 3, 54 + (roll() - 0.5) * 3, 12 + roll() * 2, 13 + roll() * 2, 0.14)
-            }
-            warp(64, 72, 5, 5.5, 0.2)
-            gc.setBlendMode(.normal)
-        })
+        let face = question ? Stage3D.questionMaterial(variant) : Stage3D.skullMaterial(variant)
         let puffMaterial = Stage3D.wispMaterial(question ? "puff-foam" : "puff") { _ in
             (question ? Stage3D.wispPink : Stage3D.wispGreen).withAlphaComponent(0.9).setFill()
             UIBezierPath(ovalIn: CGRect(x: 8, y: 8, width: 112, height: 112)).fill()
