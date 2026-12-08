@@ -966,6 +966,11 @@ final class Stage3D {
     private static let fadeOpacity: [CGFloat] = [0.3, 0.5, 0.75]
     private static let fadeTo: Float = 0.3
 
+    /// Jelly walls instead of see-through ones (Dec 2026 trial: "absorb into
+    /// the base like jelly when entering and leaving ... see if this looks
+    /// better"). False brings back the fade.
+    static let jellyWalls = true
+
     private static func fadeLevel(_ value: Float) -> Int? {
         value < 0.4 ? 0 : (value < 0.62 ? 1 : (value < 0.88 ? 2 : nil))
     }
@@ -973,6 +978,7 @@ final class Stage3D {
     /// Eases each nearby block towards see-through and the rest back to solid.
     /// Returns the teams whose wall needs rebuilding for it.
     private func updateFade(_ world: World, dt: TimeInterval) -> [TeamID: Set<Int>] {
+        guard !Stage3D.jellyWalls else { return [:] }
         let map = world.map
         // Only a wall's OWN side makes it fade (Dec 2026: "enemy walls should
         // never go transparent when the player walks near"): each figure fades
@@ -1074,6 +1080,10 @@ final class Stage3D {
         var beaming = false
         var wasGlad = false
         var cheerAt: Double = 0
+        /// Jelly walls (Dec 2026): standing in your own wall, when that last
+        /// changed.
+        var inWall = false
+        var jellyAt: Double = -9
         /// Turned to the camera until then - raids and wins (Dec 2026).
         var faceCameraUntil: Double = 0
         var pupils = SCNNode()
@@ -1485,6 +1495,7 @@ final class Stage3D {
             rig.lastHealth = actor.isAlive ? actor.health : nil
             shade(rig, look: time < rig.darkUntil ? 1 : (time < rig.healUntil ? 2 : (time < rig.sickUntil ? 3 : 0)))
 
+            if Stage3D.jellyWalls { jelly(rig, actor: actor, map: world.map) }
             holdGun(rig, actor: actor, dt: dt, t: t, walking: walking)
 
             // The floor circle breathes and bumps with each step.
@@ -1780,6 +1791,68 @@ final class Stage3D {
                 let turn = y <= 0.021 ? Float(0) : Float(s)
                 node.eulerAngles = SCNVector3(spin.x * turn, spin.y * turn, spin.z * turn)
                 node.opacity = CGFloat(t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25)
+            }
+        }
+    }
+
+    // MARK: Jelly walls (Dec 2026 trial)
+
+    /// Going into your own wall like pushing into jelly: the figure squashes
+    /// and wobbles as it goes in and as it comes out, and a ripple and a few
+    /// blobs splash off the wall top. (Also tried: goo round the head, the
+    /// blocks giving, a see-through coat, a rolled lip, a solid skin - all
+    /// dropped.)
+    private func jelly(_ rig: ActorRig, actor: Actor, map: TileMap) {
+        let tile = GridPoint(containing: actor.feet)
+        let inside = actor.isAlive && map[tile].blockOwner == actor.team
+        if inside != rig.inWall {
+            rig.inWall = inside
+            rig.jellyAt = time
+            if !rig.holder.isHidden { splash(rig, entering: inside) }
+        }
+
+        // The wobble going through: a squash that rings out.
+        let age = time - rig.jellyAt
+        if age < 0.75 {
+            let w = Float(0.17 * exp(-age * 6) * sin(age * 27))
+            let s = rig.waddle.scale
+            rig.waddle.scale = SCNVector3(s.x * (1 + w), s.y * (1 - w), s.z * (1 + w))
+        }
+        // Nothing while inside: just the splash going in and out (Dec 2026 -
+        // a goo coat round the figure was tried in several shapes and read as
+        // "a weird overlay").
+    }
+
+    /// The splash as somebody goes into or out of their wall: a ripple on the
+    /// wall top and a few blobs of it bouncing off.
+    private func splash(_ rig: ActorRig, entering: Bool) {
+        let colour = Toon.col(RenderPalette.colour(for: rig.team))
+        let p = rig.holder.position
+        let ring = ToonModels.flatRing(colour)
+        ring.position = SCNVector3(p.x, 0.93, p.z)
+        effects.addChildNode(ring)
+        animate(ring, life: 0.4) { node, t in
+            let k = Float(0.3 + 0.7 * Stage3D.cubicOut(t))
+            node.scale = SCNVector3(k, 1, k)
+            node.opacity = CGFloat(0.9 * (1 - t))
+        }
+        for index in 0..<(entering ? 5 : 4) {
+            let blob = ToonModels.puff(colour)
+            let from = SCNVector3(p.x, 0.95, p.z)
+            blob.position = from
+            effects.addChildNode(blob)
+            let angle = Double(index) / 5 * 2 * .pi + Double.random(in: -0.4...0.4)
+            let out = Double.random(in: 0.35...0.6)
+            let up = Double.random(in: 1.4...2.2)
+            let size = Float.random(in: 0.7...1.1)
+            animate(blob, life: 0.5) { node, t in
+                let s = t * 0.5
+                let y = max(0.05, Double(from.y) + up * s - 0.5 * 12 * s * s)
+                node.position = SCNVector3(from.x + Float(cos(angle) * out * t), Float(y),
+                                           from.z + Float(sin(angle) * out * t))
+                let squash = Float(1 + 0.3 * sin(t * 20) * (1 - t))
+                let k = size * Float(1 - t * t)
+                node.scale = SCNVector3(k * squash, k / squash, k * squash)
             }
         }
     }
