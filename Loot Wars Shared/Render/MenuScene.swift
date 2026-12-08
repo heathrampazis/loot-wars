@@ -47,6 +47,19 @@ final class MenuScene: SKScene {
     /// - see MenuBackdrop. Moved as one by the drift.
     private let backdrop = MenuBackdrop()
 
+    /// The 3D world behind the menu (Dec 2026: "the background render should
+    /// align more with the 3d game ... fun and vibrant and immersive"): the
+    /// same map, live in SceneKit, sharp rather than frosted, with people
+    /// cheering now and then and fireworks going off over the bases.
+    private var scenery3D = false
+    /// The game's own Stage3D, live behind this view and not blurred: a
+    /// blurred copy had to be drawn off screen every frame and was choppy
+    /// (Dec 2026: "if it cant be smooth then dont make it blurred at all").
+    private var stage: Stage3D? { scenery3D ? Stage3D.shared : nil }
+    private let menuCam = SKCameraNode()
+    private var cheerClock = 1.0
+    private var showClock = 2.5
+
     /// The blur over it, and the thing that moves.
     ///
     /// NOT rasterised any more. It was, back when the map behind it stood still:
@@ -216,6 +229,7 @@ final class MenuScene: SKScene {
     }
 
     override func willMove(from view: SKView) {
+        if scenery3D { Stage3D.shared.end(by: self) }
         nameInput.resignFirstResponder()
         nameInput.removeFromSuperview()
     }
@@ -245,6 +259,28 @@ final class MenuScene: SKScene {
     /// Behind frosted glass, as before - the bases and people come through it as
     /// shapes and colour, which is enough to say what the game is.
     private func buildScenery() {
+        scenery3D = Stage3D.wanted
+        blur.removeAllChildren()
+        blur.removeFromParent()
+        childNode(withName: "glass")?.removeFromParent()
+        if scenery3D {
+            backdrop.build()
+            if let made = backdrop.generated {
+                Stage3D.shared.begin(map: made.map, biomes: made.biomes, claims: made.claims, trees: made.trees,
+                                     by: self, menu: true)
+                backgroundColor = .clear
+                // A wider view than a match's, so a few bases are in it.
+                menuCam.setScale(1.3)
+                // Only a breath of veil: the colours stay bright.
+                let glass = SKSpriteNode(color: RenderPalette.menuVeil.withAlphaComponent(0.08), size: .zero)
+                glass.name = "glass"
+                glass.zPosition = -9
+                addChild(glass)
+                return
+            }
+        }
+        Stage3D.shared.end(by: self)
+        backgroundColor = RenderPalette.floorLight
         backdrop.build()
         backdrop.node.removeFromParent()
         backdrop.node.setScale(MenuScene.sceneryScale)
@@ -290,11 +326,18 @@ final class MenuScene: SKScene {
         // off when the sheet closes.
         fadeNameInput(dt: dt)
 
+        // The 3D setting changed under the menu: rebuild what is behind it.
+        if Stage3D.wanted != scenery3D {
+            buildScenery()
+            build()
+        }
+
         let frozen = sheet.isOpen
         if blur.shouldRasterize != frozen { blur.shouldRasterize = frozen }
         if !frozen {
             driftClock += dt
             backdrop.update(dt: dt)
+            if scenery3D { sync3D(dt: dt) }
         }
 
         if let insets = view?.safeAreaInsets, insets != laidOutInsets {
@@ -317,12 +360,55 @@ final class MenuScene: SKScene {
         let phaseX = driftClock * 2 * .pi / MenuScene.driftPeriodX
         let phaseY = driftClock * 2 * .pi / MenuScene.driftPeriodY
 
+        // The 3D picture moves by its own camera; the blur stays centred.
+        if scenery3D {
+            blur.position = CGPoint(x: size.width / 2, y: size.height / 2)
+            return
+        }
         blur.position = CGPoint(
             x: size.width / 2 - mapWide / 2 + slackX * CGFloat(sin(phaseX)),
             y: size.height / 2 - mapTall / 2 + slackY * CGFloat(sin(phaseY)))
     }
 
     // MARK: - The front
+
+    /// The 3D backdrop, one frame: the camera drifts slowly over the map the
+    /// way the 2D one does, a random person cheers every couple of seconds,
+    /// and every so often fireworks go off over a base near the middle.
+    private func sync3D(dt: Double) {
+        guard let world = backdrop.world else { return }
+        let tile = GridGeometry.length(ofTiles: 1)
+        let mapWide = GridGeometry.length(ofTiles: Double(GameConfig.Map.width))
+        let mapTall = GridGeometry.length(ofTiles: Double(GameConfig.Map.height))
+        let seenWide = size.width * menuCam.xScale, seenTall = size.height * menuCam.yScale
+        let slackX = max(0, (mapWide - seenWide) / 2) * MenuScene.driftShare
+        let slackY = max(0, (mapTall - seenTall) / 2) * MenuScene.driftShare
+        let phaseX = driftClock * 2 * .pi / MenuScene.driftPeriodX
+        let phaseY = driftClock * 2 * .pi / MenuScene.driftPeriodY
+        menuCam.position = CGPoint(x: mapWide / 2 + slackX * CGFloat(sin(phaseX)),
+                                   y: mapTall / 2 + slackY * CGFloat(sin(phaseY)))
+
+        cheerClock -= dt
+        if cheerClock <= 0 {
+            cheerClock = Double.random(in: 1.2...2.6)
+            if let id = world.actors.keys.randomElement() { stage?.emote(id, .cheer) }
+        }
+        showClock -= dt
+        if showClock <= 0 {
+            showClock = Double.random(in: 4.5...8)
+            let middle = Vec2(x: Double(menuCam.position.x / tile), y: Double(menuCam.position.y / tile))
+            let bases = world.claims.values.map { $0.centreTile.center }
+                .sorted { ($0 - middle).length < ($1 - middle).length }
+            if let near = bases.prefix(2).randomElement() {
+                let spot = near + Vec2(x: Double.random(in: -2...2), y: Double.random(in: -2...2))
+                stage?.play([.fireworks(at: spot)])
+            }
+        }
+
+        guard let stage else { return }
+        stage.sync(world: world, dt: dt, scene: self, camera: menuCam, shake: .zero,
+                   ghost: nil, markers: [])
+    }
 
     private func build() {
         starting = false

@@ -32,7 +32,8 @@ enum ButtonArt {
 
     /// How tall the lip under a button of this height shows.
     static func depth(for height: CGFloat) -> CGFloat {
-        max(3, (height * 0.085).rounded())
+        // Deeper in the 3D look, so it reads as a solid slab.
+        max(3, (height * (inked ? 0.13 : 0.085)).rounded())
     }
 
     /// The face and the lip, ready to add: the lip goes BEHIND the face and
@@ -50,13 +51,37 @@ enum ButtonArt {
         return (face, lip, depth)
     }
 
+    /// The 3D look (Dec 2026: "we should make these buttons 3d not 2d"): with
+    /// the 3D world on, a button is shaded the way the toon shader shades a
+    /// bevelled slab - a flat top, a lit bevel along its top edge, the rest of
+    /// the bevel and the deeper side in the models' own cool shadow tint, and a
+    /// no outline at all. Hard-edged bands, no gradient, no shine. (Black ink
+    /// was tried first: "harsh"; then a thin line in its darkest shade.)
+    static var inked: Bool { Stage3D.wanted }
+
+    /// The toon shader's shadow side: colour times its cool tint.
+    static func toonShadow(_ colour: SKColor) -> SKColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        colour.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return SKColor(red: r * 0.64, green: g * 0.71, blue: b * 0.92, alpha: a)
+    }
+
+    static func mix(_ a: SKColor, _ b: SKColor, _ t: CGFloat) -> SKColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        a.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        b.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return SKColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t,
+                       alpha: a1 + (a2 - a1) * t)
+    }
+
     private enum Part { case face, lip }
 
     private static var cache: [String: SKTexture] = [:]
 
     private static func texture(_ part: Part, size: CGSize, corner: CGFloat,
                                 tone: RenderPalette.MenuTone, rim: CGFloat) -> SKTexture {
-        let key = "\(part)|\(size.width)x\(size.height)|\(corner)|\(rim)|\(tone.face.description)"
+        let key = "\(part)|\(size.width)x\(size.height)|\(corner)|\(rim)|\(tone.face.description)|\(inked)"
         if let held = cache[key] { return held }
 
         let format = UIGraphicsImageRendererFormat.default()
@@ -64,6 +89,48 @@ enum ButtonArt {
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             let bounds = CGRect(origin: .zero, size: size)
             let outer = UIBezierPath(roundedRect: bounds, cornerRadius: corner)
+
+            if inked {
+                let base = tone.face
+                let shadow = toonShadow(base)
+                let turned = mix(base, shadow, 0.62)        // the toon's second band
+                let lit = mix(base, SKColor.white, 0.14)
+                let line = mix(shadow, SKColor.black, 0.35)
+                let cg = context.cgContext
+                switch part {
+                case .lip:
+                    // The side: in shadow, darker again where it turns under.
+                    let side = bounds
+                    let sidePath = outer
+                    shadow.setFill()
+                    sidePath.fill()
+                    cg.saveGState()
+                    sidePath.addClip()
+                    mix(shadow, line, 0.45).setFill()
+                    UIRectFill(CGRect(x: 0, y: side.maxY - side.height * 0.3, width: size.width, height: side.height))
+                    cg.restoreGState()
+                case .face:
+                    // A thin line in the button's own darkest shade, the
+                    // bevel lit along the top and turned away below, the flat
+                    // top inside sitting a touch high.
+                    let edge = bounds
+                    let inner = corner
+                    let edgePath = outer
+                    lit.setFill()
+                    edgePath.fill()
+                    cg.saveGState()
+                    edgePath.addClip()
+                    turned.setFill()
+                    UIBezierPath(roundedRect: edge.offsetBy(dx: 0, dy: rim * 0.9),
+                                 cornerRadius: inner).fill()
+                    cg.restoreGState()
+                    let top = CGRect(x: edge.minX + rim, y: edge.minY + rim * 0.7,
+                                     width: edge.width - 2 * rim, height: edge.height - rim * 1.9)
+                    base.setFill()
+                    UIBezierPath(roundedRect: top, cornerRadius: max(0, inner - rim)).fill()
+                }
+                return
+            }
 
             switch part {
             case .lip:

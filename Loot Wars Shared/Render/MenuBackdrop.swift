@@ -24,7 +24,9 @@ final class MenuBackdrop {
     /// Everything, moved as one by the menu's drift.
     let node = SKNode()
 
-    private var world: World!
+    private(set) var world: World!
+    /// What it was built from - for the 3D world (Dec 2026).
+    private(set) var generated: GeneratedMap?
 
     private let tiles = TileMapRenderer()
     private let claims = ClaimRenderer()
@@ -51,9 +53,12 @@ final class MenuBackdrop {
         let generated = MapFactory.generate(seed: UInt64.random(in: 0..<UInt64.max))
         world = World(generated: generated)
         world.removeLifeLimit()
+        self.generated = generated
 
         furnish(generated)
         dress()
+        // Flags up in every base - they wave in the 3D world.
+        for team in generated.claims.keys.sorted(by: { $0.raw < $1.raw }) { world.placeFlag(for: team) }
 
         tiles.build(from: generated.map, biomes: generated.biomes)
         claims.build(claims: generated.claims)
