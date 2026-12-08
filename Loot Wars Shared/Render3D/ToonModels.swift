@@ -99,6 +99,8 @@ enum ToonModels {
     // pipes, balls, boxes and one slab (the tier 4 stock). Ink collars are the
     // lines the sprite draws where one part goes into another.
 
+    private static let showCollars = false
+
     private enum BC {
         static let yellow = Toon.h("#FFC462")
         static let teal = Toon.h("#3EA27E")
@@ -163,9 +165,11 @@ enum ToonModels {
                 Toon.X(F3((a.x + c.x) / 2, (a.y + c.y) / 2, 0)), col)
     }
 
-    private static func gBall(_ b: GunPx, _ cx: Float, _ cy: Float, _ r: Float, _ col: Col) {
+    /// A ball, `depth` of it front to back: the sprites' round tanks are
+    /// discs, and a full sphere that size read as a bowling ball.
+    private static func gBall(_ b: GunPx, _ cx: Float, _ cy: Float, _ r: Float, _ col: Col, depth: Float = 1) {
         let p = b.p(cx, cy)
-        b.g.add(Toon.sphere(r * b.s, 40), Toon.X(F3(p.x, p.y, 0)), col)
+        b.g.add(Toon.sphere(r * b.s, 40), Toon.X(F3(p.x, p.y, 0), F3(0, 0, 0), F3(1, 1, depth)), col)
     }
 
     /// A grip: the visible capsule (centre, length, thickness) running up at
@@ -183,6 +187,10 @@ enum ToonModels {
     /// direction of that surface's normal: round a tube going in at a slant
     /// the ring is an ellipse.
     private static func gCollar(_ b: GunPx, _ at: F2, _ angle: Float, _ r: Float, _ face: Float? = nil) {
+        // Off (Dec 2026): each part's own outline shell already draws the
+        // line where it meets the next, so these doubled it into a heavy
+        // black ring at every joint. Kept for a quick look back.
+        guard showCollars else { return }
         let q = b.p(at.x, at.y)
         let f = face ?? angle
         let k = 1 / max(0.3, abs(sin((angle - f + 90) * .pi / 180)))
@@ -360,7 +368,7 @@ enum ToonModels {
             gCollar(b, F2(858, 576), 0, 14.5)
         case .three:
             let b = GunPx(root, 1146, 1148, line: line)
-            gBall(b, 329.5, 602.5, 182, BC.yellow)
+            gBall(b, 329.5, 602.5, 182, BC.yellow, depth: 0.6)
             gPill(b, 330, 421, 930, 516, BC.teal, 42)
             gPill(b, 330, 688, 863, 784, BC.teal, 42)
             gTube(b, F2(685, 500), F2(597, 705), 24, BC.teal)
@@ -395,7 +403,7 @@ enum ToonModels {
             let arch = b.p(541.5, 428)
             b.g.add(Toon.torus(80.5 * b.s, 9.5 * b.s, .pi, 32, 10), Toon.X(F3(arch.x, arch.y, 0)), BC.teal)
             gTube(b, F2(705, 524), F2(830, 524), 9, BC.teal)
-            gBall(b, 918, 524, 104, BC.yellow)
+            gBall(b, 918, 524, 104, BC.yellow, depth: 0.75)
             gTube(b, F2(1010, 524), F2(1084, 524), 9, BC.blue)
             gGrip(b, 405, 718, 165, 75, 66.4, 560, BC.teal)
             gGrip(b, 650, 804, 251, 75, 102, 580, BC.lblue)
@@ -1167,6 +1175,21 @@ enum ToonModels {
         }
     }
 
+    /// Happy eyes (Dec 2026, the 2D game's happy arches): a dark arch over
+    /// each eye, standing just proud of the body, centred on the eye height.
+    static func happyEyes(helmet: Bool) -> SCNNode {
+        let ey = eyeY(helmet: helmet)
+        return cached("happy-\(helmet)", scale: figureScale) { root in
+            for sx in [-eyeX, eyeX] {
+                let z = skinZ(sx, ey) + 0.03
+                let yaw = atan2(sx, z) * 180 / .pi
+                root.add(Toon.torus(eyeR * 0.72, 0.06, .pi, 18, 8),
+                         Toon.X(F3(sx, -0.3 * eyeR, z), F3(0, yaw, 0), F3(1, 1, 0.5)),
+                         Toon.h("#111214"), 2)
+            }
+        }
+    }
+
     /// The pupils, centred on the eye height. Straight ahead: the whole figure
     /// turns to look where it is going (Stage3D), and the pupils lead it.
     static func pupils(helmet: Bool) -> SCNNode {
@@ -1183,10 +1206,16 @@ enum ToonModels {
     /// The blaster in the hand: built round its grip at the 2D gun's own size
     /// in tiles, so it is shown as it is.
     static let heldGunScale: Float = 1
+    /// How much finer a held gun's outline is than the world's.
+    static let gunInk: Float = 1.8
 
     static func heldGun(_ tier: BlasterTier) -> SCNNode {
-        cached("held-v2-\(tier)", scale: heldGunScale) { root in
-            gunItem(tier, root, line: Toon.line / heldGunScale)
+        // Inked at the sprite's own weight (Dec 2026: "the black outlines can
+        // be a bit excessive"): the 2D art's line is about 22 of its 1146 px,
+        // 0.019 of a tile - the world's 0.035 was nearly twice that, and round
+        // the thin pipes it swamped them.
+        cached("held-v3-\(tier)", scale: heldGunScale * gunInk) { root in
+            gunItem(tier, root, line: Toon.line / (heldGunScale * gunInk))
         }
     }
 
@@ -1986,9 +2015,10 @@ enum ToonModels {
     /// level, with a small gap after it - laid round one after another they
     /// make a ring that fills up piece by piece.
     static func ringPiece(_ col: Col, count: Int) -> SCNNode {
-        cached("ring-piece-\(count)-\(key(col))", scale: 1, shadow: false) { g in
-            let sweep = Float.pi * 2 / Float(count) * 0.8
-            g.add(Toon.torus(1, 0.06, sweep, 6, 6), Toon.X(F3(0, 0, 0), F3(90, 0, 0), F3(1, 1, 0.4)), col, 3)
+        cached("ring-piece-v2-\(count)-\(key(col))", scale: 1, shadow: false) { g in
+            // A touch over its share, so neighbours overlap with no seam.
+            let sweep = Float.pi * 2 / Float(count) * 1.08
+            g.add(Toon.torus(1, 0.06, sweep, 3, 6), Toon.X(F3(0, 0, 0), F3(90, 0, 0), F3(1, 1, 0.4)), col, 3)
         }
     }
 

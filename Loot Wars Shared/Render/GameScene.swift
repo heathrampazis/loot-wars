@@ -1372,6 +1372,7 @@ final class GameScene: SKScene {
                     // Back to the dance, and the results rise over it.
                     if let me = world.localPlayer, me.isAlive {
                         actorRenderer.celebrate(me.id, leap: false)
+                        Stage3D.shared.emote(me.id, .victory)
                     }
                     cameraController.node.run(
                         Motion.eased(.scale(to: GridGeometry.zoom(for: size) * 0.8, duration: 0.5),
@@ -2178,6 +2179,7 @@ final class GameScene: SKScene {
                     momentPunch(0.05)
                     // Eyes only: the charge is already moving the figure.
                     actorRenderer.smile(user)
+                    Stage3D.shared.emote(user, .smile)
                 }
 
                 // And the screen itself, for the one person it happened to.
@@ -2398,6 +2400,7 @@ final class GameScene: SKScene {
                     // (Nov 2026).
                     slowMotion(for: 1.2, floor: 0.35, lean: 0.86)
                     actorRenderer.hooray(taker)
+                    Stage3D.shared.emote(taker, .raid)
                 }
                 // Anybody else's is in the feed alone now (Nov 2026) - it was
                 // a hint across the middle of the screen.
@@ -2436,6 +2439,7 @@ final class GameScene: SKScene {
                 // Whoever got them is pleased about it - you or anybody else.
                 if let killer, killer != victim {
                     actorRenderer.cheer(killer)
+                    Stage3D.shared.emote(killer, .elimination)
                 }
 
                 // Yours: the banner under the clock, and a sound, so a kill
@@ -2729,6 +2733,7 @@ final class GameScene: SKScene {
         Haptics.shared.play(.success)
         if let me = world.localPlayer, me.isAlive {
             actorRenderer.celebrate(me.id)
+            Stage3D.shared.emote(me.id, .victory)
         }
         let spot = world.localPlayer.map(\.position)
             ?? GridGeometry.position(for: cameraController.node.position)
@@ -2943,7 +2948,10 @@ final class GameScene: SKScene {
                 if Stage3D.shared.isActive { Stage3D.shared.play([event]) }
             case .kill(let victim, let killer, let position, _, _):
                 effectsRenderer.mark(killAt: position, mine: killer == world.localPlayerID)
-                if let killer, killer != victim { actorRenderer.cheer(killer) }
+                if let killer, killer != victim {
+                    actorRenderer.cheer(killer)
+                    Stage3D.shared.emote(killer, .elimination)
+                }
                 SoundPlayer.shared.play(.elimination, at: position, heardFrom: ears)
             default:
                 break
@@ -4810,6 +4818,7 @@ extension GameScene {
                 return
             }
             actorRenderer.cheer(me)
+            Stage3D.shared.emote(me, .cheer)
             return
         }
 

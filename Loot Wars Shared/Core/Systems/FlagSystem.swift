@@ -58,11 +58,27 @@ enum FlagSystem {
             // fight, not a flag lost.
             let raidable = world.raidable(team)
             let takers = near.filter { $0.team != team && ($0.ai == nil || raidable) }
-            let defended = near.contains { $0.team == team }
+            let defenders = near.filter { $0.team == team }.count
+            let defended = defenders > 0
 
             if let taker = takers.first {
                 // Held while the owner stands there too.
-                if !defended { flag.progress += dt }
+                if Bodies.solid {
+                    // 3D (Dec 2026: "enemies need to be more effective at
+                    // stealing flags in raids"): standing on your flag slows a
+                    // bigger gang down rather than stopping it, and every extra
+                    // taker speeds it up.
+                    let rate: Double
+                    if defended {
+                        rate = takers.count > defenders ? GameConfig.Flag.contestedRate : 0
+                    } else {
+                        rate = min(GameConfig.Flag.mostTakersRate,
+                                   1 + GameConfig.Flag.extraTakerRate * Double(takers.count - 1))
+                    }
+                    flag.progress += dt * rate
+                } else if !defended {
+                    flag.progress += dt
+                }
                 flag.capturer = taker.team
                 if flag.progress >= full {
                     world.flags[team] = flag
@@ -70,7 +86,8 @@ enum FlagSystem {
                     continue
                 }
             } else {
-                flag.progress = max(0, flag.progress - dt * full * GameConfig.Flag.decayRate)
+                let decay = Bodies.solid ? GameConfig.Flag.solidDecayRate : GameConfig.Flag.decayRate
+                flag.progress = max(0, flag.progress - dt * full * decay)
                 if flag.progress <= 0 { flag.capturer = nil }
             }
 

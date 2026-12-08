@@ -725,7 +725,7 @@ enum AIBrain {
                 // hovering the base and not raiding, they can raid me and they
                 // should!"
                 if holedUp(enemy, in: world), world.raidable(enemy.team),
-                   roomToRaid(enemy.team, cap: GameConfig.AI.maxRaidersPerBase,
+                   roomToRaid(enemy.team, cap: GameConfig.AI.raidersPerBase,
                               except: actor.id, in: world),
                    let wall = breachTile(into: enemy.team, for: actor, in: world),
                    canBreach(wall, actor: actor, in: world) {
@@ -1961,10 +1961,10 @@ enum AIBrain {
             // An open base that already has its share of raiders is left to
             // them (Nov 2026) - see AI.maxRaidersPerBase.
             if world.baseIsBreached(team),
-               !roomToRaid(team, cap: GameConfig.AI.maxRaidersPerBase, except: actor.id, in: world) {
+               !roomToRaid(team, cap: GameConfig.AI.raidersPerBase, except: actor.id, in: world) {
                 goal = nil
             } else if team == world.localPlayer?.team,
-                      !roomToRaid(team, cap: GameConfig.AI.maxRaidersPerBase, except: actor.id, in: world) {
+                      !roomToRaid(team, cap: GameConfig.AI.raidersPerBase, except: actor.id, in: world) {
                 // The player's base already has its raiders (Dec 2026).
                 goal = nil
             } else if world.baseIsBreached(team) {
@@ -2467,7 +2467,7 @@ enum AIBrain {
             // The player's base, only while nobody else is at it (Dec 2026) -
             // see AI.playerThirdPartyRaiders.
             let cap = team == world.localPlayer?.team ? GameConfig.AI.playerThirdPartyRaiders
-                                                      : GameConfig.AI.maxRaidersPerBase
+                                                      : GameConfig.AI.raidersPerBase
             guard distance <= GameConfig.AI.thirdPartyRange,
                   roomToRaid(team, cap: cap, except: actor.id, in: world),
                   distance < (best?.distance ?? .greatestFiniteMagnitude) else { continue }

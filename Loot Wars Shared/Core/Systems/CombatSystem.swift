@@ -325,10 +325,14 @@ enum CombatSystem {
         // Read before it is emptied, obviously.
         for stack in actor.inventory.slots.compactMap({ $0 }) {
             switch stack.type {
+            // In 3D only what was worn drops (Dec 2026: "constantly feels like
+            // picking up trash and selling") - the spares in the bag go with it.
             case .helmet(let tier):
+                guard !Bodies.solid else { break }
                 drop(.item(.helmet(tier)), chance: tier.dropChance,
                      at: actor.position, in: world)
             case .blaster(let tier):
+                guard !Bodies.solid else { break }
                 drop(.item(.blaster(tier)), chance: tier.dropChance,
                      at: actor.position, in: world)
             // Supplies scatter, sometimes. Not the whole stack - one item off it,

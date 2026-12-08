@@ -80,7 +80,7 @@ enum ToonIcons {
                 let shown = tier == .none ? HelmetTier.common : tier
                 ToonModels.helmetItem(Toon.col(PlayerArt.colour(of: shown)), g)
             case .blaster(let tier):
-                ToonModels.gunItem(tier, g, line: 0.03)
+                ToonModels.gunItem(tier, g, line: gunLine)
             case .bomb:
                 ToonModels.bombItem(g)
             case .stink:
@@ -250,11 +250,19 @@ enum ToonIcons {
         var decal: SCNNode?
         if pickup == .item(.foam) { decal = ToonModels.canDecal(Stage3D.questionMaterial(1, white: true)) }
         if pickup == .item(.stink) { decal = ToonModels.canDecal(Stage3D.skullMaterial(0, white: true)) }
-        return snapshot(decal: decal) { root in _ = build(pickup, root) }
+        // Blasters are small and full of thin pipes, so a 0.03 line swamped
+        // them (Dec 2026: "the shop icon outlines are too thick for the
+        // blaster images") - inked at the held gun's weight instead.
+        var ink = outlineScale
+        if case .item(.blaster) = pickup { ink = Toon.line / gunLine }
+        return snapshot(decal: decal, ink: ink) { root in _ = build(pickup, root) }
     }
 
-    private static func snapshot(decal: SCNNode? = nil, _ make: (TG) -> Void) -> UIImage? {
-        let builder = ToonBuilder(scale: outlineScale)
+    /// The outline a blaster icon is drawn with, in model units.
+    private static let gunLine: Float = 0.016
+
+    private static func snapshot(decal: SCNNode? = nil, ink: Float = outlineScale, _ make: (TG) -> Void) -> UIImage? {
+        let builder = ToonBuilder(scale: ink)
         make(builder.root)
         guard let renderer = setUp() else { return nil }
         let model = builder.node(castsShadow: false)
