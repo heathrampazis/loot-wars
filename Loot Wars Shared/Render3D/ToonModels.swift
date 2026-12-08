@@ -1515,6 +1515,7 @@ enum ToonModels {
     /// every tile - for drawing a stretch of wall apart from the rest with no
     /// seam where they meet (Stage3D's fade).
     static func walls(of team: TeamID, in map: TileMap, rising: [GridPoint: Float] = [:],
+                      cols: Range<Int>? = nil, rows: Range<Int>? = nil,
                       include: ((GridPoint) -> Bool)? = nil) -> SCNNode? {
         let h: Float = 0.9
         let w: Float = 0.045
@@ -1537,8 +1538,12 @@ enum ToonModels {
             ink.quad(F3(x0, y0, z0), F3(x0, y0, z1), F3(x0, y1, z1), F3(x0, y1, z0), F3(-1, 0, 0))
         }
         var any = false
-        for row in 0..<map.height {
-            for col in 0..<map.width {
+        // Only a window of the map when asked (Dec 2026: walls are built in
+        // chunks, so a change rebuilds a few tiles' worth, not a whole base).
+        let rowRange = (rows ?? 0..<map.height).clamped(to: 0..<map.height)
+        let colRange = (cols ?? 0..<map.width).clamped(to: 0..<map.width)
+        for row in rowRange {
+            for col in colRange {
                 let top = height(col, row)
                 guard top > 0.004 else { continue }
                 if let include, !include(GridPoint(col: col, row: row)) { continue }

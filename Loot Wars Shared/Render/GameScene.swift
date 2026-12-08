@@ -1517,16 +1517,21 @@ final class GameScene: SKScene {
         }
 
         blockRenderer.sync(with: world)
-        wallDamageRenderer.sync(with: world)
+        // In 3D the 2D map is hidden; the renderers that only draw (no sounds
+        // hang off them) are not kept up to date for nothing (Dec 2026).
+        let drawing2D = !Stage3D.shared.isActive
+        if drawing2D { wallDamageRenderer.sync(with: world) }
         blueprint.sync(with: world, dt: frameDelta)
         lootboxRenderer.sync(with: world)
         supplyRenderer.sync(with: world)
         updateSupplyDrops()
         updateEnemyCompass()
         updateClock()
-        chestRenderer.sync(with: world)
-        spikeRenderer.sync(with: world, dt: frameDelta)
-        flagRenderer.sync(with: world)
+        if drawing2D {
+            chestRenderer.sync(with: world)
+            spikeRenderer.sync(with: world, dt: frameDelta)
+            flagRenderer.sync(with: world)
+        }
         arcadeRenderer.sync(with: world)
         turretRenderer.sync(with: world)
         groundItemRenderer.sync(with: world)
