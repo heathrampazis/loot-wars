@@ -827,7 +827,7 @@ final class GameScene: SKScene {
         // else - the World, the touches, the HUD - is still this scene's.
         if Stage3D.wanted {
             Stage3D.shared.begin(map: generated.map, biomes: generated.biomes, claims: generated.claims,
-                                 trees: generated.trees)
+                                 trees: generated.trees, by: self)
             worldLayer.isHidden = true
             backgroundColor = .clear
             cameraController.node.addChild(Stage3D.shared.overlay)
@@ -907,7 +907,7 @@ final class GameScene: SKScene {
 
     override func willMove(from view: SKView) {
         NotificationCenter.default.removeObserver(self)
-        Stage3D.shared.end()
+        Stage3D.shared.end(by: self)
         Bodies.solid = false
     }
 

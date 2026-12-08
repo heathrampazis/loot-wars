@@ -296,6 +296,49 @@ final class Stage3D {
         if isPicture { Stage3D.pictures -= 1 }
     }
 
+    // MARK: Frosted, behind the menu (Dec 2026)
+    //
+    // Heath: "i want the blur back but it needs to be smooth". Drawing the
+    // world off screen to blur it was choppy, so the live view is frosted by
+    // the system instead - a blur view over the SceneKit view, composited by
+    // the GPU every frame at no cost to the game loop. Its strength is set
+    // by running the blur's own fade-in only part of the way (frostAmount).
+
+    private var frostView: UIVisualEffectView?
+    private var frostAnimator: UIViewPropertyAnimator?
+    private var frostWatch: NSObjectProtocol?
+    /// How much of the full system blur: 0 none, 1 full.
+    private static let frostAmount: CGFloat = 0.22   // 0.32 was "slightly too blurred"
+
+    private func frost(_ on: Bool) {
+        frostAnimator?.stopAnimation(true)
+        frostAnimator = nil
+        frostView?.removeFromSuperview()
+        frostView = nil
+        guard on, let view else { return }
+        // A paused animator can run to the end while the app is away, leaving
+        // the full blur; set it again on the way back.
+        if frostWatch == nil {
+            frostWatch = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.inMenu else { return }
+                self.frost(true)
+            }
+        }
+        let effect = UIVisualEffectView(effect: nil)
+        effect.frame = view.bounds
+        effect.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        effect.isUserInteractionEnabled = false
+        view.addSubview(effect)
+        let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) {
+            effect.effect = UIBlurEffect(style: .light)
+        }
+        animator.pausesOnCompletion = true
+        animator.fractionComplete = Stage3D.frostAmount
+        frostView = effect
+        frostAnimator = animator
+    }
+
     /// The game's own is `shared`; How to Play makes one per picture.
     init() {
         let camera = SCNCamera()
@@ -349,8 +392,10 @@ final class Stage3D {
     /// sprite as its texture. (An SK3DNode was tried first: it drew nothing in
     /// a crop node, upside down out of one, and upset the sprites drawn after
     /// it.) No name tags there.
-    func attach(to sprite: SKSpriteNode, size: CGSize) {
-        if !isPicture {
+    /// `picture` false for the menu's backdrop: drawn the same way, but it is
+    /// not a How to Play picture (item art, camera distance).
+    func attach(to sprite: SKSpriteNode, size: CGSize, picture: Bool = true) {
+        if picture, !isPicture {
             isPicture = true
             Stage3D.pictures += 1
         }
@@ -403,7 +448,22 @@ final class Stage3D {
 
     // MARK: - A match
 
-    func begin(map: TileMap, biomes: BiomeMap, claims: [TeamID: BaseClaim], trees: [TreePatch]) {
+    /// Who began it - the menu or a match (Dec 2026). Scenes come and go in
+    /// either order, so one ending must not end the other's: leaving a match
+    /// for the menu was blanking the menu's world.
+    private weak var holder: AnyObject?
+    /// Behind the menu: blurred, and not the match's camera distance.
+    private(set) var inMenu = false
+    /// How far back a match's camera stands, so How to Play's pictures can
+    /// stand as far back and zoom in with the lens - the same perspective as
+    /// the game, not a close-up's stronger one.
+    private static var matchDistance: Float = 22
+
+    func begin(map: TileMap, biomes: BiomeMap, claims: [TeamID: BaseClaim], trees: [TreePatch],
+               by owner: AnyObject? = nil, menu: Bool = false) {
+        holder = owner
+        inMenu = menu
+        frost(menu)
         reset()
         content.addChildNode(ground(map: map, biomes: biomes, claims: claims))
         plant(trees, biomes: biomes)
@@ -413,8 +473,12 @@ final class Stage3D {
         view?.isHidden = false
     }
 
-    func end() {
+    func end(by owner: AnyObject? = nil) {
+        if let owner, let held = holder, held !== owner { return }
         guard isActive else { return }
+        holder = nil
+        inMenu = false
+        frost(false)
         isActive = false
         reset()
         view?.isHidden = true
@@ -720,7 +784,16 @@ final class Stage3D {
         let half = Float(Stage3D.lens) * .pi / 360
 
         // Far enough back to show the same height of ground as the 2D camera.
-        let distance = max(6, tilesTall * Stage3D.framing * sin(p) / (2 * tan(half)))
+        var distance = max(6, tilesTall * Stage3D.framing * sin(p) / (2 * tan(half)))
+        if isPicture {
+            // How to Play (Dec 2026: "same camera perspective as the game"):
+            // as far back as a match, zoomed in with the lens instead.
+            distance = Stage3D.matchDistance
+            let fov = 2 * atan(tilesTall * Stage3D.framing * sin(p) / (2 * distance)) * 180 / .pi
+            cameraNode.camera?.fieldOfView = CGFloat(fov)
+        } else if !inMenu {
+            Stage3D.matchDistance = distance
+        }
 
         camPos = F3(target.x, target.y + distance * sin(p), target.z + distance * cos(p))
         cameraNode.position = SCNVector3(camPos.x, camPos.y, camPos.z)
