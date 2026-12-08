@@ -102,9 +102,16 @@ final class Stage3D {
     private var lookZ: Float = 0
     private var reach: Float = 18
     private var wallsDrawnFor = -1
-    private var walls: [TeamID: SCNNode] = [:]
     private var wallSignatures: [TeamID: [Int]] = [:]
-    private var wallBuiltAt: [TeamID: Double] = [:]
+    /// Walls are meshes per team per square of the map (Dec 2026, "lag
+    /// spikes"): one mesh a team meant every block placed, broken or faded
+    /// rebuilt the whole base - more of it every minute as bases grew, and
+    /// every bot walking past its own wall did it too. Now only the squares
+    /// a change touches are rebuilt.
+    private static let chunkSize = 8
+    private struct WallKey: Hashable { let team: TeamID; let cx: Int; let cy: Int }
+    private var wallChunks: [WallKey: SCNNode] = [:]
+    private var chunkBuiltAt: [WallKey: Double] = [:]
     private var wallsPending = false
 
     // Hand-run motion (SceneKit's actions need the view playing, which costs
@@ -489,7 +496,8 @@ final class Stage3D {
         for child in effects.childNodes { child.removeFromParentNode() }
         overlay.removeAllChildren()
         overlay.removeFromParent()
-        walls.removeAll()
+        wallChunks.removeAll()
+        chunkBuiltAt.removeAll()
         wallSignatures.removeAll()
         actors.removeAll()
         items.removeAll()
@@ -524,7 +532,6 @@ final class Stage3D {
         fade.removeAll()
         builtLevels.removeAll()
         fx.removeAll()
-        wallBuiltAt.removeAll()
         ghost = nil
         ghostKey = ""
         wallsDrawnFor = -1
@@ -831,93 +838,112 @@ final class Stage3D {
     // MARK: Walls
 
     private func syncWalls(_ world: World, dt: TimeInterval) {
-        if world.mapRevision != wallsDrawnFor {
-            wallsDrawnFor = world.mapRevision
-            wallsPending = true
-        }
-        let mine = world.localPlayer?.team
-        // Teams with a block still rising: rebuilt as it rises - yours every
-        // frame, the others' a dozen times a second. And any wall fading round
-        // you, at once.
-        var risingTeams = updateFade(world, dt: dt)
-        for (team, rising) in growing where !rising.isEmpty {
-            let last = wallBuiltAt[team] ?? -1
-            if team == mine || time - last >= 0.08 { risingTeams.insert(team) }
-        }
-
-        guard wallsPending || !risingTeams.isEmpty else { return }
-        wallsPending = false
-
-        // Only the teams whose blocks actually changed are rebuilt: a wall going
-        // up is one team's business, and rebuilding all six for it would hitch.
         let map = world.map
-        var owned: [TeamID: [Int]] = [:]
-        for row in 0..<map.height {
-            for col in 0..<map.width {
-                if let owner = map[GridPoint(col: col, row: row)].blockOwner {
-                    owned[owner, default: []].append(row * map.width + col)
+        let width = map.width
+        let size = Stage3D.chunkSize
+        let mine = world.localPlayer?.team
+        var dirty = Set<WallKey>()
+        func key(_ team: TeamID, _ index: Int) -> WallKey {
+            WallKey(team: team, cx: (index % width) / size, cy: (index / width) / size)
+        }
+        /// A tile's own square and its neighbours' - its sides and ink depend
+        /// on them - marked for rebuilding.
+        func touch(_ team: TeamID, _ index: Int) {
+            let col = index % width, row = index / width
+            for dr in -1...1 {
+                for dc in -1...1 {
+                    let c = col + dc, r = row + dr
+                    guard c >= 0, r >= 0, c < width, r < map.height else { continue }
+                    dirty.insert(WallKey(team: team, cx: c / size, cy: r / size))
                 }
             }
         }
-        for team in TeamID.all {
-            let signature = owned[team] ?? []
-            let changed = wallSignatures[team] != signature
-            guard changed || risingTeams.contains(team) else { continue }
-            // Yours at once; everybody else's at most a few times a second, so
-            // five bots building at the same time is not five rebuilds a frame.
-            if changed, team != mine, let last = wallBuiltAt[team], time - last < 0.3 {
-                wallsPending = true
-                continue
+
+        if world.mapRevision != wallsDrawnFor {
+            wallsDrawnFor = world.mapRevision
+            var owned: [TeamID: [Int]] = [:]
+            for row in 0..<map.height {
+                for col in 0..<width {
+                    if let owner = map[GridPoint(col: col, row: row)].blockOwner {
+                        owned[owner, default: []].append(row * width + col)
+                    }
+                }
             }
-            var rising = growing[team] ?? [:]
-            if changed {
-                // Not on the first build: the walls already standing at the
-                // start of a match just are.
+            for team in TeamID.all {
+                let signature = owned[team] ?? []
+                guard wallSignatures[team] != signature else { continue }
                 if let old = wallSignatures[team] {
+                    // Not on the first build: the walls already standing at the
+                    // start of a match just are.
                     let before = Set(old), after = Set(signature)
-                    for index in after.subtracting(before) { rising[index] = time }
+                    var rising = growing[team] ?? [:]
+                    for index in after.subtracting(before) {
+                        rising[index] = time
+                        touch(team, index)
+                    }
                     for index in before.subtracting(after) {
                         rising[index] = nil
-                        vanish(block(team, at: index, width: map.width))
+                        vanish(block(team, at: index, width: width))
+                        touch(team, index)
                     }
+                    growing[team] = rising.isEmpty ? nil : rising
+                } else {
+                    for index in signature { dirty.insert(key(team, index)) }
                 }
                 wallSignatures[team] = signature
             }
+        }
 
-            // How far up each rising block is: out of the ground with a little
-            // overshoot, then settled - at which point it is simply wall.
-            var heights: [GridPoint: Float] = [:]
+        // Rising blocks: rebuilt as they rise - yours every frame, the others'
+        // a dozen times a second - and once more when they land.
+        var heights: [TeamID: [GridPoint: Float]] = [:]
+        for (team, rising) in growing {
+            var still = rising
             for (index, start) in rising {
-                let t = min(1, (time - start) / Stage3D.riseTime)
+                let t = (time - start) / Stage3D.riseTime
                 if t >= 1 {
-                    rising[index] = nil
-                } else {
-                    let tile = GridPoint(col: index % map.width, row: index / map.width)
-                    heights[tile] = Float(max(0.01, Stage3D.backOut(t)))
+                    still[index] = nil
+                    touch(team, index)
+                    continue
                 }
+                let tile = GridPoint(col: index % width, row: index / width)
+                heights[team, default: [:]][tile] = Float(max(0.01, Stage3D.backOut(t)))
+                if team == mine || time - (chunkBuiltAt[key(team, index)] ?? -1) >= 0.08 { touch(team, index) }
             }
-            growing[team] = rising.isEmpty ? nil : rising
+            growing[team] = still.isEmpty ? nil : still
+        }
 
-            wallBuiltAt[team] = time
-            walls[team]?.removeFromParentNode()
-            walls[team] = nil
+        // Walls fading round people: only the squares whose fade changed.
+        for (team, indices) in updateFade(world, dt: dt) {
+            for index in indices { dirty.insert(key(team, index)) }
+        }
 
-            // Solid, plus the stretch fading round you in up to three steps of
-            // see-through - each its own mesh, built knowing the whole wall so
-            // there is no seam between them.
-            var levels: [Int: Int] = [:]
-            for (index, value) in fade[team] ?? [:] {
-                if let level = Stage3D.fadeLevel(value) { levels[index] = level }
-            }
-            builtLevels[team] = levels.isEmpty ? nil : levels
-            let width = map.width
+        guard !dirty.isEmpty else { return }
+        for chunk in dirty {
+            wallChunks[chunk]?.removeFromParentNode()
+            wallChunks[chunk] = nil
+            chunkBuiltAt[chunk] = time
+            let cols = chunk.cx * size ..< (chunk.cx + 1) * size
+            let rows = chunk.cy * size ..< (chunk.cy + 1) * size
+            let rising = heights[chunk.team] ?? [:]
+            let levels = builtLevels[chunk.team] ?? [:]
+
+            // Solid, plus the stretch fading round people in up to three steps
+            // of see-through - each its own mesh, built knowing the whole wall
+            // so there is no seam between them (or between squares).
             let container = SCNNode()
-            if let solid = ToonModels.walls(of: team, in: map, rising: heights,
+            if let solid = ToonModels.walls(of: chunk.team, in: map, rising: rising, cols: cols, rows: rows,
                                             include: { levels[$0.row * width + $0.col] == nil }) {
                 container.addChildNode(solid)
             }
-            for level in Set(levels.values).sorted() {
-                guard let part = ToonModels.walls(of: team, in: map, rising: heights,
+            var used = Set<Int>()
+            for row in rows where row < map.height {
+                for col in cols where col < width {
+                    if let level = levels[row * width + col] { used.insert(level) }
+                }
+            }
+            for level in used.sorted() {
+                guard let part = ToonModels.walls(of: chunk.team, in: map, rising: rising, cols: cols, rows: rows,
                                                   include: { levels[$0.row * width + $0.col] == level }) else { continue }
                 part.opacity = Stage3D.fadeOpacity[level]
                 part.castsShadow = true
@@ -925,7 +951,7 @@ final class Stage3D {
             }
             guard !container.childNodes.isEmpty else { continue }
             content.addChildNode(container)
-            walls[team] = container
+            wallChunks[chunk] = container
         }
     }
 
@@ -946,7 +972,7 @@ final class Stage3D {
 
     /// Eases each nearby block towards see-through and the rest back to solid.
     /// Returns the teams whose wall needs rebuilding for it.
-    private func updateFade(_ world: World, dt: TimeInterval) -> Set<TeamID> {
+    private func updateFade(_ world: World, dt: TimeInterval) -> [TeamID: Set<Int>] {
         let map = world.map
         // Only a wall's OWN side makes it fade (Dec 2026: "enemy walls should
         // never go transparent when the player walks near"): each figure fades
@@ -955,6 +981,9 @@ final class Stage3D {
         var zone: [TeamID: Set<Int>] = [:]
         for (id, actor) in world.actors where actor.isAlive && !actor.isOut {
             guard id == world.localPlayerID || !actor.isHidden else { continue }
+            // Only where the camera can see: a bot pottering round its base
+            // off screen was rebuilding walls nobody could see.
+            guard inView(actor.position, pad: 3) else { continue }
             let px = actor.position.x, py = actor.position.y
             let c0 = Int(floor(px - 1.3)), c1 = Int(floor(px + 1.3))
             let r0 = Int(floor(py - 1.8)), r1 = Int(floor(py + 0.7))
@@ -970,7 +999,7 @@ final class Stage3D {
             }
         }
 
-        var changed = Set<TeamID>()
+        var changed: [TeamID: Set<Int>] = [:]
         for team in TeamID.all {
             let wanted = zone[team] ?? []
             var current = fade[team] ?? [:]
@@ -990,7 +1019,14 @@ final class Stage3D {
                 if let level = Stage3D.fadeLevel(next) { levels[index] = level }
             }
             fade[team] = current.isEmpty ? nil : current
-            if levels != (builtLevels[team] ?? [:]) { changed.insert(team) }
+            let old = builtLevels[team] ?? [:]
+            if levels != old {
+                var moved = Set<Int>()
+                for (index, level) in levels where old[index] != level { moved.insert(index) }
+                for index in old.keys where levels[index] == nil { moved.insert(index) }
+                changed[team] = moved
+                builtLevels[team] = levels.isEmpty ? nil : levels
+            }
         }
         return changed
     }
