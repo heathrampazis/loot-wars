@@ -517,6 +517,27 @@ enum ToonModels {
         g.add(Toon.rcyl(0.05, 0.07, 0.015, 14, 2), Toon.X(F3(0.06, 0.78, 0)), dark)
     }
 
+    /// A party popper (Dec 2026, after the 2D ConfettiPopper art and a real
+    /// champagne popper): a purple bottle - a round body with rounded
+    /// shoulders running up into a neck - a gold foil band round the neck, a
+    /// pink cap, and the pull string curling out of the top. Leaning over
+    /// like the 2D one.
+    static func popperItem(_ root: TG) {
+        let purple = Toon.h("#7B5CF5"), gold = Toon.h("#FFC45E"), cap = Toon.h("#FF6B7D")
+        let g = root.sub(Toon.X(F3(0, 0.08, 0), F3(0, 0, -26)))
+        var profile: [F2] = [F2(0, 0), F2(0.2, 0)]
+        profile.append(contentsOf: Toon.arc(0.2, 0.06, 0.06, -90, 0, 6).dropFirst())
+        profile.append(F2(0.26, 0.44))
+        profile.append(contentsOf: Toon.arc(0.1, 0.44, 0.16, 0, 90, 10).dropFirst())
+        profile.append(contentsOf: [F2(0.1, 0.86), F2(0, 0.86)])
+        g.add(Toon.lathe(profile, 40), Toon.X(), purple)
+        // The foil round the neck, and the cap.
+        g.add(Toon.rcyl(0.118, 0.1, 0.02, 32, 4), Toon.X(F3(0, 0.74, 0)), gold)
+        g.add(Toon.rcyl(0.095, 0.09, 0.03, 28, 4), Toon.X(F3(0, 0.9, 0)), cap)
+        // The pull string, curling up and away.
+        fuse(g, F3(0.02, 0.95, 0), F3(0.35, 0.9, 0), 9, 0.3, 0.026)
+    }
+
     static func fireworkItem(_ root: TG) {
         let g = root.sub(Toon.X(F3(0, 0.35, 0), F3(0, 0, -35)))
         g.add(Toon.rcyl(0.17, 0.62, 0.05, 32, 6), Toon.X(F3(0, 0.4, 0)), IC.white)
@@ -1246,6 +1267,8 @@ enum ToonModels {
             return (node, 0.84)
         case .fireworks:
             return (cached(key, scale: 0.7) { fireworkItem($0) }, 0.7)
+        case .popper:
+            return (cached(key, scale: 0.62) { popperItem($0) }, 0.62)
         // Bigger than the HTML's 0.6 and 0.56 (Dec 2026: Heath, "need to be bigger").
         case .bandage:
             return (cached(key, scale: 0.78) { bandageItem($0) }, 0.78)

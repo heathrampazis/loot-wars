@@ -40,7 +40,7 @@ final class Stage3D {
     static let shared = Stage3D()
 
     /// Features a 3D match goes without, because they have no 3D model yet.
-    static let withheld: Set<Feature> = [.confettiPoppers, .fullArcade]
+    static let withheld: Set<Feature> = [.fullArcade]   // poppers in 3D since Dec 2026
 
     /// Whether the next match should be 3D - the Settings switch.
     static var wanted: Bool { Prefs.render3D }
@@ -2385,6 +2385,7 @@ final class Stage3D {
                 let type: ItemType
                 switch bomb.kind {
                 case .firework: type = .fireworks
+                case .popper: type = .popper
                 case .stink: type = .stink
                 case .foam: type = .foam
                 default: type = .bomb
@@ -2415,7 +2416,7 @@ final class Stage3D {
                 let warm = [Toon.h("#FFE04A"), Toon.h("#FFA63D"), Toon.h("#FF8AD0"), Toon.h("#FFC463")]
                 let palette: [Col]
                 switch bomb.kind {
-                case .firework: palette = RenderPalette.confetti.map { Toon.col($0) }
+                case .firework, .popper: palette = RenderPalette.confetti.map { Toon.col($0) }
                 case .stink: palette = [Toon.h("#9BE38A"), Toon.h("#C8F59A"), Toon.h("#7FCF6E")]
                 case .foam: palette = [Toon.h("#FF8CC8"), Toon.h("#F7D1FF"), Toon.h("#FFB3DA")]
                 default: palette = warm
@@ -4041,6 +4042,71 @@ final class Stage3D {
               speed: 2.0...3.6, size: 0.07...0.11)
     }
 
+    /// A party popper going off (Dec 2026): fun, and plainly smaller than a
+    /// bomb - a little camera nudge, a soft pop of colour, one ring, a spray
+    /// of 28 confetti pieces and a few streamers that flutter down, and a
+    /// handful of glints. No fire, no smoke, no chunks.
+    private func popped(_ at: Vec2) {
+        quake(at: at, strength: 0.05)
+        let ground = Stage3D.spot(at, 0.3)
+        let palette = RenderPalette.confetti.map { Toon.col($0) }
+        let pop = ToonModels.puff(Toon.h("#FFD6EA"))
+        pop.position = ground
+        effects.addChildNode(pop)
+        animate(pop, life: 0.2) { node, t in
+            let k = Float(1 + 4.5 * Stage3D.cubicOut(t))
+            node.scale = SCNVector3(k, k, k)
+            node.opacity = CGFloat(0.8 * (1 - t))
+        }
+        let ring = ToonModels.flatRing(Toon.h("#FF8AD0"))
+        ring.position = SCNVector3(ground.x, 0.06, ground.z)
+        effects.addChildNode(ring)
+        animate(ring, life: 0.35) { node, t in
+            let k = Float(0.25 + 1.2 * Stage3D.cubicOut(t))
+            node.scale = SCNVector3(k, 1, k)
+            node.opacity = CGFloat(0.9 * (1 - t))
+        }
+        for index in 0..<34 {
+            let streamer = index >= 28
+            let piece = ToonModels.paper(palette[index % palette.count])
+            let size = Float.random(in: 0.07...0.1)
+            piece.scale = streamer ? SCNVector3(size * 4.5, size * 0.7, size) : SCNVector3(size, size, size)
+            piece.position = ground
+            effects.addChildNode(piece)
+            let angle = Double.random(in: 0..<(2 * .pi))
+            let out = Double.random(in: 0.4...1.1) * (streamer ? 0.8 : 1)
+            let up = Double.random(in: 2.2...3.6) * (streamer ? 1.1 : 1)
+            let spin = SCNVector3(Float.random(in: -10...10), Float.random(in: -8...8), Float.random(in: -10...10))
+            let life = Double.random(in: 1.0...1.3) * (streamer ? 1.25 : 1)
+            let top = ground
+            animate(piece, life: life) { node, t in
+                let s = t * life
+                let drag = 3.2, gravity = streamer ? 3.6 : 4.8
+                let fade = 1 - exp(-drag * s)
+                let height = (up + gravity / drag) / drag * fade - gravity / drag * s
+                let y = max(0.02, Double(top.y) + height)
+                node.position = SCNVector3(top.x + Float(cos(angle) * out * fade), Float(y),
+                                           top.z + Float(sin(angle) * out * fade))
+                let turn = y <= 0.021 ? Float(0) : Float(s)
+                node.eulerAngles = SCNVector3(spin.x * turn, spin.y * turn, spin.z * turn)
+                node.opacity = CGFloat(t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3)
+            }
+        }
+        for _ in 0..<5 {
+            let glint = sparkle(palette[Int.random(in: 0..<palette.count)], size: Float.random(in: 0.07...0.1))
+            let from = ground
+            glint.position = from
+            effects.addChildNode(glint)
+            let drift = F3(Float.random(in: -0.5...0.5), Float.random(in: 0.3...0.8), Float.random(in: -0.5...0.5))
+            animate(glint, life: 0.45) { node, t in
+                let e = Float(Stage3D.cubicOut(t))
+                node.position = SCNVector3(from.x + drift.x * e, from.y + drift.y * e, from.z + drift.z * e)
+                let k = Float(max(0.001, sin(t * .pi)))
+                node.scale = SCNVector3(k, k, k)
+            }
+        }
+    }
+
     // MARK: - Gear and power-ups (Dec 2026: "better animations, like the 2D")
 
     private func animate(_ node: SCNNode, delay: Double = 0, life: Double, owned: Bool = true,
@@ -5186,7 +5252,7 @@ final class Stage3D {
             case .fireworks(let at):
                 fireworks(at)
             case .confetti(let at):
-                burst(at, RenderPalette.confetti.map { Toon.col($0) }, count: 16, speed: 1.4, lift: 1, size: 0.8)
+                popped(at)
             case .kill(_, _, let at, _, _):
                 burst(at, [Col(0.92, 0.93, 0.96), Col(0.78, 0.8, 0.86)], count: 12, speed: 1.2, lift: 0.6, size: 1.3)
             case .supplyDropOpened(let at), .jackpot(let at):

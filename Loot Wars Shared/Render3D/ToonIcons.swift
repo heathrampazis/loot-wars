@@ -89,6 +89,8 @@ enum ToonIcons {
                 ToonModels.foamItem(g)
             case .fireworks:
                 ToonModels.fireworkItem(g)
+            case .popper:
+                ToonModels.popperItem(g)
             case .bandage:
                 ToonModels.bandageItem(g)
             case .medkit:
