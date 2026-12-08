@@ -840,6 +840,16 @@ enum GameConfig {
         /// second. Leave and come back quickly and you keep most of it.
         static let decayRate: Double = 0.5
 
+        // 3D only (Dec 2026) - see FlagSystem. Raiders who outnumber the
+        // owners at the flag still take it, at this rate; each taker after the
+        // first adds extraTakerRate, up to mostTakersRate; and a part-taken
+        // flag unwinds at half the 2D speed, so a raider knocked off it and
+        // coming back keeps some of the work.
+        static let contestedRate: Double = 0.5
+        static let extraTakerRate: Double = 0.35
+        static let mostTakersRate: Double = 1.7
+        static let solidDecayRate: Double = 0.25
+
         /// Tokens to whoever takes it.
         static let capturedTokens = 20
 
@@ -2000,6 +2010,8 @@ enum GameConfig {
         /// party, or a new raid on an open base, is skipped once it has this
         /// many. The raid already under way carries on regardless.
         static let maxRaidersPerBase = 2
+        /// One more in 3D (Dec 2026: "more effective at stealing flags").
+        static var raidersPerBase: Int { Bodies.solid ? 3 : maxRaidersPerBase }
 
         /// How near a defender has to be for a raiding bot to turn its gun on
         /// them while it carries on with the raid - taking the flag, bombing

@@ -115,7 +115,7 @@ struct Unlocks: Equatable {
         case .foam:                return has(.foamBombs) || GameConfig.Loot.testingFoam
         case .popper:              return has(.confettiPoppers)
         case .spikes:              return has(.spikes) || GameConfig.Loot.testingSpikes
-        case .sticky:              return Bodies.solid
+        case .sticky:              return false   // off for now (Dec 2026: "remove the sticky traps from spawning")
         case .fireworks:           return has(.fireworks) || GameConfig.Loot.testingFireworks
         case .helmet(.cosmic):     return has(.cosmicHelmet)
         case .blaster(.six):       return has(.cosmicBlaster)

@@ -80,7 +80,7 @@ enum LootSystem {
                     ? (balanced ? GameConfig.AI.crateRungUpChance : 0)
                     : late * GameConfig.Loot.lateRungUpChance
                         + (behind ? GameConfig.Loot.behindRungUpBonus : 0)
-                let pickup = LootTable.roll(bombShare: world.bombShare,
+                var pickup = LootTable.roll(bombShare: world.bombShare,
                                             at: world.matchProgress,
                                             rare: rare,
                                             unlocks: world.unlocks,
@@ -92,6 +92,20 @@ enum LootSystem {
                                             rungUpChance: rungUp,
                                             capRungUp: !byBot,
                                             using: &world.rng)
+                // Less junk gear (3D, Dec 2026: "constantly feels like picking
+                // up trash and selling"): a helmet or blaster that is no better
+                // than what you wear or carry is rolled again with gear all but
+                // taken out, so a crate gives you something you can use.
+                if Bodies.solid, !byBot, let opener = world.actors[id],
+                   !LootSystem.isUpgrade(pickup, for: opener) {
+                    pickup = LootTable.roll(bombShare: world.bombShare,
+                                            at: world.matchProgress,
+                                            rare: rare,
+                                            unlocks: world.unlocks,
+                                            healBoost: world.difficulty.crateHealBoost,
+                                            gearBoost: 0,
+                                            using: &world.rng)
+                }
                 world.spawnGroundItem(pickup, at: box.position)
 
                 // The one exception: a stink bomb comes as a pair. The second is
@@ -315,6 +329,22 @@ enum LootSystem {
 
         for id in collected {
             world.removeGroundItem(id)
+        }
+    }
+}
+
+extension LootSystem {
+    /// Gear this actor would be glad of: better than what they wear and than
+    /// anything like it already in their bag. Anything that is not gear is.
+    static func isUpgrade(_ pickup: Pickup, for actor: Actor) -> Bool {
+        let carried = actor.inventory.slots.compactMap { $0?.type }
+        switch pickup {
+        case .item(.helmet(let tier)):
+            return tier > actor.helmet && !carried.contains { if case .helmet(let t) = $0 { return t >= tier }; return false }
+        case .item(.blaster(let tier)):
+            return tier > actor.blaster && !carried.contains { if case .blaster(let t) = $0 { return t >= tier }; return false }
+        default:
+            return true
         }
     }
 }
