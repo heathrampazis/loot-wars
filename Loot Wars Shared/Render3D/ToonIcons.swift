@@ -268,6 +268,12 @@ enum ToonIcons {
         make(builder.root)
         guard let renderer = setUp() else { return nil }
         let model = builder.node(castsShadow: false)
+        // Item pictures are softly shaded, Brawl Stars style, outline kept
+        // (Dec 2026) - the world keeps its banded toon.
+        model.enumerateHierarchy { node, _ in
+            guard let geometry = node.geometry else { return }
+            geometry.materials = geometry.materials.map { ToonMaterials.smoothed($0) }
+        }
         if let decal { model.addChildNode(decal) }
         scene.rootNode.addChildNode(model)
         defer { model.removeFromParentNode() }

@@ -369,9 +369,12 @@ final class ToonBuilder {
     var root: TG { TG(builder: self, M: matrix_identity_float4x4) }
 
     func add(_ m: Mesh, _ M: float4x4, _ col: Col, _ flag: Float = 1) {
-        if flag > 3.5 { return }
+        // 5: the outline shell only, nothing drawn (Dec 2026) - one clean line
+        // round something made of loose pieces, like a disco ball's tiles.
+        let hullOnly = flag > 4.5 && flag < 5.5
+        if flag > 3.5 && !hullOnly { return }
         let mode: Int = flag > 2.5 ? 3 : (flag > 1.5 ? 2 : 0)
-        let outlined = flag > 0.5 && flag < 1.5
+        let outlined = (flag > 0.5 && flag < 1.5) || hullOnly
 
         let P: [F3] = m.P.map { p in
             let q = M * SIMD4<Float>(p.x, p.y, p.z, 1)
@@ -392,10 +395,12 @@ final class ToonBuilder {
         }
         let uv = ToonPalette.uv(col)
         let base = UInt32(group.P.count)
-        for i in 0..<P.count {
-            group.P.append(SCNVector3(P[i].x, P[i].y, P[i].z))
-            group.N.append(SCNVector3(N[i].x, N[i].y, N[i].z))
-            group.T.append(uv)
+        if !hullOnly {
+            for i in 0..<P.count {
+                group.P.append(SCNVector3(P[i].x, P[i].y, P[i].z))
+                group.N.append(SCNVector3(N[i].x, N[i].y, N[i].z))
+                group.T.append(uv)
+            }
         }
 
         // Smooth normals merged by position, for the outline shell only, so a
@@ -423,9 +428,11 @@ final class ToonBuilder {
             if simd_length(fn) < 1e-12 { continue }
             let an: F3 = N[t.0] + N[t.1] + N[t.2]
             if simd_dot(fn, an) < 0 { t = (t.0, t.2, t.1) }
-            group.I.append(base + UInt32(t.0))
-            group.I.append(base + UInt32(t.1))
-            group.I.append(base + UInt32(t.2))
+            if !hullOnly {
+                group.I.append(base + UInt32(t.0))
+                group.I.append(base + UInt32(t.1))
+                group.I.append(base + UInt32(t.2))
+            }
             if outlined {
                 hullI.append(hullBase + UInt32(t.0))
                 hullI.append(hullBase + UInt32(t.1))
@@ -571,8 +578,10 @@ enum ToonMaterials {
     private static var darkModes: [Int: SCNMaterial] = [:]
     private static var healModes: [Int: SCNMaterial] = [:]
     private static var sickModes: [Int: SCNMaterial] = [:]
+    private static var smoothModes: [Int: SCNMaterial] = [:]
 
-    private static func make(_ mode: Int, dark: Bool = false, heal: Bool = false, sick: Bool = false) -> SCNMaterial {
+    private static func make(_ mode: Int, dark: Bool = false, heal: Bool = false, sick: Bool = false,
+                             smooth: Bool = false) -> SCNMaterial {
         let m = SCNMaterial()
         m.lightingModel = cheapLighting ? .constant : .lambert
         m.diffuse.contents = ToonPalette.image ?? UIColor.white
@@ -581,7 +590,7 @@ enum ToonMaterials {
         m.diffuse.mipFilter = .none
         m.diffuse.wrapS = .clamp
         m.diffuse.wrapT = .clamp
-        m.shaderModifiers = [.fragment: fragment(mode, dark: dark, heal: heal, sick: sick)]
+        m.shaderModifiers = [.fragment: fragment(mode, dark: dark, heal: heal, sick: sick, smooth: smooth)]
         m.isDoubleSided = false
         // Fading figures (invisibility, foam) draw only their front-most
         // surface, so no part shows through another and flickers as the
@@ -625,7 +634,19 @@ enum ToonMaterials {
         return m
     }
 
+    /// The same material softly shaded rather than banded - for the item
+    /// pictures on cards (shop, hotbar, chest), after Brawl Stars' renders
+    /// (Dec 2026: "more smooth shading ... still happy for the black outline").
+    static func smoothed(_ material: SCNMaterial) -> SCNMaterial {
+        guard let mode = modes.first(where: { $0.value === material })?.key else { return material }
+        if let made = smoothModes[mode] { return made }
+        let m = make(mode, smooth: true)
+        smoothModes[mode] = m
+        return m
+    }
+
     static func usePalette(_ image: UIImage) {
+        for (_, m) in smoothModes { m.diffuse.contents = image }
         for (_, m) in sickModes { m.diffuse.contents = image }
         for (_, m) in modes { m.diffuse.contents = image }
         for (_, m) in darkModes { m.diffuse.contents = image }
@@ -642,7 +663,22 @@ enum ToonMaterials {
         return m
     }()
 
-    private static func fragment(_ mode: Int, dark: Bool = false, heal: Bool = false, sick: Bool = false) -> String {
+    /// Soft shading for item pictures: a wide wrapped gradient from the cool
+    /// shadow tint into the full colour - no hard bands - and a soft sheen
+    /// where the light catches, as a Brawl Stars render has.
+    private static var smoothLight: String {
+        let L = Toon.norm(Toon.lightDirection)
+        return """
+        float wrapL = clamp((ndl + 0.6) / 1.6, 0.0, 1.0);
+        lit = 0.12 + 0.88 * smoothstep(0.0, 1.0, wrapL);
+        float3 vW = normalize((scn_frame.inverseViewTransform * float4(_surface.view, 0.0)).xyz);
+        float3 hW = normalize(vW + float3(\(L.x), \(L.y), \(L.z)));
+        float sheen = pow(max(dot(nW, hW), 0.0), 24.0) * 0.06;   // 0.16 was "too much white shine"
+        """
+    }
+
+    private static func fragment(_ mode: Int, dark: Bool = false, heal: Bool = false, sick: Bool = false,
+                                 smooth: Bool = false) -> String {
         let L = Toon.norm(Toon.lightDirection)
         let tint = Toon.shadowTint
         var body = """
@@ -659,6 +695,7 @@ enum ToonMaterials {
             float t1 = smoothstep(-0.03, 0.03, ndl);
             float t2 = smoothstep(0.55, 0.60, ndl);
             lit = t1 * (0.62 + 0.38 * t2);
+            \(smooth ? smoothLight : "")
 
             """
         }
@@ -667,6 +704,7 @@ enum ToonMaterials {
         }
         body += """
         float3 o = mix(s * float3(\(tint.x), \(tint.y), \(tint.z)), s, lit);
+        \(smooth && mode != 3 ? "o += sheen;" : "")
         \(dark ? "o *= 0.65;" : "")
         \(heal ? "o = mix(o, float3(0.42, 0.9, 0.5), 0.45);" : "")
         \(sick ? "o = mix(o, float3(0.62, 0.78, 0.3), 0.42) * 0.88;" : "")
