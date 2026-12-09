@@ -68,6 +68,59 @@ final class ResultsNode: SKNode {
     /// tap during the press cannot start a second scene change.
     private var pressed = false
 
+    // MARK: The 3D results (Dec 2026)
+    //
+    // Heath: "an immersive and beautiful game over screen, which has an
+    // animation of the player celebrating. It should have simple stats, but
+    // also show unlock progress and experience progress effectively." In a 3D
+    // match the results are a stage: your figure dancing on a podium on the
+    // left (Stage3D.showStage), and on the right your place, three numbers,
+    // your level filling up and the next unlock filling with it - which
+    // celebrates, figure and all, when it is reached.
+
+    private var onStage = false
+    private let stagePanel = SKNode()
+    private static let stageWidth: CGFloat = 340
+    private static let stageHeight: CGFloat = 352
+    private static let stageBarWidth: CGFloat = 280
+    private static let meterWidth: CGFloat = 170
+    private static let gold = SKColor(red: 1.0, green: 0.79, blue: 0.24, alpha: 1)
+    /// The wash over the match in 2D.
+    private static let wash = SKColor(red: 0.02, green: 0.01, blue: 0.05, alpha: 0.2)
+    private let stageHeadline = SKLabelNode()
+    private let stagePoints = SKLabelNode()
+    private let stageStats = SKNode()
+    private let stageLevel = SKNode()
+    private let badge = SKNode()
+    private let badgeNumber = SKLabelNode()
+    private let stageFill = SKShapeNode()
+    private let stageGained = SKLabelNode()
+    private let stageBonus = SKLabelNode()
+    private let stageCount = SKLabelNode()
+    private let nextUnlock = SKNode()
+    private let nextPlate = SKShapeNode()
+    private let nextContent = SKNode()
+    private let nextArt = SKNode()
+    private let nextHeading = SKLabelNode()
+    private let nextName = SKLabelNode()
+    private let nextLevel = SKLabelNode()
+    private let nextLeft = SKLabelNode()
+    private let meterFill = SKShapeNode()
+    private var shownLevel = 0
+    private var stageXP: Double = 0
+    private var lastCount = -1
+    private var target: UnlockTarget?
+    /// The level the unlock meter fills from: the last unlock before the next.
+    private var targetFrom = 1
+
+    /// The next thing the roadmap gives you: a feature or a skin.
+    private struct UnlockTarget {
+        let level: Int
+        let feature: Feature?
+        let skin: Skin?
+        var title: String { feature?.title ?? skin?.title ?? "" }
+    }
+
     override init() {
         again = MenuButtonNode(play: 168, height: 52, tone: RenderPalette.menuPlay)
         menu = MenuButtonNode(glyph: Glyphs.home, side: 52, tone: RenderPalette.menuInfo)
@@ -79,7 +132,7 @@ final class ResultsNode: SKNode {
         // Enough to read white on, light enough that the blurred match shows
         // through - see the header.
         // 0.42 -> 0.2 (Nov 2026): Heath, "not so dark on the background".
-        scrim.fillColor = SKColor(red: 0.02, green: 0.01, blue: 0.05, alpha: 0.2)
+        scrim.fillColor = ResultsNode.wash
         scrim.strokeColor = .clear
         scrim.zPosition = -0.5   // under the card's shadow
         addChild(scrim)
@@ -115,6 +168,7 @@ final class ResultsNode: SKNode {
         unlockCard.zPosition = 5
         addChild(unlockCard)
 
+        buildStage()
         arrange(podium: false)
     }
 
@@ -301,6 +355,7 @@ final class ResultsNode: SKNode {
                             transform: nil)
         edge.size = screen
         fit()
+        if onStage, stagePanel.action(forKey: "enter") == nil { placeStage() }
     }
 
     private func fit() {
@@ -337,6 +392,20 @@ final class ResultsNode: SKNode {
         guard isHidden else { return }
         isHidden = false
         pressed = false
+
+        // In 3D, a stage - see showOnStage.
+        if Stage3D.shared.isActive, let me = world.localPlayer {
+            showOnStage(world: world, me: me, award: award, fanfare: fanfare)
+            return
+        }
+        onStage = false
+        card.isHidden = false
+        stagePanel.isHidden = true
+        edge.isHidden = false
+        scrim.fillColor = ResultsNode.wash
+        for button in [again, menu] where button.parent !== card {
+            button.move(toParent: card)
+        }
 
         let standings = world.standings
         let you = world.localPlayer?.team
@@ -627,6 +696,417 @@ final class ResultsNode: SKNode {
         ]))
         SoundPlayer.shared.play(.upgrade)
         confetti(from: unlockCard, pieces: 24)
+    }
+
+    // MARK: - The 3D results (Dec 2026)
+
+    private func buildStage() {
+        stagePanel.isHidden = true
+        stagePanel.zPosition = 1
+        addChild(stagePanel)
+
+        // A soft, edgeless dark pool behind it, so the white reads over any
+        // part of the map - as the 2D results have (dressGlass).
+        let pool = SKSpriteNode(texture: MomentArt.softPool,
+                                size: CGSize(width: ResultsNode.stageWidth * 1.9, height: ResultsNode.stageHeight * 1.6))
+        pool.alpha = 0.95
+        pool.zPosition = -1
+        stagePanel.addChild(pool)
+
+        for label in [stageHeadline, stagePoints] {
+            label.verticalAlignmentMode = .center
+            label.zPosition = 2
+            stagePanel.addChild(label)
+        }
+        stageStats.zPosition = 2
+        stagePanel.addChild(stageStats)
+
+        // Your level: a badge with the number, and a chunky bar.
+        let bar = ResultsNode.stageBarWidth
+        let left = -ResultsNode.stageWidth / 2 + 52
+        stageLevel.zPosition = 2
+        stagePanel.addChild(stageLevel)
+
+        let disc = SKShapeNode(circleOfRadius: 22)
+        disc.fillColor = RenderPalette.menuPlay.face
+        disc.strokeColor = RenderPalette.menuPlay.edge
+        disc.lineWidth = 3
+        badge.addChild(disc)
+        badgeNumber.verticalAlignmentMode = .center
+        badgeNumber.zPosition = 1
+        badge.addChild(badgeNumber)
+        badge.position = CGPoint(x: -ResultsNode.stageWidth / 2 + 22, y: 0)
+        badge.zPosition = 2
+        stageLevel.addChild(badge)
+        let caption = SKLabelNode()
+        caption.attributedText = ResultsNode.ink("LEVEL", size: 9, weight: .heavy, faint: true)
+        caption.verticalAlignmentMode = .center
+        caption.position = CGPoint(x: badge.position.x, y: -32)
+        stageLevel.addChild(caption)
+
+        let box = CGRect(x: left, y: -7, width: bar, height: 14)
+        let track = SKShapeNode(path: CGPath(roundedRect: box, cornerWidth: 7, cornerHeight: 7, transform: nil))
+        track.fillColor = SKColor(red: 0.03, green: 0.02, blue: 0.08, alpha: 0.5)
+        track.strokeColor = .clear
+        stageLevel.addChild(track)
+        stageFill.fillColor = RenderPalette.menuPlay.face
+        stageFill.strokeColor = .clear
+        stageFill.position = CGPoint(x: left, y: 0)
+        stageFill.zPosition = 1
+        stageLevel.addChild(stageFill)
+        let border = BarArt.border(box, corner: 7)
+        border.zPosition = 2
+        stageLevel.addChild(border)
+
+        stageGained.horizontalAlignmentMode = .left
+        stageGained.verticalAlignmentMode = .center
+        stageGained.position = CGPoint(x: left, y: 19)
+        stageLevel.addChild(stageGained)
+        stageBonus.horizontalAlignmentMode = .right
+        stageBonus.verticalAlignmentMode = .center
+        stageBonus.position = CGPoint(x: left + bar, y: 19)
+        stageLevel.addChild(stageBonus)
+        stageCount.horizontalAlignmentMode = .right
+        stageCount.verticalAlignmentMode = .center
+        stageCount.position = CGPoint(x: left + bar, y: -19)
+        stageLevel.addChild(stageCount)
+
+        // The next unlock: its picture, its name and a meter to it.
+        let width = ResultsNode.stageWidth, height: CGFloat = 84
+        nextPlate.path = CGPath(roundedRect: CGRect(x: -width / 2, y: -height / 2, width: width, height: height),
+                                cornerWidth: 18, cornerHeight: 18, transform: nil)
+        nextPlate.fillColor = SKColor(red: 0.03, green: 0.02, blue: 0.08, alpha: 0.45)
+        nextPlate.strokeColor = SKColor(white: 1, alpha: 0.12)
+        nextPlate.lineWidth = 1.5
+        nextUnlock.addChild(nextPlate)
+        nextUnlock.zPosition = 2
+        stagePanel.addChild(nextUnlock)
+
+        let slot = SKShapeNode(path: CGPath(roundedRect: CGRect(x: -32, y: -32, width: 64, height: 64),
+                                            cornerWidth: 14, cornerHeight: 14, transform: nil))
+        slot.fillColor = SKColor(white: 1, alpha: 0.08)
+        slot.strokeColor = .clear
+        slot.position = CGPoint(x: -width / 2 + 44, y: 0)
+        nextUnlock.addChild(slot)
+
+        nextContent.zPosition = 1
+        nextUnlock.addChild(nextContent)
+        nextArt.position = slot.position
+        nextArt.zPosition = 1
+        nextContent.addChild(nextArt)
+
+        let x0 = -width / 2 + 88, x1 = width / 2 - 12
+        let rows: [(SKLabelNode, CGFloat, CGFloat, Bool)] = [
+            (nextHeading, x0, 23, false), (nextName, x0, 2, false),
+            (nextLevel, x1, 23, true), (nextLeft, x1, -23, true)
+        ]
+        for (label, x, y, right) in rows {
+            label.horizontalAlignmentMode = right ? .right : .left
+            label.verticalAlignmentMode = .center
+            label.position = CGPoint(x: x, y: y)
+            nextContent.addChild(label)
+        }
+        let meter = CGRect(x: x0, y: -28, width: ResultsNode.meterWidth, height: 10)
+        let meterTrack = SKShapeNode(path: CGPath(roundedRect: meter, cornerWidth: 5, cornerHeight: 5, transform: nil))
+        meterTrack.fillColor = SKColor(red: 0.03, green: 0.02, blue: 0.08, alpha: 0.55)
+        meterTrack.strokeColor = .clear
+        nextUnlock.addChild(meterTrack)
+        meterFill.fillColor = ResultsNode.gold
+        meterFill.strokeColor = .clear
+        meterFill.position = CGPoint(x: x0, y: -23)
+        meterFill.zPosition = 1
+        nextUnlock.addChild(meterFill)
+    }
+
+    /// Where the panel goes and how big, and where across the screen the
+    /// figure should stand: in the middle of what is left on the left.
+    @discardableResult
+    private func placeStage() -> CGFloat {
+        guard screen != .zero else { return -0.25 }
+        let width = ResultsNode.stageWidth
+        let scale = min(1, screen.height / (ResultsNode.stageHeight + 24),
+                        screen.width * 0.52 / (width + 24))
+        let margin = max(20, screen.width * 0.06)
+        let x = screen.width / 2 - margin - width / 2 * scale
+        stagePanel.setScale(scale)
+        stagePanel.position = CGPoint(x: x, y: 0)
+        let free = x - width / 2 * scale
+        return (-screen.width / 2 + free) / 2 / screen.width
+    }
+
+    private func showOnStage(world: World, me: Actor, award: Progress.Award?, fanfare: Bool) {
+        onStage = true
+        card.isHidden = true
+        unlockCard.removeAllChildren()
+        stagePanel.isHidden = false
+        edge.isHidden = true
+        for button in [again, menu] where button.parent !== stagePanel {
+            button.move(toParent: stagePanel)
+        }
+
+        let top = ResultsNode.stageHeight / 2
+        let span = again.box.width + 16 + menu.box.width
+        again.position = CGPoint(x: -span / 2 + again.box.width / 2, y: top - 326)
+        menu.position = CGPoint(x: span / 2 - menu.box.width / 2, y: top - 326)
+        stageHeadline.position = CGPoint(x: 0, y: top - 24)
+        stagePoints.position = CGPoint(x: 0, y: top - 56)
+        stageStats.position = CGPoint(x: 0, y: top - 104)
+        stageLevel.position = CGPoint(x: 0, y: top - 170)
+        nextUnlock.position = CGPoint(x: 0, y: top - 250)
+
+        let place = world.standings.firstIndex { $0.team == me.team }
+        let title: String
+        switch place {
+        case 0?: title = "VICTORY!"
+        case let place?: title = "\(ResultsNode.ordinal(place + 1)) PLACE"
+        case nil: title = "TIME"
+        }
+        stageHeadline.attributedText = ResultsNode.ink(title, size: 32, weight: .heavy)
+        let wins = Prefs.wins + (place == 0 ? 1 : 0)
+        stagePoints.attributedText = ResultsNode.ink(
+            "\(ResultsNode.grouped(wins)) WIN\(wins == 1 ? "" : "S")", size: 14, weight: .bold, faint: true)
+
+        // Three numbers.
+        let stats = world.stats[world.localPlayerID] ?? MatchStats()
+        stageStats.removeAllChildren()
+        let entries = [("\(stats.kills)", "KILLS"), ("\(stats.chestsRaided)", "RAIDS"),
+                       (ResultsNode.grouped(stats.tokensEarned), "TOKENS")]
+        let size = ResultsNode.tileSize, gap = ResultsNode.tileGap
+        let row = size.width * 3 + gap * 2
+        var tiles: [SKNode] = []
+        for (index, entry) in entries.enumerated() {
+            let tile = makeTile(value: entry.0, label: entry.1)
+            tile.position = CGPoint(x: -row / 2 + size.width / 2 + CGFloat(index) * (size.width + gap), y: 0)
+            stageStats.addChild(tile)
+            tiles.append(tile)
+        }
+
+        let across = placeStage()
+        let rest = stagePanel.position
+
+        // The camera glides down onto you in the match (Stage3D.showStage).
+        // No wash or dark edge over it (Dec 2026: "maybe we dont even need
+        // the darker background ... just darker around the results") - only
+        // the soft pool behind the panel.
+        Stage3D.shared.showStage(id: me.id, team: me.team, helmet: me.helmet, blaster: me.blaster,
+                                 at: me.feet, won: place == 0, across: across)
+        scrim.removeAllActions()
+        scrim.alpha = 0
+        if place == 0, fanfare {
+            run(.sequence([.wait(forDuration: 0.8), .run { SoundPlayer.shared.play(.victory) }]))
+        }
+
+        stagePanel.alpha = 0
+        stagePanel.position = CGPoint(x: rest.x + 40, y: rest.y)
+        stagePanel.run(.sequence([
+            .wait(forDuration: 0.5),
+            .group([Motion.eased(.move(to: rest, duration: 0.55), Motion.cubicOut),
+                    Motion.eased(.fadeIn(withDuration: 0.4), Motion.cubicOut)])
+        ]), withKey: "enter")
+        stageHeadline.setScale(0)
+        stageHeadline.run(.sequence([.wait(forDuration: 0.6),
+                                     Motion.pop(to: 1, duration: 0.42, overshoot: 2.6)]))
+        stagePoints.alpha = 0
+        stagePoints.run(.sequence([.wait(forDuration: 0.75), .fadeIn(withDuration: 0.3)]))
+        for (index, tile) in tiles.enumerated() {
+            Motion.popIn(tile, delay: 0.8 + Double(index) * 0.08, from: 0.7, to: 1)
+        }
+        stageLevel.alpha = 0
+        stageLevel.run(.sequence([.wait(forDuration: 1.0), .fadeIn(withDuration: 0.3)]))
+        Motion.popIn(nextUnlock, delay: 1.1, from: 0.8, to: 1)
+        Motion.popIn(again, delay: 1.2, from: 0.6, to: 1)
+        Motion.popIn(menu, delay: 1.26, from: 0.6, to: 1)
+
+        playStageXP(award)
+    }
+
+    /// The XP rolls into the bar, and into the meter to the next unlock with
+    /// it: a bump and LEVEL UP at each level, and a celebration - here and on
+    /// the stage - at each unlock, before moving on to the next.
+    private func playStageXP(_ award: Progress.Award?) {
+        nextUnlock.isHidden = award == nil
+        stageLevel.isHidden = award == nil
+        guard let award else { return }
+
+        let before = award.xpBefore, after = award.xpAfter
+        var level = Roadmap.level(forXP: before).level
+        shownLevel = 0
+        lastCount = -1
+        pickTarget(after: level)
+        setStageXP(Double(before))
+
+        let topped = Roadmap.isMax(level)
+        stageGained.attributedText = ResultsNode.ink(topped ? "MAX LEVEL" : "+\(award.gained) XP",
+                                                     size: 13, weight: .heavy)
+        let bonus = (award.multiplier * 100).rounded() / 100
+        var number = String(format: "%.2f", bonus)
+        while number.hasSuffix("0") { number.removeLast() }
+        if number.hasSuffix(".") { number.removeLast() }
+        stageBonus.isHidden = topped || award.multiplier < 1.001
+        stageBonus.attributedText = MenuButtonNode.text("\u{00D7}\(number) BONUS", size: 10, weight: .heavy,
+                                                        colour: RenderPalette.menuPlay.face)
+
+        var steps: [SKAction] = [.wait(forDuration: 1.45)]
+        var xp = before
+        while let next = ResultsNode.unlockTarget(after: level), ResultsNode.xpAt(next.level) <= after {
+            let goal = ResultsNode.xpAt(next.level)
+            steps.append(roll(from: xp, to: goal))
+            steps.append(.run { [weak self] in self?.celebrateUnlock() })
+            steps.append(.wait(forDuration: 1.7))
+            let reached = next.level
+            steps.append(.run { [weak self] in self?.advanceTarget(after: reached) })
+            steps.append(.wait(forDuration: 0.35))
+            xp = goal
+            level = reached
+        }
+        if xp < after { steps.append(roll(from: xp, to: after)) }
+        run(.sequence(steps), withKey: "level")
+    }
+
+    private func roll(from: Int, to: Int) -> SKAction {
+        let duration = 0.35 + min(1.1, Double(to - from) / 260)
+        return .sequence([
+            .customAction(withDuration: duration) { [weak self] _, elapsed in
+                let t = Double(Motion.cubicOut(Float(min(1, elapsed / CGFloat(duration)))))
+                self?.setStageXP(Double(from) + Double(to - from) * t)
+            },
+            .run { [weak self] in self?.setStageXP(Double(to)) }
+        ])
+    }
+
+    private func setStageXP(_ x: Double) {
+        stageXP = x
+        let whole = Int(x.rounded(.down))
+        let state = Roadmap.level(forXP: whole)
+        if state.level != shownLevel {
+            let first = shownLevel == 0
+            shownLevel = state.level
+            badgeNumber.attributedText = ResultsNode.ink("\(state.level)", size: 19, weight: .heavy)
+            if !first { levelUp() }
+        }
+        let topped = Roadmap.isMax(state.level)
+        let into = topped ? 1 : (x - Double(ResultsNode.xpAt(state.level))) / Double(max(1, state.needed))
+        let width = ResultsNode.stageBarWidth * CGFloat(max(0, min(1, into)))
+        stageFill.path = CGPath(roundedRect: CGRect(x: 0, y: -7, width: max(14, width), height: 14),
+                                cornerWidth: 7, cornerHeight: 7, transform: nil)
+        stageFill.isHidden = into <= 0
+        let count = topped ? -2 : whole
+        if count != lastCount {
+            lastCount = count
+            stageCount.attributedText = ResultsNode.ink(
+                topped ? "MAX LEVEL" : "\(whole - ResultsNode.xpAt(state.level)) / \(state.needed) XP",
+                size: 10, weight: .bold, faint: true)
+        }
+
+        guard let target else { return }
+        let low = Double(ResultsNode.xpAt(targetFrom)), high = Double(ResultsNode.xpAt(target.level))
+        setMeter(CGFloat((x - low) / max(1, high - low)))
+        let left = target.level - state.level
+        nextLeft.attributedText = ResultsNode.ink(left > 0 ? "\(left) LEVEL\(left == 1 ? "" : "S") TO GO" : "",
+                                                  size: 9, weight: .heavy, faint: true)
+    }
+
+    private func setMeter(_ share: CGFloat) {
+        let share = max(0, min(1, share))
+        meterFill.path = CGPath(roundedRect: CGRect(x: 0, y: -5, width: max(10, ResultsNode.meterWidth * share),
+                                                    height: 10),
+                                cornerWidth: 5, cornerHeight: 5, transform: nil)
+        meterFill.isHidden = share <= 0
+    }
+
+    private func levelUp() {
+        Motion.punch(badge, by: 0.35)
+        let word = SKLabelNode()
+        word.attributedText = MenuButtonNode.text("LEVEL UP!", size: 13, weight: .heavy, colour: ResultsNode.gold)
+        word.verticalAlignmentMode = .center
+        word.position = CGPoint(x: badge.position.x + 8, y: 36)
+        word.zPosition = 5
+        stageLevel.addChild(word)
+        word.setScale(0)
+        word.run(.sequence([
+            Motion.pop(to: 1, duration: 0.34, overshoot: 2.4),
+            .wait(forDuration: 0.7),
+            .group([.moveBy(x: 0, y: 12, duration: 0.4), .fadeOut(withDuration: 0.4)]),
+            .removeFromParent()
+        ]))
+        confetti(from: badge, pieces: 14)
+        SoundPlayer.shared.play(.collect)
+    }
+
+    private func celebrateUnlock() {
+        guard target != nil else { return }
+        nextHeading.attributedText = MenuButtonNode.text("UNLOCKED!", size: 11, weight: .heavy,
+                                                         colour: ResultsNode.gold)
+        nextLeft.attributedText = nil
+        setMeter(1)
+        nextPlate.strokeColor = ResultsNode.gold
+        nextPlate.lineWidth = 2.5
+        Motion.punch(nextArt, by: 0.45)
+        Motion.punch(nextUnlock, by: 0.06)
+        confetti(from: nextArt, pieces: 30)
+        SoundPlayer.shared.play(.upgrade)
+        Haptics.shared.play(.success)
+        Stage3D.shared.stageCheer()
+    }
+
+    private func advanceTarget(after level: Int) {
+        nextContent.run(.sequence([
+            .fadeOut(withDuration: 0.15),
+            .run { [weak self] in
+                guard let self else { return }
+                self.nextPlate.strokeColor = SKColor(white: 1, alpha: 0.12)
+                self.nextPlate.lineWidth = 1.5
+                self.pickTarget(after: level)
+                self.setStageXP(self.stageXP)
+            },
+            .fadeIn(withDuration: 0.2)
+        ]))
+    }
+
+    /// Shows the next unlock after a level, or that the roadmap is done.
+    private func pickTarget(after level: Int) {
+        target = ResultsNode.unlockTarget(after: level)
+        let reached = Roadmap.milestones.map(\.level).filter { $0 <= level }
+            + Skin.allCases.map(\.level).filter { $0 <= level }
+        targetFrom = max(1, reached.max() ?? 1)
+
+        nextArt.removeAllChildren()
+        let shown: UnlockTarget? = target ?? Roadmap.milestones.last.map {
+            UnlockTarget(level: $0.level, feature: $0.feature, skin: nil)
+        }
+        if let feature = shown?.feature {
+            let texture = ItemArt.texture(for: feature.item)
+            nextArt.addChild(SKSpriteNode(texture: texture, size: ItemArt.size(of: texture, fittingInto: 54)))
+        } else if let skin = shown?.skin {
+            nextArt.addChild(PlayerArt.preview(of: skin, height: 50))
+        }
+        nextArt.setScale(1)
+
+        nextHeading.attributedText = MenuButtonNode.text(target == nil ? "ALL UNLOCKED" : "NEXT UNLOCK",
+                                                         size: 10, weight: .heavy,
+                                                         colour: RenderPalette.menuPlay.face)
+        nextName.setScale(1)
+        nextName.attributedText = ResultsNode.ink(shown?.title ?? "", size: 17, weight: .heavy)
+        nextName.setScale(min(1, 236 / max(1, nextName.frame.width)))
+        nextLevel.attributedText = ResultsNode.ink(target.map { "LEVEL \($0.level)" } ?? "",
+                                                   size: 10, weight: .heavy, faint: true)
+        nextLeft.attributedText = nil
+        if target == nil { setMeter(1) }
+    }
+
+    private static func unlockTarget(after level: Int) -> UnlockTarget? {
+        let feature = Roadmap.milestones.first { $0.level > level }
+        let skin = Skin.allCases.filter { $0.level > level }.min { $0.level < $1.level }
+        if let feature, feature.level <= (skin?.level ?? Int.max) {
+            return UnlockTarget(level: feature.level, feature: feature.feature, skin: nil)
+        }
+        if let skin { return UnlockTarget(level: skin.level, feature: nil, skin: skin) }
+        return nil
+    }
+
+    /// The XP total that reaches a level.
+    private static func xpAt(_ level: Int) -> Int {
+        (1..<max(1, level)).reduce(0) { $0 + Roadmap.xpToNext(from: $1) }
     }
 
     // MARK: - Pieces
