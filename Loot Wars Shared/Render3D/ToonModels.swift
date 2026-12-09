@@ -1339,6 +1339,54 @@ enum ToonModels {
         return cached("sticky-goo-\(v)", scale: 1) { addStickyGoo($0, variant: v) }
     }
 
+    // MARK: - Token kiosk (Dec 2026)
+
+    /// The shop on the map, in 3D: Heath's pick of the mock-ups, the token
+    /// kiosk in the Grape colours. A round purple booth with a gold rim, a
+    /// dark window behind six cream posts, a striped pink and cream canopy,
+    /// goods on the counter and a ticket on its front. The ticket on top is
+    /// its own node (ticketNode), so it can turn. Foot at y = 0, facing +z;
+    /// in the mock-up's units, built at 0.8.
+    static let kioskScale: Float = 0.8
+
+    static func kiosk() -> SCNNode {
+        cached("kiosk", scale: 1) { root in
+            let g = root.sub(Toon.X(F3(0, 0, 0), F3(0, 0, 0), kioskScale))
+            let body = Toon.h("#8B7CF5"), trim = Toon.h("#FFC462"), accent = Toon.h("#FF517B")
+            let dark = Toon.h("#4F57A8"), cream = Toon.h("#FFF1C9"), window = Toon.h("#2B2F45")
+            // Foot, booth, rim and the dark window above it.
+            g.add(Toon.rcyl(0.72, 0.1, 0.03, 48, 4), Toon.X(F3(0, 0.05, 0)), dark)
+            g.add(Toon.rcyl(0.66, 0.95, 0.06, 48, 8), Toon.X(F3(0, 0.08 + 0.475, 0)), body)
+            g.add(Toon.torus(0.67, 0.06, .pi * 2, 56, 10), Toon.X(F3(0, 1.02, 0), F3(90, 0, 0)), trim)
+            g.add(Toon.rcyl(0.6, 0.7, 0.02, 48, 4), Toon.X(F3(0, 1.35, 0)), window, 0)
+            for i in 0..<6 {
+                let a = Float(i) / 6 * 2 * .pi + 0.5
+                g.add(Toon.rcyl(0.04, 0.72, 0.015, 12, 4), Toon.X(F3(cos(a) * 0.62, 1.38, sin(a) * 0.62)), cream)
+            }
+            // The canopy: a cone, closed underneath, with pink stripes laid on it.
+            g.add(Toon.lathe([F2(0, 0), F2(0.9, 0), F2(0, 0.62)], 48), Toon.X(F3(0, 1.72, 0)), cream)
+            let slices = 12
+            for i in stride(from: 0, to: slices, by: 2) {
+                let stripe = Toon.grid(4, 6) { u, v in
+                    let a = (Float(i) + u) / Float(slices) * 2 * .pi
+                    let R = 0.9 * (1 - v) * 1.012, y = 0.62 * v * 1.012
+                    return (F3(R * cos(a), y, R * sin(a)), Toon.norm(F3(cos(a), 0.62 / 0.9, sin(a))))
+                }
+                g.add(stripe, Toon.X(F3(0, 1.72, 0)), accent, 0)
+            }
+            g.add(Toon.torus(0.88, 0.05, .pi * 2, 56, 10), Toon.X(F3(0, 1.72, 0), F3(90, 0, 0)), accent)
+            // The stick the ticket on top turns on.
+            g.add(Toon.rcyl(0.02, 0.3, 0.008, 8, 2), Toon.X(F3(0, 2.47, 0)), dark)
+            // The counter and the goods on it.
+            g.add(Toon.rbox(0.9, 0.06, 0.3, 0.03, 4), Toon.X(F3(0, 1.07, 0.66)), cream)
+            candy(Toon.h("#FF5C8A"), g.sub(Toon.X(F3(-0.28, 1.1, 0.66), F3(0, 0, 0), 0.26)))
+            helmetItem(Toon.h("#FFBE1A"), g.sub(Toon.X(F3(0.02, 1.1, 0.7), F3(0, 0, 0), 0.2)))
+            medkitItem(g.sub(Toon.X(F3(0.31, 1.1, 0.64), F3(0, -10, 0), 0.21)))
+            // A ticket on the front.
+            ticket(g.sub(Toon.X(F3(0, 0.55, 0.69), F3(0, 0, -6), 0.95)))
+        }
+    }
+
     static func ticketNode(golden: Bool = false) -> SCNNode {
         cached(golden ? "ticket-gold" : "ticket", scale: 1) { ticket($0, golden: golden) }
     }

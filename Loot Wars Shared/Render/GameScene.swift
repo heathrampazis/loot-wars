@@ -1558,6 +1558,11 @@ final class GameScene: SKScene {
         repositionForSafeAreaIfNeeded()
         if GameScene.showsLeaderboard { leaderboard.update(with: world) }
         
+        // Walked (or was knocked) away from the kiosk: the shop shuts.
+        if kioskShop, shopPanel.isOpen, let player = world.localPlayer,
+           !player.isAlive || world.reachableKiosk(for: player) == nil {
+            shopPanel.close()
+        }
         shopPanel.update(with: world)
         hotbar.update(with: world)
         // Not once the match is over: it eases away under the results.
@@ -1907,6 +1912,7 @@ final class GameScene: SKScene {
     /// side of the screen moving, and watching people play, they found neither.
     private func updateQuickBuy(with world: World) {
         guard !matchDone,
+              !kioskShop,
               !shopPanel.isOpen,
               chestPanel.openChest == nil,
               let player = world.localPlayer else {
@@ -2350,6 +2356,7 @@ final class GameScene: SKScene {
                 shopPanel.confirm(
                     flyingTo: shopPanel.convert(.zero, from: hotbar)
                 )
+                Stage3D.shared.kioskSold()
 
             case .baseUpgraded(let level, let buyer):
                 guard buyer == world.localPlayerID else { break }
@@ -2501,7 +2508,15 @@ final class GameScene: SKScene {
                 // already says that - and not every exchange between bots, which
                 // would be a screen full of numbers.
                 if attacker == world.localPlayerID, victim != world.localPlayerID {
-                    effectsRenderer.damage(at: position, amount: amount)
+                    if Stage3D.shared.isActive {
+                        // In 3D, over the 3D world (Dec 2026) - see Stage3D.damage.
+                        let target = world.actors[victim]
+                        let lethal = !(target?.isAlive ?? false)
+                        let heavy = target.map { Double(amount) >= Double($0.maxHealth) * GameScene.heavyHit } ?? false
+                        Stage3D.shared.damage(at: position, amount: amount, heavy: heavy, lethal: lethal)
+                    } else {
+                        effectsRenderer.damage(at: position, amount: amount)
+                    }
                     lastHitLanded = lastUpdateTime
                 }
                 // A heavy hit, yours or on you, stops the world for an instant
@@ -2593,7 +2608,7 @@ final class GameScene: SKScene {
             aimStick.isHidden = true
             aimStick.end()
             openButton.isHidden = true
-            shopButton.isHidden = shopPanel.isOpen
+            shopButton.isHidden = shopPanel.isOpen || kioskShop
 
             // The bar stays up for a CHEST, where it is half the transaction - what
             // you can store is what is in it - and goes away for the SHOP, where it
@@ -2609,7 +2624,7 @@ final class GameScene: SKScene {
             return
         }
 
-        shopButton.isHidden = !player.isAlive
+        shopButton.isHidden = !player.isAlive || kioskShop
         hotbar.isHidden = false
         leaderboard.isHidden = false
 
@@ -4163,7 +4178,20 @@ extension GameScene {
     /// Which of those feels better is not a question anybody can answer by
     /// thinking about it, so the drop path stays exactly where it is - Command,
     /// LootSystem and all - and this one line decides which of them a hold means.
-    private static let holdSells = true
+    /// In 3D, a hold drops the item instead (Dec 2026: Heath, "Instead of
+    /// selling items, i want the player to just drop the items").
+    private static var holdSells: Bool { !Bodies.solid }
+
+    /// The shop is the token kiosks on the map in 3D (Dec 2026): no shop
+    /// button, no quick-buy offer, and no selling - see Stage3D.syncKiosks.
+    private var kioskShop: Bool { Bodies.solid }
+
+    /// Opens the shop from a kiosk in reach.
+    private func openKioskShop() {
+        guard !shopPanel.isOpen else { return }
+        shopPanel.open()
+        SoundPlayer.shared.play(.select)
+    }
 
     /// Turns a finger that has stayed put into the second meaning of that gesture:
     /// take your own wall back down, or turn the item into tokens.
@@ -4717,6 +4745,8 @@ extension GameScene {
     private enum Touchable {
         case lootbox
         case chest(ChestID)
+        /// A token kiosk in reach - the shop, in 3D.
+        case kiosk
     }
 
     /// Where a tap counts as a tap on a thing. In 3D a tap on the thing's top
@@ -4745,6 +4775,16 @@ extension GameScene {
            tapArea(of: box.hitbox).contains(touched)
             || Stage3D.shared.covers(box.hitbox, height: 0.9, touched: touched) {
             return .lootbox
+        }
+
+        if kioskShop, let kiosk = world.reachableKiosk(for: player) {
+            let r = kiosk.radius + 0.15
+            let foot = Box(lower: Vec2(x: kiosk.centre.x - r, y: kiosk.centre.y - r),
+                           upper: Vec2(x: kiosk.centre.x + r, y: kiosk.centre.y + r))
+            if tapArea(of: foot).contains(touched)
+                || Stage3D.shared.covers(foot, height: 2.2, touched: touched) {
+                return .kiosk
+            }
         }
 
         return nil
@@ -4813,6 +4853,9 @@ extension GameScene {
             case .lootbox:
                 queuedCommands.append(.openLootbox)
                 return
+            case .kiosk:
+                openKioskShop()
+                return
             case nil:
                 break
             }
@@ -4859,6 +4902,10 @@ extension GameScene {
 
         case .lootbox:
             queuedCommands.append(.openLootbox)
+            return
+
+        case .kiosk:
+            openKioskShop()
             return
 
         case nil:

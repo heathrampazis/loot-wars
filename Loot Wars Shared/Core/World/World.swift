@@ -1388,6 +1388,19 @@ final class World {
     /// items can never disagree about which chest, or about whether you are near
     /// enough to be reaching into it. Whether you may take from it or only look is
     /// ChestSystem's call, not this one's.
+    /// The token kiosk in reach, if any - the nearest (Dec 2026, 3D only).
+    func reachableKiosk(for actor: Actor) -> TreePatch? {
+        var closest: TreePatch?
+        var shortest = Double.greatestFiniteMagnitude
+        for patch in trees where patch.kiosk {
+            let distance = (patch.centre - actor.position).length
+            guard distance <= patch.radius + GameConfig.Kiosk.reach, distance < shortest else { continue }
+            shortest = distance
+            closest = patch
+        }
+        return closest
+    }
+
     func reachableChest(for actor: Actor) -> Chest? {
         var closest: Chest?
         var shortest = Double.greatestFiniteMagnitude

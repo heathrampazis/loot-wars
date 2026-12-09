@@ -26,6 +26,11 @@ struct TreePatch {
     /// Where in its turn the clump starts, so they are not all aligned.
     let initialRotation: Double
 
+    /// A token kiosk, not a tree (Dec 2026, 3D only): the shop, standing on
+    /// the map. It blocks like a clump - movement, shots, paths - which is all
+    /// a tree patch is to the simulation. See MapFactory.placeKiosks.
+    var kiosk = false
+
     var centre: Vec2 {
         Vec2(x: Double(origin.col) + Double(size) / 2,
              y: Double(origin.row) + Double(size) / 2)
