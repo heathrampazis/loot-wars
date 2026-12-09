@@ -631,7 +631,12 @@ enum ToonModels {
     static func discoItem(_ pal: [Col], _ cap: Col, _ grout: Col, _ root: TG) {
         let g = root.sub(Toon.X(F3(0, 0.5, 0)))
         let R: Float = 0.42
-        g.add(Toon.sphere(R * 0.95, 40), Toon.X(), grout)
+        // The grout ball unoutlined (its line only ever showed in broken bits
+        // between the tiles), and one clean outline round the tiled surface
+        // instead (Dec 2026: "the disco ball models should have better black
+        // outlines").
+        g.add(Toon.sphere(R * 0.95, 40), Toon.X(), grout, 0)
+        g.add(Toon.sphere(R * 1.01, 40), Toon.X(), grout, 5)
         let rows = 8
         func rnd(_ i: Int, _ j: Int) -> Float {
             let h = sin(Double(i) * 127.1 + Double(j) * 311.7) * 43758.5453
