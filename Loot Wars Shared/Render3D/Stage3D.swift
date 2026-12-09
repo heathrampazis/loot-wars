@@ -377,7 +377,7 @@ final class Stage3D {
         light.shadowSampleCount = 2
         light.shadowRadius = 1.5
         light.automaticallyAdjustsShadowProjection = true
-        light.maximumShadowDistance = 34   // the camera stands further off since the 25 degree lens
+        light.maximumShadowDistance = Stage3D.matchShadowReach   // the camera stands further off since the 25 degree lens
         sun.light = light
         sun.position = SCNVector3(L.x * 20, L.y * 20, L.z * 20)
         sun.look(at: SCNVector3(0, 0, 0))
@@ -492,6 +492,7 @@ final class Stage3D {
     }
 
     private func reset() {
+        hideStage()
         for child in content.childNodes { child.removeFromParentNode() }
         for child in effects.childNodes { child.removeFromParentNode() }
         overlay.removeAllChildren()
@@ -761,6 +762,7 @@ final class Stage3D {
         syncGhost(wanted)
         syncMarkers(shown)
         syncTags(world, scene: sk, dt: dt)
+        syncStage(dt)
         runMotion(dt)
     }
 
@@ -774,6 +776,11 @@ final class Stage3D {
     /// that eased behind, leaned ahead and zoomed with the fighting was tried
     /// and made fights harder: where you are on screen has to be a constant.
     private func aim(camera: SKCameraNode, shake: CGPoint, screenHeight: CGFloat, world: World, dt: TimeInterval) {
+        // On the results stage the camera is the stage's - see showStage.
+        if stageRoot != nil {
+            placeStageCamera()
+            return
+        }
         let focus = GridGeometry.position(for: camera.position)
         let jolt = GridGeometry.position(for: shake)
         var target = F3(Float(focus.x - jolt.x), Stage3D.targetHeight, -Float(focus.y - jolt.y))
@@ -1793,6 +1800,207 @@ final class Stage3D {
                 node.opacity = CGFloat(t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25)
             }
         }
+    }
+
+    // MARK: - The results stage (Dec 2026)
+    //
+    // Heath: "an immersive and beautiful game over screen, which has an
+    // animation of the player celebrating". As the results come up the camera
+    // glides down from the match's view to a lower, closer one on you, set to
+    // the left so the results fit on the right (see ResultsNode), and you
+    // dance there in the match itself. A purple stage of its own with a
+    // podium was tried first: "i also wouldnt mind it still using the
+    // background of the game", "the podium is a bit odd".
+    //
+    // You are a stand-in for the figure (hidden meanwhile), shaded smoothly
+    // like the item cards - the banded toon looked "funky" this close and low.
+
+    /// How far the camera stands from you, how far it looks down, and the
+    /// height it looks at.
+    private static let stageDistance: Float = 7.0
+    private static let stagePitch: Float = 36 * .pi / 180
+    private static let stageCentreY: Float = 0.7
+    /// How long the camera takes to get there.
+    private static let stageGlide: Double = 1.1
+
+    private var stageRoot: SCNNode?
+    private var stageRig: ActorRig?
+    private var stageHidden: ActorID?
+    private var stageAt: Double = 0
+    private var stageLanded = false
+    private var stageHopAt: Double = 0
+    private var stageHops = 0
+    private var stageWon = false
+    private var stageFeet = F3(0, 0, 0)
+    private var stageX: Float = 0
+    private var stageFrom = F3(0, 0, 0)
+    private var stageBlob: SCNNode?
+    /// The sun's shadow reach in a match, put back after the stage.
+    private static let matchShadowReach: CGFloat = 34
+
+    var showingStage: Bool { stageRoot != nil }
+
+    /// - Parameters:
+    ///   - id: your figure, hidden while the stand-in dances.
+    ///   - across: where you stand, as a share of the screen's width from
+    ///     its middle: -0.5 is the left edge.
+    func showStage(id: ActorID, team: TeamID, helmet: HelmetTier, blaster: BlasterTier, at feet: Vec2,
+                   won: Bool, across: CGFloat) {
+        guard isActive else { return }
+        hideStage()
+        let fov = Float(cameraNode.camera?.fieldOfView ?? Stage3D.lens) * .pi / 180
+        let aspect = Float(viewSize.width / max(1, viewSize.height))
+        stageX = Float(across) * 2 * Stage3D.stageDistance * tan(fov / 2) * aspect
+        stageWon = won
+        stageFeet = F3(Float(feet.x), 0, -Float(feet.y))
+        stageFrom = camPos
+
+        let root = SCNNode()
+        content.addChildNode(root)
+        stageRoot = root
+
+        let rig = ActorRig(team: team, phase: 0)
+        rig.dress(helmet)
+        rig.arm(blaster)
+        rig.facing = actors[id]?.facing ?? 0
+        rig.beaming = true
+        rig.holder.position = SCNVector3(stageFeet.x, 0, stageFeet.z)
+        root.addChildNode(rig.holder)
+        // Its own copies of the shapes, so the smooth shading is only on it.
+        rig.holder.enumerateHierarchy { node, _ in
+            guard let shape = node.geometry?.copy() as? SCNGeometry else { return }
+            shape.materials = shape.materials.map { ToonMaterials.smoothed($0) }
+            node.geometry = shape
+        }
+        // No cast shadow ("the shadows while celebrating go a bit weird":
+        // the shadow map, stretched over the low camera's long view, swam
+        // and stepped as it danced and spun). A soft blob under it instead,
+        // shrinking as it jumps, and the sun's reach pulled in so the rest
+        // of the map's shadows stay crisp.
+        rig.holder.enumerateHierarchy { node, _ in node.castsShadow = false }
+        let blob = Stage3D.decal(Stage3D.blobMaterial, size: 0.95)
+        blob.position = SCNVector3(0, 0.006, 0)
+        blob.childNodes.first?.renderingOrder = 29
+        rig.holder.addChildNode(blob)
+        stageBlob = blob
+        sun.light?.maximumShadowDistance = 16
+        stageRig = rig
+        stageHidden = id
+        actors[id]?.holder.isHidden = true
+        stageAt = time
+        stageLanded = false
+        stageHops = 0
+
+        overlay.isHidden = true
+    }
+
+    func hideStage() {
+        stageRoot?.removeFromParentNode()
+        stageRoot = nil
+        stageRig = nil
+        stageHidden = nil
+        stageBlob = nil
+        sun.light?.maximumShadowDistance = Stage3D.matchShadowReach
+        overlay.isHidden = false
+    }
+
+    /// A soft dark round shadow, for the stand-in.
+    private static let blobMaterial: SCNMaterial = Stage3D.wispMaterial("stage-blob") { g in
+        let colours = [UIColor(white: 0, alpha: 0.32).cgColor, UIColor(white: 0, alpha: 0.22).cgColor,
+                       UIColor(white: 0, alpha: 0).cgColor] as CFArray
+        guard let fade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours,
+                                    locations: [0, 0.55, 1]) else { return }
+        g.drawRadialGradient(fade, startCenter: CGPoint(x: 64, y: 64), startRadius: 0,
+                             endCenter: CGPoint(x: 64, y: 64), endRadius: 62, options: [])
+    }
+
+    /// A big jump for joy - when the results show something unlocking.
+    func stageCheer() {
+        guard let rig = stageRig, stageLanded else { return }
+        hop(rig, height: 0.55, spin: true)
+        stars(rig, count: 12, reach: 1)
+        confetti(over: rig, count: 26)
+        stageHopAt = time
+    }
+
+    /// From the match's camera down to the stage's, eased.
+    private func placeStageCamera() {
+        let d = Stage3D.stageDistance
+        let u = Stage3D.smoothstep(0, 1, (time - stageAt) / Stage3D.stageGlide)
+        let p = Stage3D.pitch + (Stage3D.stagePitch - Stage3D.pitch) * Float(u)
+        let target = F3(stageFeet.x - stageX, Stage3D.stageCentreY, stageFeet.z)
+        let to = F3(target.x, target.y + d * sin(Stage3D.stagePitch), target.z + d * cos(Stage3D.stagePitch))
+        camPos = stageFrom + (to - stageFrom) * Float(u)
+        cameraNode.position = SCNVector3(camPos.x, camPos.y, camPos.z)
+        cameraNode.eulerAngles = SCNVector3(-p, 0, 0)
+        if let bounds = view?.bounds.size, bounds.width > 0, bounds.height > 0 { viewSize = bounds }
+    }
+
+    /// You on the stage: turn to the camera, a jump with a spin as the
+    /// camera arrives, then the disco dance with a hop every few beats.
+    private func syncStage(_ dt: TimeInterval) {
+        guard let rig = stageRig else { return }
+        if let id = stageHidden { actors[id]?.holder.isHidden = true }
+        let age = time - stageAt
+
+        if !stageLanded, age > Stage3D.stageGlide * 0.55 {
+            stageLanded = true
+            hop(rig, height: stageWon ? 0.5 : 0.36, spin: true)
+            stars(rig, count: 12, reach: 1)
+            confetti(over: rig, count: stageWon ? 34 : 20)
+            stageHopAt = time
+        }
+
+        // Turned to the camera, and a little toward the results.
+        let facing = rig.facing ?? 0
+        var by = 0.22 - facing
+        while by > .pi { by -= 2 * .pi }
+        while by < -.pi { by += 2 * .pi }
+        rig.facing = facing + by * min(1, dt * 6)
+
+        // The disco dance, as in a match - see syncActors.
+        let groove = stageLanded ? 1.0 : 0
+        let beat = (time * Stage3D.discoBeat).truncatingRemainder(dividingBy: 1)
+        let kick = pow(1 - beat, 3)
+        let sway = sin(time * Stage3D.discoBeat * .pi)
+        let hover = 0.04 + 0.04 * sin(age * 2)
+        rig.lift.position = SCNVector3(0, Float(hover + 0.09 * (1 - beat) * beat * 4 * groove), 0)
+        let tall = 1 - 0.08 * kick * groove + 0.015 * sin(age * 2 + 1.2)
+        let wide = 1 / tall.squareRoot()
+        rig.waddle.scale = SCNVector3(Float(wide), Float(tall), Float(wide))
+        rig.waddle.eulerAngles = SCNVector3(0, 0, Float(0.15 * sway * groove))
+        let twist = (rig.facing ?? 0) + 0.35 * sway * groove
+        rig.turn.eulerAngles = SCNVector3(0, Float(twist), 0)
+        gladEyes(rig)
+
+        // The blaster carried as in a match, on the right and pointing ahead,
+        // turning with the body and bobbing on the beat - kept outside it.
+        let side = F3(0.24, 0, 0.1)
+        let c = cos(Float(twist)), s = sin(Float(twist))
+        rig.gunPivot.position = SCNVector3(side.x * c + side.z * s,
+                                           Float(0.52 + 0.03 * kick * groove),
+                                           -side.x * s + side.z * c)
+        rig.gunPivot.eulerAngles = SCNVector3(0, Float(-Double.pi / 2 + 0.3) + Float(twist), 0)
+        rig.gun.position = SCNVector3(0.16, 0, 0)
+        rig.gun.eulerAngles = SCNVector3(0, 0, Float(-0.25 + 0.12 * kick * groove))
+
+        // A hop every few beats - with a spin every other time for a win.
+        if stageLanded, time - stageHopAt > (stageWon ? 2.7 : 3.6) {
+            stageHopAt = time
+            stageHops += 1
+            let spin = stageWon && stageHops % 2 == 0
+            hop(rig, height: spin ? 0.42 : 0.24, spin: spin)
+            stars(rig, count: 6, reach: 0.6)
+        }
+
+        let fk = Float(1 + 0.022 * sin(time * 2.4))
+        rig.floor.scale = SCNVector3(fk, 1, fk)
+
+        // The blob shrinks and fades as you leave the ground.
+        let up = max(0, Double(rig.lift.position.y + rig.react.position.y) - 0.04)
+        let bk = Float(1 / (1 + 0.9 * up))
+        stageBlob?.scale = SCNVector3(bk, 1, bk)
+        stageBlob?.opacity = CGFloat(max(0.25, 1 - 1.2 * up))
     }
 
     // MARK: Jelly walls (Dec 2026 trial)

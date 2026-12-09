@@ -3365,6 +3365,17 @@ final class GameScene: SKScene {
 
         results.show(with: world, award: award, fanfare: victoryAt == nil)
 
+        // In 3D the results are a stage of their own (Dec 2026) - see
+        // ResultsNode.showOnStage - so nothing of the match is left over it.
+        let onStage = Stage3D.shared.isActive && world.localPlayer != nil
+        if onStage {
+            let hud: [SKNode] = [leaderboard, matchPanel, shopButton, pauseButton, quickBuy, baseUpgrade,
+                                 supplyCompass, baseCompass, hint, announcement, killFeed]
+            for node in hud {
+                node.run(Motion.eased(.fadeOut(withDuration: 0.2), Motion.cubicOut), withKey: "stageFade")
+            }
+        }
+
         // The match blurs behind it as it comes up - see resultsBlur.
         if let view {
             let camera = cameraController.node
@@ -3375,7 +3386,9 @@ final class GameScene: SKScene {
         resultsBlur.size = size
         resultsBlur.removeAllActions()
         resultsBlur.alpha = 0
-        resultsBlur.run(Motion.eased(.fadeIn(withDuration: 0.55), Motion.cubicOut))
+        if !onStage {
+            resultsBlur.run(Motion.eased(.fadeIn(withDuration: 0.55), Motion.cubicOut))
+        }
 
         // The first thing this game has ever remembered about how a match WENT.
         // A high-water mark and a count, so a bad match can never take anything
