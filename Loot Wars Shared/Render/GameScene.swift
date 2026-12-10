@@ -620,6 +620,9 @@ final class GameScene: SKScene {
     /// False until GO. The world does not step and touches are ignored.
     private var matchLive = false
 
+    /// Your first 3D match is the tutorial (Dec 2026) - see TutorialDirector.
+    private var tutorial: TutorialDirector?
+
     /// How far out the camera starts the countdown, against its usual zoom.
     private static let countdownZoom: CGFloat = 1.12
 
@@ -695,6 +698,14 @@ final class GameScene: SKScene {
         // Your rank's difficulty (Dec 2026) - see Rank. From here the match
         // counts for your rank: walk out and it is last place.
         world.difficulty = Prefs.difficulty
+        if TutorialDirector.wanted {
+            // Super easy, and the lessons run it until the end - see
+            // TutorialDirector.
+            world.difficulty = .easy
+            let director = TutorialDirector()
+            director.slow = { [weak self] seconds in self?.slowMotion(for: seconds, floor: 0.35) }
+            tutorial = director
+        }
         Progress.openRankedMatch()
         world.setLocalName(Prefs.playerName)
         // You are a player the help is for; how MUCH help is the difficulty's
@@ -858,6 +869,7 @@ final class GameScene: SKScene {
         hud.addChild(shopPanel)
         hud.addChild(quickBuy)
         hud.addChild(hint)
+        if let tutorial { hud.addChild(tutorial.prompt) }
         hud.addChild(supplyCompass)
         hud.addChild(killBanner)
         hud.addChild(announcement)
@@ -1322,6 +1334,8 @@ final class GameScene: SKScene {
         // which it just did, when the ammo bar came out.
         hint.position = CGPoint(x: 0, y: matchPanel.position.y - MatchPanelNode.size.height
                                      - 10 - KillBannerNode.height / 2)
+        // The tutorial's prompt in the same strip, a little lower for its size.
+        tutorial?.prompt.position = CGPoint(x: 0, y: matchPanel.position.y - MatchPanelNode.size.height - 50)
 
     }
 
@@ -1609,6 +1623,7 @@ final class GameScene: SKScene {
         knockedOutNow.removeAll()
         Stage3D.shared.play(events)
         dispatch(events, in: world)
+        tutorial?.update(world: world, events: events, dt: frameDelta, live: matchLive && !matchDone)
         aimCamera(in: world)
         if Stage3D.shared.isActive {
             sync3D()
@@ -1947,6 +1962,11 @@ final class GameScene: SKScene {
     /// on that attention.
     private func updateHint(with world: World) {
         guard tipsOn else { return }
+        // The tutorial says what to do while it runs.
+        if let tutorial, !tutorial.isFree {
+            hint.hide()
+            return
+        }
         guard let player = world.localPlayer, player.isAlive, !matchDone else {
             wasBlocked = false
             wasAtEnemyChest = false

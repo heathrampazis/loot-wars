@@ -531,6 +531,11 @@ final class Stage3D {
         spikes.removeAll()
         scenery.removeAll()
         kiosks.removeAll()
+        guideNode = nil
+        guide = nil
+        guideAreaNode = nil
+        guideAreaKey = nil
+        guideArea = nil
         kioskLit = nil
         kioskRim = nil
         kioskPointer = nil
@@ -773,6 +778,8 @@ final class Stage3D {
         syncMarkers(shown)
         syncTags(world, scene: sk, dt: dt)
         syncAtmosphere(world)
+        syncGuide()
+        syncGuideArea()
         syncDamage(scene: sk)
         syncStage(dt)
         runMotion(dt)
@@ -4046,6 +4053,97 @@ final class Stage3D {
         let made = glowMaterial("flag-light-\(team.raw)", RenderPalette.colour(for: team), core: 0.38, edge: 0)
         flagLights[team.raw] = made
         return made
+    }
+
+    // MARK: The tutorial's pointer (Dec 2026)
+
+    /// Where the tutorial match is sending you: an arrow bobbing over the spot
+    /// and a ring breathing on the ground. Nil for none - see TutorialDirector.
+    var guide: Vec2?
+    private var guideNode: SCNNode?
+    private var guideRing: SCNNode?
+    private var guideArrow: SCNNode?
+
+    private func syncGuide() {
+        guard let at = guide else {
+            guideNode?.removeFromParentNode()
+            guideNode = nil
+            return
+        }
+        if guideNode == nil {
+            let holder = SCNNode()
+            let ring = Stage3D.lightPool(Stage3D.guideRingMaterial, size: 1.8)
+            holder.addChildNode(ring)
+            let arrow = SCNNode()
+            arrow.constraints = [SCNBillboardConstraint()]
+            let model = ToonModels.pointer()
+            model.scale = SCNVector3(0.45, 0.45, 0.45)
+            arrow.addChildNode(model)
+            arrow.castsShadow = false
+            holder.addChildNode(arrow)
+            content.addChildNode(holder)
+            guideNode = holder
+            guideRing = ring
+            guideArrow = arrow
+            appear(holder)
+        }
+        let p = Stage3D.spot(at)
+        guideNode?.position = SCNVector3(p.x, 0.03, p.z)
+        guideArrow?.position = SCNVector3(0, Float(1.9 + 0.15 * sin(time * 4)), 0)
+        let k = Float(1 + 0.08 * sin(time * 3))
+        guideRing?.scale = SCNVector3(k, 1, k)
+    }
+
+    /// The base the tutorial has you raiding: a wide ring in its colour round
+    /// the whole of it, breathing gently, so there is no missing which one.
+    /// Heath: "the raiding needs to be more obvious". Nil for none.
+    var guideArea: (centre: Vec2, radius: Double, colour: UIColor)?
+    private var guideAreaNode: SCNNode?
+    private var guideAreaRing: SCNNode?
+    private var guideAreaKey: String?
+
+    private func syncGuideArea() {
+        guard let area = guideArea else {
+            guideAreaNode?.removeFromParentNode()
+            guideAreaNode = nil
+            guideAreaKey = nil
+            return
+        }
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+        area.colour.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let key = String(format: "guide-area-%.2f-%.2f-%.2f", r, g, b)
+        if guideAreaKey != key + "\(area.radius)" {
+            guideAreaNode?.removeFromParentNode()
+            let material = Stage3D.wispMaterial(key) { c in
+                c.setStrokeColor(area.colour.withAlphaComponent(0.95).cgColor)
+                c.setLineWidth(4)
+                c.strokeEllipse(in: CGRect(x: 5, y: 5, width: 118, height: 118))
+                c.setStrokeColor(area.colour.withAlphaComponent(0.35).cgColor)
+                c.setLineWidth(2.5)
+                c.strokeEllipse(in: CGRect(x: 12, y: 12, width: 104, height: 104))
+            }
+            let holder = SCNNode()
+            let ring = Stage3D.lightPool(material, size: CGFloat(area.radius * 2))
+            holder.addChildNode(ring)
+            content.addChildNode(holder)
+            guideAreaNode = holder
+            guideAreaRing = ring
+            guideAreaKey = key + "\(area.radius)"
+            appear(holder)
+        }
+        let p = Stage3D.spot(area.centre)
+        guideAreaNode?.position = SCNVector3(p.x, 0.04, p.z)
+        let k = Float(1 + 0.025 * sin(time * 2.5))
+        guideAreaRing?.scale = SCNVector3(k, 1, k)
+    }
+
+    private static let guideRingMaterial: SCNMaterial = wispMaterial("guide-ring") { g in
+        g.setStrokeColor(UIColor(white: 1, alpha: 0.9).cgColor)
+        g.setLineWidth(9)
+        g.strokeEllipse(in: CGRect(x: 10, y: 10, width: 108, height: 108))
+        g.setStrokeColor(UIColor(white: 1, alpha: 0.35).cgColor)
+        g.setLineWidth(5)
+        g.strokeEllipse(in: CGRect(x: 26, y: 26, width: 76, height: 76))
     }
 
     // MARK: Token kiosks (Dec 2026)

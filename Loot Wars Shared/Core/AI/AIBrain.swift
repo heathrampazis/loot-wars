@@ -4044,7 +4044,8 @@ enum AIBrain {
     /// spawn protected. (Bot on bot in the opening seconds is softened in
     /// CombatSystem.damage rather than refused here - see AI.botTruce.)
     private static func canTarget(_ enemy: Actor, by actor: Actor, in world: World) -> Bool {
-        enemy.invulnerability <= 0 && (!enemy.isHidden || nearEnoughToSpot(enemy, by: actor))
+        if world.sparesLocal, enemy.id == world.localPlayerID { return false }
+        return enemy.invulnerability <= 0 && (!enemy.isHidden || nearEnoughToSpot(enemy, by: actor))
     }
 
     // MARK: - Somebody unseen (Nov 2026)
