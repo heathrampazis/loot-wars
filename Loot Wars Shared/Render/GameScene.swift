@@ -1308,6 +1308,10 @@ final class GameScene: SKScene {
         // is showing - see placeKillFeed.
         killFeedTop = cornerBottom - 10
         killFeedLeft = corner.x
+        // In 3D there is no shop button or quick buy up there (the kiosks are
+        // the shop), so it takes the corner itself (Dec 2026: "make the kill
+        // feed in the top left").
+        if kioskShop { killFeedTop = corner.y }
         killFeed.removeAction(forKey: "spot")
         killFeed.position = CGPoint(x: killFeedLeft, y: killFeedTop)
         killFeedLow = false

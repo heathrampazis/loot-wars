@@ -29,7 +29,7 @@ final class ActorRenderer {
     /// match. Only a look - the team is the ring under the feet - so it is
     /// picked here rather than in the simulation, and a bot keeps its skin
     /// for the whole match. You wear yours - see Skin.equipped.
-    private let botSkins: [Skin] = Skin.allCases.shuffled()
+    private let botSkins: [Skin] = Skin.enabled ? Skin.allCases.shuffled() : [.classic]
 
     private func skin(for actor: Actor, in world: World) -> Skin {
         actor.id == world.localPlayerID
