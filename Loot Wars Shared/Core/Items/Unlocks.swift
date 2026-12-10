@@ -134,7 +134,7 @@ struct Unlocks: Equatable {
         case .helmet(.cosmic): return .helmet(.mythical)
         case .blaster(.six):   return .blaster(.five)
         // Where the big cabinet is held back (the 3D world), a mini instead.
-        case .arcade(.full):   return .arcade(.mini)
+        case .arcade(.full):   return allows(.arcade(.mini)) ? .arcade(.mini) : nil
         default:               return nil
         }
     }

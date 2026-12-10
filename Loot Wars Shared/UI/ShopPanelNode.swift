@@ -36,6 +36,7 @@
 //
 
 import SpriteKit
+import UIKit
 
 final class ShopPanelNode: SKNode {
 
@@ -128,6 +129,11 @@ final class ShopPanelNode: SKNode {
 
         /// Which of your slots this card is selling, in the SELL tab.
         var slot: Int?
+
+        /// The rarity card in 3D, and the plain card's parts it replaces.
+        let dress: Dress
+        let plain: [SKNode]
+        let token: SKSpriteNode
     }
 
     /// The two halves of the shop: what it sells you, and what it will buy off
@@ -432,6 +438,7 @@ final class ShopPanelNode: SKNode {
     /// with the finger; the other way there is nothing to go to, so it gives a
     /// little and no more.
     func drag(by dx: CGFloat) {
+        guard !Bodies.solid else { return }
         deck.removeAction(forKey: "slide")
         let towardsOther = mode == .buy ? dx < 0 : dx > 0
         deck.position.x = towardsOther ? dx : dx * 0.25
@@ -443,6 +450,7 @@ final class ShopPanelNode: SKNode {
     /// - Returns: the page it turned to, or nil.
     @discardableResult
     func endDrag(by dx: CGFloat) -> Mode? {
+        guard !Bodies.solid else { return nil }
         let other: Mode = mode == .buy ? .sell : .buy
         let towardsOther = mode == .buy ? dx < 0 : dx > 0
         guard towardsOther, abs(dx) >= ShopPanelNode.swipeToTurn else {
@@ -645,6 +653,9 @@ final class ShopPanelNode: SKNode {
         icon.zPosition = 1
         body.addChild(icon)
 
+        let dress = ShopPanelNode.buildDress(size: card, pictureAt: tileCentre)
+        body.addChild(dress.node)
+
         let name = GameLabel(fontNamed: "AvenirNext-Bold")
         name.fontSize = 16
         name.fontColor = .white
@@ -756,9 +767,211 @@ final class ShopPanelNode: SKNode {
             bevel: bevel,
             edge: edge,
             flash: flash,
-            type: nil
+            type: nil,
+            dress: dress,
+            plain: [plate, hole, tile, glow, pill, bevel, edge],
+            token: token
         )
     }
+
+    // MARK: - Rarity cards (Dec 2026, 3D)
+    //
+    // Heath's pick of three mock-ups ("A: Showcase"), with the circle behind
+    // the picture swapped for drifting stripes ("i dont like the circle its
+    // ugly ... nicer animation / texture"). The card is its rarity's colour
+    // with a darker rim and the rarity's name across the top; pale diagonal
+    // stripes drift slowly behind the picture and fade out down the card; the
+    // picture floats over a soft shadow; the name is white with a black
+    // outline; the price is a dark tag hanging off the bottom edge. A card
+    // you can buy stands up on a lip - the whole card is the button. One you
+    // can't afford sits flat and dimmed, its price in red.
+    //
+    // Tried and dropped on the way: rays, a rarity ribbon, twinkles, a dark
+    // veil, a grey card, a lighter disc, and a name-and-price band.
+
+    final class Dress {
+        let node = SKNode()
+        let lip = SKShapeNode()
+        let face = SKShapeNode()
+        let stripes = SKSpriteNode(texture: ShopPanelNode.stripeTexture)
+        let shade = SKShapeNode(ellipseOf: CGSize(width: 56, height: 11))
+        let cost = SKShapeNode()
+        var look: (Rarity, Bool)?
+    }
+
+    /// The card's drawn face: full height at the top, a little short at the
+    /// bottom so the hanging price tag stays inside the panel.
+    private static let faceTop: CGFloat = 82
+    private static let faceBottom: CGFloat = -72
+    private static let pictureY: CGFloat = 21
+    private static let nameY: CGFloat = -30
+    /// Horizontal repeat of the stripes, for a seamless drift.
+    private static let stripeStep: CGFloat = 20
+
+    private static func buildDress(size: CGSize, pictureAt centre: CGPoint) -> Dress {
+        _ = centre
+        let dress = Dress()
+        dress.node.isHidden = true
+        let w = size.width, r: CGFloat = 14
+        let face = CGRect(x: -w / 2, y: faceBottom, width: w, height: faceTop - faceBottom)
+
+        dress.lip.path = CGPath(roundedRect: face.offsetBy(dx: 0, dy: -5), cornerWidth: r, cornerHeight: r, transform: nil)
+        dress.lip.strokeColor = .clear
+        dress.lip.zPosition = -0.4
+        dress.node.addChild(dress.lip)
+
+        dress.face.path = CGPath(roundedRect: face, cornerWidth: r, cornerHeight: r, transform: nil)
+        dress.face.lineWidth = 2.5
+        dress.face.zPosition = -0.3
+        dress.node.addChild(dress.face)
+
+        // The stripes, cut to the card and drifting sideways by one repeat
+        // at a time - the fade down the card is in the picture, so it stays.
+        let crop = SKCropNode()
+        let window = SKShapeNode(path: CGPath(roundedRect: face.insetBy(dx: 1.5, dy: 1.5),
+                                              cornerWidth: r - 1.5, cornerHeight: r - 1.5, transform: nil))
+        window.fillColor = .white
+        crop.maskNode = window
+        crop.zPosition = -0.25
+        let tall = stripeTexture.size().height / 2
+        dress.stripes.size = CGSize(width: stripeTexture.size().width / 2, height: tall)
+        dress.stripes.anchorPoint = CGPoint(x: 0, y: 1)
+        dress.stripes.position = CGPoint(x: -w / 2 - stripeStep, y: faceTop)
+        // Still, and faint (Dec 2026: "the background animation is
+        // obnoxious, it should be way more simple and subtle").
+        dress.stripes.alpha = 0.4
+        crop.addChild(dress.stripes)
+        dress.node.addChild(crop)
+
+        dress.shade.fillColor = SKColor(white: 0, alpha: 0.18)
+        dress.shade.strokeColor = .clear
+        dress.shade.position = CGPoint(x: 0, y: pictureY - 33)
+        dress.shade.zPosition = -0.2
+        dress.node.addChild(dress.shade)
+
+        dress.cost.fillColor = SKColor(red: 0.11, green: 0.09, blue: 0.19, alpha: 1)
+        dress.cost.lineWidth = 2
+        dress.cost.position = CGPoint(x: 0, y: faceBottom - 1)
+        dress.cost.zPosition = 0.5
+        dress.node.addChild(dress.cost)
+        return dress
+    }
+
+    private static func paint(_ dress: Dress, for rarity: Rarity, live: Bool) {
+        if let look = dress.look, look.0 == rarity, look.1 == live { return }
+        dress.look = (rarity, live)
+        let colour = RenderPalette.colour(of: rarity)
+        let deep = mix(colour, with: .black, by: 0.45)
+        dress.face.fillColor = colour
+        dress.face.strokeColor = deep
+        dress.lip.fillColor = mix(colour, with: .black, by: 0.55)
+        dress.lip.isHidden = !live
+        // Flat, a lip's height down, when it can't be bought yet.
+        dress.node.position = CGPoint(x: 0, y: live ? 0 : -5)
+        dress.cost.strokeColor = deep
+    }
+
+    /// What a card calls its item: its plain name - "Helmet", "Blaster"
+    /// (Dec 2026: the rung's rarity in the name was dropped; the card's
+    /// colour already says it).
+    private static func title(of type: ItemType) -> String {
+        ItemArt.name(for: type)
+    }
+
+    /// The name in the game's own bold, white, with a soft drop - the way the
+    /// rest of the game's panels write.
+    private static func label(_ text: String) -> NSAttributedString {
+        let shadow = NSShadow()
+        shadow.shadowColor = UIColor(white: 0, alpha: 0.35)
+        shadow.shadowOffset = CGSize(width: 0, height: -1.5)
+        shadow.shadowBlurRadius = 1.5
+        return NSAttributedString(string: text, attributes: [
+            .font: GameFont.of(size: 14, weight: .bold),
+            .foregroundColor: SKColor.white,
+            .shadow: shadow
+        ])
+    }
+
+    /// The picture hovering: a slow rise and fall with the faintest sway, and
+    /// its shadow on the card drawing in and paling as it rises.
+    private static func hover(_ icon: SKSpriteNode, shade: SKShapeNode, phase: Double) {
+        guard icon.action(forKey: "hover") == nil else { return }
+        let rise = SKAction.moveBy(x: 0, y: 4, duration: 1.4)
+        rise.timingMode = .easeInEaseOut
+        let swayLeft = SKAction.rotate(toAngle: 0.04, duration: 2.1)
+        swayLeft.timingMode = .easeInEaseOut
+        let swayRight = SKAction.rotate(toAngle: -0.04, duration: 2.1)
+        swayRight.timingMode = .easeInEaseOut
+        icon.run(.sequence([.wait(forDuration: phase), .group([
+            .repeatForever(.sequence([rise, rise.reversed()])),
+            .repeatForever(.sequence([swayLeft, swayRight]))
+        ])]), withKey: "hover")
+        let shrink = SKAction.group([.scale(to: 0.82, duration: 1.4), .fadeAlpha(to: 0.7, duration: 1.4)])
+        shrink.timingMode = .easeInEaseOut
+        let grow = SKAction.group([.scale(to: 1, duration: 1.4), .fadeAlpha(to: 1, duration: 1.4)])
+        grow.timingMode = .easeInEaseOut
+        shade.removeAction(forKey: "hover")
+        shade.run(.sequence([.wait(forDuration: phase), .repeatForever(.sequence([shrink, grow]))]), withKey: "hover")
+    }
+
+    /// Lays the price tag out round its number: the token, a gap, the number,
+    /// on a dark pill sized to fit.
+    private static func hangTag(_ dress: Dress, token: SKSpriteNode, price: SKLabelNode) {
+        let tokenWidth = token.size.width
+        let numberWidth = price.frame.width
+        let total = tokenWidth + 5 + numberWidth
+        let width = total + 22
+        dress.cost.path = CGPath(roundedRect: CGRect(x: -width / 2, y: -14, width: width, height: 28),
+                                 cornerWidth: 14, cornerHeight: 14, transform: nil)
+        let y = dress.node.position.y + faceBottom - 1
+        token.position = CGPoint(x: -total / 2 + tokenWidth / 2, y: y)
+        price.horizontalAlignmentMode = .left
+        price.position = CGPoint(x: -total / 2 + tokenWidth + 5, y: y)
+    }
+
+    private static func mix(_ a: SKColor, with b: SKColor, by t: CGFloat) -> SKColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        a.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        b.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return SKColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: 1)
+    }
+
+    /// Pale diagonal stripes, white at 16%, fading out by 100 points down -
+    /// drawn at 2x, one repeat wider than the card each side.
+    private static let stripeTexture: SKTexture = {
+        let scale: CGFloat = 2
+        let width = (cardSize.width + stripeStep * 2) * scale
+        let height: CGFloat = 104 * scale
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
+            let g = context.cgContext
+            let step = stripeStep * scale
+            g.setFillColor(UIColor(white: 1, alpha: 0.16).cgColor)
+            var x = -height
+            while x < width + height {
+                let stripe = CGMutablePath()
+                stripe.move(to: CGPoint(x: x, y: height))
+                stripe.addLine(to: CGPoint(x: x + step / 2, y: height))
+                stripe.addLine(to: CGPoint(x: x + step / 2 + height, y: 0))
+                stripe.addLine(to: CGPoint(x: x + height, y: 0))
+                stripe.closeSubpath()
+                g.addPath(stripe)
+                x += step
+            }
+            g.fillPath()
+            // Fade out down the card: full for the top half, nothing at the bottom.
+            g.setBlendMode(.destinationIn)
+            let colours = [UIColor(white: 1, alpha: 1).cgColor, UIColor(white: 1, alpha: 1).cgColor,
+                           UIColor(white: 1, alpha: 0).cgColor] as CFArray
+            if let fade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours, locations: [0, 0.5, 1]) {
+                g.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+            }
+        }
+        return SKTexture(image: image)
+    }()
 
     // MARK: - Opening
 
@@ -771,6 +984,8 @@ final class ShopPanelNode: SKNode {
         // Always opens on BUY, which is what nearly every visit is for.
         mode = .buy
         drawTabs()
+        // No selling in 3D (Dec 2026): you drop things instead, so no tabs.
+        for tab in tabs { tab.node.isHidden = Bodies.solid }
         deck.removeAction(forKey: "slide")
         deck.position = .zero
         deck.alpha = 1
@@ -856,6 +1071,7 @@ final class ShopPanelNode: SKNode {
     /// Which tab a tap landed on, or nil. A generous margin, like the close
     /// button's.
     func tab(atLocalPoint point: CGPoint) -> Mode? {
+        guard !Bodies.solid else { return nil }
         let box = ShopPanelNode.tabSize
         for tab in tabs {
             if abs(point.x - tab.node.position.x) <= box.width / 2 + 3,
@@ -1198,16 +1414,18 @@ final class ShopPanelNode: SKNode {
             let settled = card.holder.alpha
             let home = card.holder.position
 
+            // Bigger in 3D (Dec 2026: "should pop more").
+            let big = Stage3D.shared.isActive
             card.holder.alpha = 0
-            card.holder.position = CGPoint(x: home.x, y: home.y - 18)
-            card.holder.setScale(0.9)
+            card.holder.position = CGPoint(x: home.x, y: home.y - (big ? 30 : 18))
+            card.holder.setScale(big ? 0.55 : 0.9)
 
             // Up past where it belongs and back, so each card lands with a hop.
-            let rise = SKAction.move(to: CGPoint(x: home.x, y: home.y + 5), duration: 0.13)
+            let rise = SKAction.move(to: CGPoint(x: home.x, y: home.y + (big ? 9 : 5)), duration: big ? 0.18 : 0.13)
             rise.timingMode = .easeOut
-            let land = SKAction.move(to: home, duration: 0.08)
+            let land = SKAction.move(to: home, duration: big ? 0.12 : 0.08)
             land.timingMode = .easeIn
-            let swell = SKAction.scale(to: 1.04, duration: 0.13)
+            let swell = SKAction.scale(to: big ? 1.12 : 1.04, duration: big ? 0.18 : 0.13)
             swell.timingMode = .easeOut
 
             // And a small swing from the hole as it lands, dying away quickly.
@@ -1217,7 +1435,7 @@ final class ShopPanelNode: SKNode {
             let side: CGFloat = index % 2 == 0 ? 1 : -1
             card.hanger.run(.sequence([
                 .wait(forDuration: delay + Double(index) * 0.035 + 0.1),
-                ShopPanelNode.swing(from: 0.04 * side)
+                ShopPanelNode.swing(from: (big ? 0.09 : 0.04) * side)
             ]), withKey: "swing")
 
             card.holder.run(
@@ -1226,7 +1444,7 @@ final class ShopPanelNode: SKNode {
                     .group([
                         .fadeAlpha(to: settled, duration: 0.1),
                         .sequence([rise, land]),
-                        .sequence([swell, .scale(to: 1, duration: 0.08)])
+                        .sequence([swell, .scale(to: 1, duration: big ? 0.14 : 0.08)])
                     ])
                 ]),
                 withKey: "deal"
@@ -1248,6 +1466,10 @@ final class ShopPanelNode: SKNode {
         }
 
         guard mode == .buy else {
+            for card in cards {
+                card.dress.node.isHidden = true
+                card.plain.forEach { $0.isHidden = false }
+            }
             drawSellTab(for: player)
             return
         }
@@ -1293,15 +1515,37 @@ final class ShopPanelNode: SKNode {
             card.type = item.type
             card.slot = nil
             card.name.text = ItemArt.name(for: item.type)
+            let fancy = Stage3D.shared.isActive
             card.icon.texture = texture
+            card.dress.node.isHidden = !fancy
+            card.plain.forEach { $0.isHidden = fancy }
+            let soldOutHere = ShopSystem.isSoldOut(item.type, actor: player, in: world)
+            let live = player.tokens >= item.price && !soldOutHere
+            if fancy { ShopPanelNode.paint(card.dress, for: item.type.rarity, live: live) }
+            card.icon.colorBlendFactor = 0
+            card.price.fontColor = fancy && !live ? SKColor(red: 1, green: 0.5, blue: 0.5, alpha: 1) : .white
             card.icon.size = ItemArt.size(of: texture, fittingInto: 48)
-            if Stage3D.shared.isActive { ItemSlotNode.float(card.icon, phase: Double(index) * 0.23) }
             card.glow.color = RenderPalette.colour(of: item.type.rarity)
             card.glow.alpha = 0.7 * RenderPalette.glowStrength(of: item.type.rarity)
             card.price.text = "\(item.price)"
+            if fancy {
+                // The showcase card's layout - see Dress.
+                let lift = card.dress.node.position.y
+                card.name.setScale(1)
+                card.name.attributedText = ShopPanelNode.label(ShopPanelNode.title(of: item.type))
+                card.name.setScale(min(1, (ShopPanelNode.cardSize.width - 14) / max(1, card.name.frame.width)))
+                card.name.position = CGPoint(x: 0, y: ShopPanelNode.nameY + lift)
+                card.icon.size = ItemArt.size(of: texture, fittingInto: 64)
+                card.icon.position = CGPoint(x: 0, y: ShopPanelNode.pictureY + lift)
+                card.price.fontSize = 16
+                let tokenTexture = ItemArt.texture(for: Pickup.token(1))
+                card.token.size = ItemArt.size(of: tokenTexture, fittingInto: 18)
+                ShopPanelNode.hangTag(card.dress, token: card.token, price: card.price)
+                ShopPanelNode.hover(card.icon, shade: card.dress.shade, phase: Double(index) * 0.37)
+            }
 
             let soldOut = ShopSystem.isSoldOut(item.type, actor: player, in: world)
-            card.holder.alpha = soldOut ? 0.45 : 1.0
+            card.holder.alpha = soldOut ? 0.45 : (fancy && !live ? 0.55 : 1.0)
 
             // Lit green when you can have it, dark when you cannot afford it yet -
             // see RenderPalette.unaffordable for why that is grey rather than red.

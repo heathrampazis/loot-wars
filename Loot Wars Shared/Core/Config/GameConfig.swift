@@ -1192,6 +1192,16 @@ enum GameConfig {
         static let treeGap: [Biome: Double] = [.forest: 2.1, .desert: 1.0]
     }
 
+    /// The token kiosks - the shop on the map in a 3D match (Dec 2026). They
+    /// are the map's machines: in 3D each of the map's arcades is a kiosk,
+    /// paying out tokens as the machine did, and the shop is used at one.
+    enum Kiosk {
+        /// Its round foot, for collision - see Arcade.hitbox.
+        static let radius = 0.58
+        /// How close you must be, past its foot, to use it.
+        static let reach = 1.1
+    }
+
     enum Trees {
         /// Collision radius as a fraction of half a clump's width, per clump size.
         /// Chosen to sit between the star art's inner and outer radius.

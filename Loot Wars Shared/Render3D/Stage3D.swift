@@ -40,7 +40,7 @@ final class Stage3D {
     static let shared = Stage3D()
 
     /// Features a 3D match goes without, because they have no 3D model yet.
-    static let withheld: Set<Feature> = [.fullArcade]   // poppers in 3D since Dec 2026
+    static let withheld: Set<Feature> = [.fullArcade, .miniArcade]   // no arcades at all in 3D: kiosks (Dec 2026)   // poppers in 3D since Dec 2026
 
     /// Whether the next match should be 3D - the Settings switch.
     static var wanted: Bool { Prefs.render3D }
@@ -497,6 +497,7 @@ final class Stage3D {
         for child in effects.childNodes { child.removeFromParentNode() }
         overlay.removeAllChildren()
         overlay.removeFromParent()
+        damagePops.removeAll()
         wallChunks.removeAll()
         chunkBuiltAt.removeAll()
         wallSignatures.removeAll()
@@ -525,6 +526,10 @@ final class Stage3D {
         ticketSpurt.removeAll()
         spikes.removeAll()
         scenery.removeAll()
+        kiosks.removeAll()
+        kioskLit = nil
+        kioskRim = nil
+        kioskPointer = nil
         puffs.removeAll()
         wobbles.removeAll()
         falls.removeAll()
@@ -757,11 +762,13 @@ final class Stage3D {
         syncFlags(world)
         syncGas(world)
         syncScenery(world)
+        syncKiosks(world)
         syncTurrets(world)
         syncSpikes(world)
         syncGhost(wanted)
         syncMarkers(shown)
         syncTags(world, scene: sk, dt: dt)
+        syncDamage(scene: sk)
         syncStage(dt)
         runMotion(dt)
     }
@@ -1863,7 +1870,7 @@ final class Stage3D {
         rig.dress(helmet)
         rig.arm(blaster)
         rig.facing = actors[id]?.facing ?? 0
-        rig.beaming = true
+        rig.beaming = won   // only a win celebrates - see syncStage
         rig.holder.position = SCNVector3(stageFeet.x, 0, stageFeet.z)
         root.addChildNode(rig.holder)
         // Its own copies of the shapes, so the smooth shading is only on it.
@@ -1917,6 +1924,13 @@ final class Stage3D {
     /// A big jump for joy - when the results show something unlocking.
     func stageCheer() {
         guard let rig = stageRig, stageLanded else { return }
+        guard stageWon else {
+            // Lost, but something unlocked: a brief smile and a little hop.
+            rig.beamUntil = time + 1.4
+            hop(rig, height: 0.16, spin: false)
+            stars(rig, count: 4, reach: 0.5)
+            return
+        }
         hop(rig, height: 0.55, spin: true)
         stars(rig, count: 12, reach: 1)
         confetti(over: rig, count: 26)
@@ -1945,10 +1959,12 @@ final class Stage3D {
 
         if !stageLanded, age > Stage3D.stageGlide * 0.55 {
             stageLanded = true
-            hop(rig, height: stageWon ? 0.5 : 0.36, spin: true)
-            stars(rig, count: 12, reach: 1)
-            confetti(over: rig, count: stageWon ? 34 : 20)
             stageHopAt = time
+            if stageWon {
+                hop(rig, height: 0.5, spin: true)
+                stars(rig, count: 12, reach: 1)
+                confetti(over: rig, count: 34)
+            }
         }
 
         // Turned to the camera, and a little toward the results.
@@ -1957,6 +1973,14 @@ final class Stage3D {
         while by > .pi { by -= 2 * .pi }
         while by < -.pi { by += 2 * .pi }
         rig.facing = facing + by * min(1, dt * 6)
+
+        // Lost (Dec 2026: "when losing a game, the player shouldnt be
+        // celebrating"): no dance, no jumps. Slumped a little, head hung,
+        // eyes half shut, a slow look away and a sigh now and then.
+        guard stageWon else {
+            losing(rig, age: age)
+            return
+        }
 
         // The disco dance, as in a match - see syncActors.
         let groove = stageLanded ? 1.0 : 0
@@ -1993,6 +2017,11 @@ final class Stage3D {
             stars(rig, count: 6, reach: 0.6)
         }
 
+        settleStage(rig)
+    }
+
+    /// The floor circle's breath and the blob shadow under the stand-in.
+    private func settleStage(_ rig: ActorRig) {
         let fk = Float(1 + 0.022 * sin(time * 2.4))
         rig.floor.scale = SCNVector3(fk, 1, fk)
 
@@ -2001,6 +2030,38 @@ final class Stage3D {
         let bk = Float(1 / (1 + 0.9 * up))
         stageBlob?.scale = SCNVector3(bk, 1, bk)
         stageBlob?.opacity = CGFloat(max(0.25, 1 - 1.2 * up))
+    }
+
+    /// Standing there having lost.
+    private func losing(_ rig: ActorRig, age: Double) {
+        // A sigh every 4.5 s: a slow sag and back.
+        let since = (age + 1.5).truncatingRemainder(dividingBy: 4.5)
+        let sigh = since < 1.4 ? sin(since / 1.4 * .pi) : 0
+        rig.lift.position = SCNVector3(0, Float(0.04 + 0.015 * sin(age * 1.2)), 0)
+        let tall = 0.97 - 0.05 * sigh + 0.01 * sin(age * 1.2 + 1.2)
+        let wide = 1 / tall.squareRoot()
+        rig.waddle.scale = SCNVector3(Float(wide), Float(tall), Float(wide))
+        rig.waddle.eulerAngles = SCNVector3(0, 0, Float(0.03 * sin(age * 0.7)))
+        let look = (rig.facing ?? 0) + 0.18 * sin(age * 0.45)
+        rig.turn.eulerAngles = SCNVector3(Float(0.1 + 0.05 * sigh), Float(look), 0)
+        gladEyes(rig)
+        if time >= rig.beamUntil {
+            let b = Float(Stage3D.blink(age) * (0.5 - 0.15 * sigh))
+            rig.eyes.scale = SCNVector3(1, b, 1)
+            rig.pupilBlink.scale = SCNVector3(1, b, 1)
+        } else {
+            rig.pupilBlink.scale = SCNVector3(1, 1, 1)
+        }
+
+        // The blaster hangs low at the side.
+        let side = F3(0.24, 0, 0.1)
+        let c = cos(Float(look)), s = sin(Float(look))
+        rig.gunPivot.position = SCNVector3(side.x * c + side.z * s, Float(0.48 - 0.02 * sigh), -side.x * s + side.z * c)
+        rig.gunPivot.eulerAngles = SCNVector3(0, Float(-Double.pi / 2 + 0.3) + Float(look), 0)
+        rig.gun.position = SCNVector3(0.16, 0, 0)
+        rig.gun.eulerAngles = SCNVector3(0, 0, Float(-0.55 - 0.08 * sigh))
+
+        settleStage(rig)
     }
 
     // MARK: Jelly walls (Dec 2026 trial)
@@ -2580,6 +2641,19 @@ final class Stage3D {
         for (id, machine) in world.arcades {
             if let node = arcades[id] {
                 node.isHidden = !inView(machine.centre, pad: 3)
+                continue
+            }
+            // In 3D the map's machines are token kiosks (Dec 2026: "Arcades
+            // can go, lets completely replace with the kiosks, these should
+            // now drop the tokens") - see syncKiosks.
+            if Bodies.solid, machine.owner == nil {
+                let node = knockable(ToonModels.kiosk())
+                node.position = Stage3D.spot(machine.centre)
+                content.addChildNode(node)
+                arcades[id] = node
+                arcadeTops[id] = 1.1
+                addKiosk(node, at: machine.centre, id: id)
+                appear(node)
                 continue
             }
             let s = Stage3D.arcadeScale(machine.kind)
@@ -3597,6 +3671,199 @@ final class Stage3D {
                 break
             }
         }
+    }
+
+    // MARK: Damage numbers (Dec 2026)
+    //
+    // Heath: "add damage hit mark indicators" - damage numbers, 3D only. The
+    // 2D ones (EffectsRenderer.damage) are drawn on the map layer, hidden in
+    // 3D. Same chunky outlined number, drawn in the overlay over the 3D world:
+    // each pops up over where the hit landed, leaning to one side in turn,
+    // swells and settles, floats up and fades. Bigger the harder the hit; the
+    // hit that eliminates is gold and bigger still.
+
+    private struct DamagePop {
+        let node: SKSpriteNode
+        let at: Vec2
+        let born: Double
+        let sideways: CGFloat
+        let peak: CGFloat
+        let lean: CGFloat
+    }
+
+    private var damagePops: [DamagePop] = []
+    private var damageStep = 0
+    private static var damageArt: [Int: (texture: SKTexture, size: CGSize)] = [:]
+    private static let damageFan: [CGFloat] = [-10, 9, -4, 12, -13, 5]
+    private static let damageLife: Double = 0.8
+
+    /// One of your hits landing: `amount` taken, at `position`.
+    func damage(at position: Vec2, amount: Int, heavy: Bool, lethal: Bool) {
+        guard isActive, amount > 0 else { return }
+        let art: (texture: SKTexture, size: CGSize)
+        if let made = Stage3D.damageArt[amount] {
+            art = made
+        } else {
+            art = LogoArt.make("\(amount)", size: 21, bounce: false)
+            Stage3D.damageArt[amount] = art
+        }
+        let node = SKSpriteNode(texture: art.texture, size: art.size)
+        node.zPosition = 30
+        if lethal {
+            node.color = SKColor(red: 1, green: 0.8, blue: 0.2, alpha: 1)
+            node.colorBlendFactor = 1
+        }
+        node.isHidden = true
+        overlay.addChild(node)
+        let step = Stage3D.damageFan[damageStep % Stage3D.damageFan.count]
+        damageStep += 1
+        let peak: CGFloat = lethal ? 1.75 : (heavy ? 1.45 : 1.2)
+        damagePops.append(DamagePop(node: node, at: position, born: time, sideways: step, peak: peak,
+                                    lean: step < 0 ? 0.12 : -0.12))
+    }
+
+    private func syncDamage(scene sk: SKScene) {
+        guard !damagePops.isEmpty else { return }
+        guard let parent = overlay.parent else {
+            for pop in damagePops { pop.node.removeFromParent() }
+            damagePops.removeAll()
+            return
+        }
+        let full = GridGeometry.length(ofTiles: 1)
+        let headY: Float = ToonModels.figureScale * (ToonModels.domeY + 1) + 0.35
+        damagePops.removeAll { pop in
+            let age = time - pop.born
+            guard age < Stage3D.damageLife else {
+                pop.node.removeFromParent()
+                return true
+            }
+            let rise = Float(0.7 * (1 - pow(1 - min(1, age / 0.7), 3)))
+            let y = headY + rise
+            guard let head = project(F3(Float(pop.at.x), y, -Float(pop.at.y))),
+                  let side = project(F3(Float(pop.at.x) + 1, y, -Float(pop.at.y))) else {
+                pop.node.isHidden = true
+                return false
+            }
+            pop.node.isHidden = false
+            let perTile = CGFloat(hypot(side.x - head.x, side.y - head.y)) / full
+            let at = parent.convert(sk.convertPoint(fromView: CGPoint(x: CGFloat(head.x), y: CGFloat(head.y))), from: sk)
+            let drift = pop.sideways * (1 + 0.5 * CGFloat(min(1, age / 0.7)))
+            pop.node.position = CGPoint(x: at.x + drift * perTile, y: at.y)
+            // In fast and big, then settles: 0.4 -> peak in 0.08 s, -> 1 by 0.18 s.
+            let pop1: CGFloat
+            if age < 0.08 {
+                pop1 = 0.4 + (pop.peak - 0.4) * CGFloat(age / 0.08)
+            } else if age < 0.18 {
+                pop1 = pop.peak + (1 - pop.peak) * CGFloat((age - 0.08) / 0.1)
+            } else {
+                pop1 = 1
+            }
+            pop.node.setScale(pop1 * perTile * (pop.peak > 1.3 ? 1.15 : 1))
+            pop.node.zRotation = pop.lean * CGFloat(min(1, age / 0.18))
+            pop.node.alpha = age < 0.4 ? 1 : CGFloat(max(0, 1 - (age - 0.4) / 0.4))
+            return false
+        }
+    }
+
+    // MARK: Token kiosks (Dec 2026)
+    //
+    // The shop on the map: Heath, "use token kiosks as the shop, rather than a
+    // shop button. You should tap a kiosk when near to purchase". The ticket
+    // on top turns and bobs; the one in reach gets the chest's white rim and
+    // a bobbing arrow, and swells a touch; buying something bounces it and
+    // throws a few tickets.
+
+    private struct KioskRig {
+        let holder: SCNNode
+        /// Where the rim goes: the "knock" node, so it bounces with a payout.
+        let knock: SCNNode
+        let ticket: SCNNode
+        let centre: Vec2
+        let phase: Double
+    }
+
+    private var kiosks: [KioskRig] = []
+    private var kioskLit: Int?
+    private var kioskRim: SCNNode?
+    private var kioskPointer: SCNNode?
+    private var kioskBounceAt: Double = -9
+
+    private func addKiosk(_ holder: SCNNode, at centre: Vec2, id: ArcadeID) {
+        let knock = holder.childNode(withName: "knock", recursively: false) ?? holder
+        let ticket = SCNNode()
+        let card = ToonModels.ticketNode()
+        let k = 0.95 * ToonModels.kioskScale
+        card.scale = SCNVector3(k, k, k)
+        card.eulerAngles = SCNVector3(0, 0, -0.17)
+        ticket.addChildNode(card)
+        knock.addChildNode(ticket)
+        kiosks.append(KioskRig(holder: holder, knock: knock, ticket: ticket, centre: centre,
+                               phase: Double(id.raw) * 1.3))
+    }
+
+    private func syncKiosks(_ world: World) {
+        guard !kiosks.isEmpty else { return }
+        var lit: Int?
+        if let me = world.localPlayer, me.isAlive, let near = world.reachableKiosk(for: me) {
+            lit = kiosks.firstIndex { ($0.centre - near.centre).length < 0.01 }
+        }
+        if lit != kioskLit {
+            if let old = kioskLit { kiosks[old].holder.scale = SCNVector3(1, 1, 1) }
+            kioskRim?.removeFromParentNode()
+            kioskPointer?.removeFromParentNode()
+            kioskRim = nil
+            kioskPointer = nil
+            kioskLit = lit
+            if let lit {
+                let rig = kiosks[lit]
+                let rim = Stage3D.whiteRim(around: ToonModels.kiosk(), centreY: 1.0)
+                rig.knock.addChildNode(rim)
+                kioskRim = rim
+                let pointer = SCNNode()
+                pointer.constraints = [SCNBillboardConstraint()]
+                let arrow = ToonModels.pointer()
+                arrow.scale = SCNVector3(0.36, 0.36, 0.36)
+                pointer.addChildNode(arrow)
+                pointer.castsShadow = false
+                rig.holder.addChildNode(pointer)
+                kioskPointer = pointer
+                appear(pointer)
+            }
+        }
+
+        let pulse = 0.5 + 0.5 * sin(time * 5)
+        for (index, rig) in kiosks.enumerated() {
+            rig.holder.isHidden = !inView(rig.centre, pad: 3)
+            guard !rig.holder.isHidden else { continue }
+            let t = time + rig.phase
+            let top = 2.62 * Double(ToonModels.kioskScale)
+            rig.ticket.position = SCNVector3(0, Float(top + 0.06 * sin(t * 2.2)), 0)
+            rig.ticket.eulerAngles = SCNVector3(0, Float(t * 1.1), 0)
+
+            var k = 1.0
+            if index == kioskLit { k = 1.04 + 0.02 * pulse }
+            // A bounce when you buy something: down, up past and settle.
+            let since = time - kioskBounceAt
+            if index == kioskLit, since < 0.5 {
+                k *= 1 + 0.09 * exp(-since * 7) * sin(since * 26)
+            }
+            if index == kioskLit { rig.holder.scale = SCNVector3(Float(k), Float(k), Float(k)) }
+        }
+        if let rim = kioskRim {
+            let k = Float(1.035 + 0.015 * pulse)
+            rim.scale = SCNVector3(k, k, k)
+            rim.opacity = CGFloat(0.7 + 0.3 * pulse)
+        }
+        kioskPointer?.position = SCNVector3(0, Float(2.62 * Double(ToonModels.kioskScale) + 0.6 + 0.1 * sin(time * 4)), 0)
+    }
+
+    /// Something bought at the kiosk in reach: it bounces and pays out a few
+    /// tickets' worth of cheer.
+    func kioskSold() {
+        guard let lit = kioskLit else { return }
+        kioskBounceAt = time
+        let p = kiosks[lit].holder.position
+        tickets(from: F3(p.x, 1.3, p.z + 0.4), count: 3, wide: false)
     }
 
     // MARK: Turrets and spike traps

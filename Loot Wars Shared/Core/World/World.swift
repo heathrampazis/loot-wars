@@ -1388,6 +1388,22 @@ final class World {
     /// items can never disagree about which chest, or about whether you are near
     /// enough to be reaching into it. Whether you may take from it or only look is
     /// ChestSystem's call, not this one's.
+    /// The token kiosk in reach, if any - the nearest (Dec 2026, 3D only).
+    /// A kiosk is one of the map's machines - see GameConfig.Kiosk.
+    func reachableKiosk(for actor: Actor) -> Arcade? {
+        guard Bodies.solid else { return nil }
+        var closest: Arcade?
+        var shortest = Double.greatestFiniteMagnitude
+        for id in arcades.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let machine = arcades[id], machine.owner == nil else { continue }
+            let distance = (machine.centre - actor.position).length
+            guard distance <= GameConfig.Kiosk.radius + GameConfig.Kiosk.reach, distance < shortest else { continue }
+            shortest = distance
+            closest = machine
+        }
+        return closest
+    }
+
     func reachableChest(for actor: Actor) -> Chest? {
         var closest: Chest?
         var shortest = Double.greatestFiniteMagnitude
