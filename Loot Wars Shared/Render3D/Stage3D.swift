@@ -387,6 +387,8 @@ final class Stage3D {
         fill.type = .ambient
         fill.color = UIColor(red: CGFloat(tint.x), green: CGFloat(tint.y), blue: CGFloat(tint.z), alpha: 1)
         ambient.light = fill
+        sunBase = light.color as? UIColor ?? .white
+        ambientBase = fill.color as? UIColor ?? .white
         scene.rootNode.addChildNode(ambient)
 
         scene.rootNode.addChildNode(content)
@@ -478,6 +480,7 @@ final class Stage3D {
         isActive = true
         time = 0
         view?.isHidden = false
+        applyTime()
     }
 
     func end(by owner: AnyObject? = nil) {
@@ -769,6 +772,7 @@ final class Stage3D {
         syncGhost(wanted)
         syncMarkers(shown)
         syncTags(world, scene: sk, dt: dt)
+        syncAtmosphere(world)
         syncDamage(scene: sk)
         syncStage(dt)
         runMotion(dt)
@@ -2289,6 +2293,10 @@ final class Stage3D {
             rig.sway.position = SCNVector3(0, Float((rig.ticket ? 0.36 : 0.22) + bob), 0)
             rig.sway.eulerAngles = SCNVector3(0, Float(0.35 * sin(1.3 * t)), 0)
             rig.glow?.opacity = CGFloat(0.82 + 0.18 * sin(time * 3.2 + rig.phase * 2))
+            // No loot glow at night (Dec 2026: "the glow should persist in
+            // the day, but not at night") - bright and unlit, it flared over
+            // the darkened items as they bobbed.
+            rig.glow?.isHidden = shownTime == .night
         }
     }
 
@@ -2382,6 +2390,9 @@ final class Stage3D {
             aura.scale = SCNVector3(k, k, k)
         }
         let every = supply ? 0.5 : 0.4
+        // No glints at night (Dec 2026: "There should be no fireflies") - in
+        // the dark they drifted up like fireflies.
+        guard shownTime != .night else { return }
         guard time - (treasureGlint[id] ?? -9) > every else { return }
         // Not while a supply drop is still coming down.
         if supply, let model = node.childNodes.first, model.position.y > 0.05 { return }
@@ -2966,6 +2977,7 @@ final class Stage3D {
         m.blendMode = .alpha
         m.writesToDepthBuffer = false
         m.isDoubleSided = true
+        if name.hasPrefix("smoke-"), !name.hasSuffix("-white") { m.multiply.contents = Stage3D.gasShade }
         wispMaterials[name] = m
         return m
     }
@@ -3157,8 +3169,24 @@ final class Stage3D {
         m.blendMode = .alpha
         m.writesToDepthBuffer = false
         m.isDoubleSided = true
+        m.multiply.contents = Stage3D.gasShade
         gasMaterials[key] = m
         return m
+    }
+
+    /// The light the gas is seen in: unlit, so it would glow at night
+    /// otherwise (Dec 2026: "gas shouldnt be so bright at night"). The time of
+    /// day's tint, on the clouds and the skulls and question marks that come
+    /// off them - not on the white ones painted on the cans.
+    private static var gasShade = UIColor.white
+
+    private func shadeGas(_ tint: F3) {
+        Stage3D.gasShade = UIColor(red: CGFloat(tint.x), green: CGFloat(tint.y), blue: CGFloat(tint.z), alpha: 1)
+        for (_, m) in Stage3D.gasMaterials { m.multiply.contents = Stage3D.gasShade }
+        for (name, m) in Stage3D.wispMaterials
+        where name.hasPrefix("smoke-") && !name.hasSuffix("-white") {
+            m.multiply.contents = Stage3D.gasShade
+        }
     }
 
     /// GasRenderer.outline on the ground: fourteen samples round a circle
@@ -3827,6 +3855,197 @@ final class Stage3D {
             pop.node.alpha = age < 0.4 ? 1 : CGFloat(max(0, 1 - (age - 0.4) / 0.4))
             return false
         }
+    }
+
+    // MARK: - Time of day (Dec 2026)
+    //
+    // Heath: "3 modes, night, day, sunset. At night, there should be
+    // fireflies and lights etc. It should look beautiful and be configurable
+    // in the settings." The world's light is tinted - the toon materials
+    // (ToonMaterials.setTint), the sun and the ambient that light the ground,
+    // and the backdrop - white by day, warm at sunset, a dim blue at night.
+    // Sunset has golden motes drifting in the air. Night has a warm glow at
+    // each kiosk and a glow in its team's colour round each base's flag -
+    // added light, so they shine out of the dark. (Fireflies and a lantern
+    // pool round you were tried at night and taken out.) Item pictures stay in
+    // daylight. From Settings; 2D is unchanged.
+
+    enum TimeOfDay: String, CaseIterable {
+        case day, sunset, night
+
+        var title: String {
+            switch self {
+            case .day: return "DAY"
+            case .sunset: return "SUNSET"
+            case .night: return "NIGHT"
+            }
+        }
+
+        var tint: F3 {
+            switch self {
+            case .day: return F3(1, 1, 1)
+            case .sunset: return F3(1.0, 0.8, 0.66)
+            case .night: return F3(0.56, 0.62, 0.9)   // 0.38, 0.44, 0.74 was too dark
+            }
+        }
+    }
+
+    static var timeOfDay: TimeOfDay { TimeOfDay(rawValue: Prefs.timeOfDay) ?? .day }
+
+    private var shownTime: TimeOfDay = .day
+    private var sunBase = UIColor.white
+    private var ambientBase = UIColor.white
+    /// Fireflies, motes and the night's pools of light - kept apart from
+    /// content so a reset can clear them on purpose.
+    private let atmosphere = SCNNode()
+    private struct Mote {
+        let node: SCNNode
+        var home: F3
+        let phase: Double
+        let speed: Double
+    }
+    private var motes: [Mote] = []
+    private var nightPools: [String: SCNNode] = [:]
+
+    /// Puts the setting's time of day on the world - from begin, and from
+    /// Settings when it changes.
+    func applyTime() {
+        let when = Stage3D.timeOfDay
+        shownTime = when
+        let t = when.tint
+        ToonMaterials.setTint(t)
+        func scaled(_ colour: UIColor) -> UIColor {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            colour.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return UIColor(red: r * CGFloat(t.x), green: g * CGFloat(t.y), blue: b * CGFloat(t.z), alpha: a)
+        }
+        sun.light?.color = scaled(sunBase)
+        ambient.light?.color = scaled(ambientBase)
+        view?.backgroundColor = scaled(RenderPalette.background)
+        shadeGas(t)
+        resetAtmosphere()
+    }
+
+    private func resetAtmosphere() {
+        for child in atmosphere.childNodes { child.removeFromParentNode() }
+        motes.removeAll()
+        nightPools.removeAll()
+        if atmosphere.parent == nil { scene.rootNode.addChildNode(atmosphere) }
+
+        // Golden motes at sunset only. Night's fireflies and the lantern
+        // light round you went (Dec 2026: "remove the light on the player and
+        // also the fireflies"); the kiosk and flag glows stay.
+        guard shownTime == .sunset else { return }
+        let count = 16
+        let material = Stage3D.moteMaterial
+        for index in 0..<count {
+            let holder = SCNNode()
+            holder.constraints = [SCNBillboardConstraint()]
+            holder.castsShadow = false
+            let plane = SCNPlane(width: 0.2, height: 0.2)
+            plane.firstMaterial = material
+            let glow = SCNNode(geometry: plane)
+            glow.renderingOrder = 45
+            glow.castsShadow = false
+            holder.addChildNode(glow)
+            atmosphere.addChildNode(holder)
+            motes.append(Mote(node: holder, home: F3(.infinity, 0, 0),
+                              phase: Double(index) * 2.399, speed: Double.random(in: 0.6...1.2)))
+        }
+
+    }
+
+    /// The air and the lights, every frame.
+    private func syncAtmosphere(_ world: World) {
+        guard shownTime != .day else { return }
+        let night = shownTime == .night
+
+        for index in motes.indices {
+            var mote = motes[index]
+            // Somewhere in view, re-homed when the camera leaves it behind.
+            if abs(mote.home.x - lookX) > 11 || abs(mote.home.z - lookZ) > 8 {
+                mote.home = F3(lookX + Float.random(in: -10...10),
+                               Float.random(in: 0.6...2.2),
+                               lookZ + Float.random(in: -7...7))
+                motes[index] = mote
+            }
+            let t = time * mote.speed + mote.phase
+            let x = mote.home.x + Float(0.9 * sin(t * 0.37) + 0.4 * sin(t * 0.91))
+            let y = mote.home.y + Float(0.25 * sin(t * 0.73 + 1))
+            let z = mote.home.z + Float(0.7 * cos(t * 0.31) + 0.3 * sin(t * 1.13))
+            mote.node.position = SCNVector3(x, y, z)
+            mote.node.opacity = CGFloat(0.35 + 0.25 * sin(t * 0.9))
+        }
+
+        guard night else { return }
+        // A warm glow at each kiosk, and a glow in its team's colour round
+        // each base's flag while it stands.
+        for (id, machine) in world.arcades where machine.owner == nil {
+            let key = "kiosk-\(id.raw)"
+            guard nightPools[key] == nil else { continue }
+            let pool = Stage3D.lightPool(Stage3D.lanternMaterial, size: 4)
+            let p = Stage3D.spot(machine.centre)
+            pool.position = SCNVector3(p.x, 0.02, p.z)
+            atmosphere.addChildNode(pool)
+            nightPools[key] = pool
+        }
+        for team in world.claims.keys {
+            let key = "flag-\(team.raw)"
+            let standing = world.hasFlag(team)
+            if let pool = nightPools[key] {
+                pool.isHidden = !standing
+                continue
+            }
+            guard standing, let at = world.flagPosition(of: team) else { continue }
+            let pool = Stage3D.lightPool(Stage3D.flagLight(team), size: 4.2)
+            let p = Stage3D.spot(at)
+            pool.position = SCNVector3(p.x, 0.025, p.z)
+            atmosphere.addChildNode(pool)
+            nightPools[key] = pool
+        }
+        for (key, pool) in nightPools {
+            let k = Float(1 + 0.04 * sin(time * 1.7 + Double(key.count)))
+            pool.scale = SCNVector3(k, 1, k)
+        }
+    }
+
+    /// A round pool of added light lying on the ground.
+    private static func lightPool(_ material: SCNMaterial, size: CGFloat) -> SCNNode {
+        let plane = SCNPlane(width: size, height: size)
+        plane.firstMaterial = material
+        let node = SCNNode(geometry: plane)
+        node.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
+        node.castsShadow = false
+        node.renderingOrder = 31
+        let holder = SCNNode()
+        holder.addChildNode(node)
+        return holder
+    }
+
+    private static func glowMaterial(_ name: String, _ colour: UIColor, core: CGFloat, edge: CGFloat) -> SCNMaterial {
+        let m = wispMaterial(name) { g in
+            let colours = [colour.withAlphaComponent(core).cgColor, colour.withAlphaComponent(core * 0.45).cgColor,
+                           colour.withAlphaComponent(edge).cgColor] as CFArray
+            guard let fade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours,
+                                        locations: [0, 0.35, 1]) else { return }
+            g.drawRadialGradient(fade, startCenter: CGPoint(x: 64, y: 64), startRadius: 0,
+                                 endCenter: CGPoint(x: 64, y: 64), endRadius: 63, options: [])
+        }
+        m.blendMode = .add
+        return m
+    }
+
+    private static let moteMaterial = glowMaterial("mote", UIColor(red: 1, green: 0.82, blue: 0.5, alpha: 1),
+                                                   core: 0.8, edge: 0)
+    private static let lanternMaterial = glowMaterial("lantern", UIColor(red: 1, green: 0.74, blue: 0.4, alpha: 1),
+                                                      core: 0.42, edge: 0)
+    private static var flagLights: [Int: SCNMaterial] = [:]
+
+    private static func flagLight(_ team: TeamID) -> SCNMaterial {
+        if let made = flagLights[team.raw] { return made }
+        let made = glowMaterial("flag-light-\(team.raw)", RenderPalette.colour(for: team), core: 0.38, edge: 0)
+        flagLights[team.raw] = made
+        return made
     }
 
     // MARK: Token kiosks (Dec 2026)
