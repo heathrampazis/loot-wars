@@ -2024,7 +2024,7 @@ final class GameScene: SKScene {
         // sold - see resolveHold - on the same principle the build lesson follows:
         // being told something is not the same as being able to do it.
         holdHintsLeft -= 1
-        hint.show(GameScene.holdSells ? "HOLD AN ITEM TO SELL IT"
+        hint.show(holdSells ? "HOLD AN ITEM TO SELL IT"
                                       : "HOLD AN ITEM TO DROP IT")
     }
 
@@ -4132,7 +4132,7 @@ extension GameScene {
                 ShopSystem.sellPrice(of: $0.type)
             }
             hotbar.beginHold(slot, duration: GameScene.sellHoldDuration,
-                             price: GameScene.holdSells ? price : nil)
+                             price: holdSells ? price : nil)
         }
 
         if case .map = target { beginPrising(at: mapLocation(of: touch)) }
@@ -4178,9 +4178,10 @@ extension GameScene {
     /// Which of those feels better is not a question anybody can answer by
     /// thinking about it, so the drop path stays exactly where it is - Command,
     /// LootSystem and all - and this one line decides which of them a hold means.
-    /// In 3D, a hold drops the item instead (Dec 2026: Heath, "Instead of
-    /// selling items, i want the player to just drop the items").
-    private static var holdSells: Bool { !Bodies.solid }
+    /// In 3D a hold drops the item (Dec 2026: Heath, "Instead of selling
+    /// items, i want the player to just drop the items"). Selling at a kiosk
+    /// with the same hold was tried and removed ("remove selling").
+    private var holdSells: Bool { !Bodies.solid }
 
     /// The shop is the token kiosks on the map in 3D (Dec 2026): no shop
     /// button, no quick-buy offer, and no selling - see Stage3D.syncKiosks.
@@ -4229,7 +4230,7 @@ extension GameScene {
 
             blockRenderer.release(settling: !coming)
         case .hotbar(let slot):
-            queuedCommands.append(GameScene.holdSells ? .sellItem(slot: slot)
+            queuedCommands.append(holdSells ? .sellItem(slot: slot)
                                                       : .dropItem(slot: slot))
             hotbar.endHold()
 
@@ -4778,7 +4779,7 @@ extension GameScene {
         }
 
         if kioskShop, let kiosk = world.reachableKiosk(for: player) {
-            let r = kiosk.radius + 0.15
+            let r = GameConfig.Kiosk.radius + 0.15
             let foot = Box(lower: Vec2(x: kiosk.centre.x - r, y: kiosk.centre.y - r),
                            upper: Vec2(x: kiosk.centre.x + r, y: kiosk.centre.y + r))
             if tapArea(of: foot).contains(touched)

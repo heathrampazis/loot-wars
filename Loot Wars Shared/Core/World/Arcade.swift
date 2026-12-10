@@ -127,6 +127,11 @@ struct Arcade {
     /// every side, so it sits in its footprint rather than filling it.
     var hitbox: Box {
         // In 3D, the cabinet itself rather than its whole footprint - see Bodies.
+        // The map's are token kiosks in 3D (Dec 2026): round, 1.16 across.
+        if Bodies.solid, owner == nil {
+            let side = GameConfig.Kiosk.radius * 2
+            return Box(centre: centre, size: Vec2(x: side, y: side))
+        }
         if Bodies.solid {
             let body = Bodies.arcade(kind)
             return Box(centre: Vec2(x: centre.x, y: centre.y - body.south), size: body.size)

@@ -59,14 +59,8 @@ enum MapFactory {
         // two tiles round it - often found nowhere to stand, so maps came up with
         // no machines at all (Oct 2026).
         let arcades = placeArcades(in: map, avoiding: claims, and: [], using: &rng)
-        var trees = plantTrees(in: map, biomes: biomes, avoiding: claims,
+        let trees = plantTrees(in: map, biomes: biomes, avoiding: claims,
                                and: arcades, using: &rng)
-        // The shop's kiosks, in 3D only, before the crates so they fit round
-        // them too. On a generator of their own, so the trees above never move.
-        if Bodies.solid {
-            trees += placeKiosks(in: map, biomes: biomes, avoiding: claims, and: trees,
-                                 arcades: arcades, seed: seed)
-        }
         // One rare-crate spot per machine. Chosen without the generator, so it
         // costs the seed nothing.
         let rareSites = findRareSites(around: arcades, in: map, avoiding: claims, and: trees)
@@ -260,49 +254,6 @@ enum MapFactory {
         }
 
         return planted
-    }
-
-    /// Token kiosks (Dec 2026, 3D only): the shop, on the map. Heath: "use
-    /// token kiosks as the shop ... Kiosks should spawn around the map."
-    ///
-    /// Clear ground the way a clump needs it (isClear), off the machines'
-    /// blocks, then spread out: the first nearest the middle, each next one
-    /// the furthest from those already placed, never closer than
-    /// GameConfig.Kiosk.spacing.
-    private static func placeKiosks(in map: TileMap,
-                                    biomes: BiomeMap,
-                                    avoiding claims: [TeamID: BaseClaim],
-                                    and trees: [TreePatch],
-                                    arcades: [Arcade],
-                                    seed: UInt64) -> [TreePatch] {
-        var rng = SeededRandom(seed: seed ^ 0x6B10_5C0F_FEE5_A11E)
-        let machineTiles = Set(arcades.flatMap { $0.tiles(within: GameConfig.Arcade.clearance) })
-        var options: [TreePatch] = []
-        for _ in 0..<400 {
-            let col = Int.random(in: 2...(map.width - 4), using: &rng)
-            let row = Int.random(in: 2...(map.height - 4), using: &rng)
-            let candidate = TreePatch(origin: GridPoint(col: col, row: row), size: 2,
-                                      radius: GameConfig.Kiosk.radius, spin: 0, initialRotation: 0,
-                                      kiosk: true)
-            guard isClear(candidate, of: trees, and: claims, biomes: biomes, in: map),
-                  !machineTiles.contains(where: { candidate.overlaps($0) }) else { continue }
-            options.append(candidate)
-        }
-
-        let middle = Vec2(x: Double(map.width) / 2, y: Double(map.height) / 2)
-        var placed: [TreePatch] = []
-        if let first = options.min(by: { ($0.centre - middle).length < ($1.centre - middle).length }) {
-            placed.append(first)
-        }
-        func gap(_ patch: TreePatch) -> Double {
-            placed.map { ($0.centre - patch.centre).length }.min() ?? .greatestFiniteMagnitude
-        }
-        while placed.count < GameConfig.Kiosk.count {
-            guard let next = options.max(by: { gap($0) < gap($1) }),
-                  gap(next) >= GameConfig.Kiosk.spacing else { break }
-            placed.append(next)
-        }
-        return placed
     }
 
     private static func treeGap(in biome: Biome) -> Double {

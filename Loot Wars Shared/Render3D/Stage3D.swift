@@ -40,7 +40,7 @@ final class Stage3D {
     static let shared = Stage3D()
 
     /// Features a 3D match goes without, because they have no 3D model yet.
-    static let withheld: Set<Feature> = [.fullArcade]   // poppers in 3D since Dec 2026
+    static let withheld: Set<Feature> = [.fullArcade, .miniArcade]   // no arcades at all in 3D: kiosks (Dec 2026)   // poppers in 3D since Dec 2026
 
     /// Whether the next match should be 3D - the Settings switch.
     static var wanted: Bool { Prefs.render3D }
@@ -2643,6 +2643,19 @@ final class Stage3D {
                 node.isHidden = !inView(machine.centre, pad: 3)
                 continue
             }
+            // In 3D the map's machines are token kiosks (Dec 2026: "Arcades
+            // can go, lets completely replace with the kiosks, these should
+            // now drop the tokens") - see syncKiosks.
+            if Bodies.solid, machine.owner == nil {
+                let node = knockable(ToonModels.kiosk())
+                node.position = Stage3D.spot(machine.centre)
+                content.addChildNode(node)
+                arcades[id] = node
+                arcadeTops[id] = 1.1
+                addKiosk(node, at: machine.centre, id: id)
+                appear(node)
+                continue
+            }
             let s = Stage3D.arcadeScale(machine.kind)
             let node = knockable(ToonModels.arcadeNode(scale: s), scale: s)
             node.position = Stage3D.spot(machine.centre)
@@ -3560,10 +3573,6 @@ final class Stage3D {
     /// instead, picked from where the patch is so it is the same every time.
     private func plant(_ patches: [TreePatch], biomes: BiomeMap) {
         for patch in patches {
-            if patch.kiosk {
-                placeKiosk(patch)
-                continue
-            }
             let biome = biomes.biome(at: patch.centre)
             let roll = (((patch.origin.col &* 73_856_093) ^ (patch.origin.row &* 19_349_663)) & 0x7FFF_FFFF) % 100
             let kind: ToonModels.Scenery
@@ -3766,7 +3775,8 @@ final class Stage3D {
 
     private struct KioskRig {
         let holder: SCNNode
-        let model: SCNNode
+        /// Where the rim goes: the "knock" node, so it bounces with a payout.
+        let knock: SCNNode
         let ticket: SCNNode
         let centre: Vec2
         let phase: Double
@@ -3778,22 +3788,17 @@ final class Stage3D {
     private var kioskPointer: SCNNode?
     private var kioskBounceAt: Double = -9
 
-    private func placeKiosk(_ patch: TreePatch) {
-        let holder = SCNNode()
-        let model = ToonModels.kiosk()
-        holder.addChildNode(model)
+    private func addKiosk(_ holder: SCNNode, at centre: Vec2, id: ArcadeID) {
+        let knock = holder.childNode(withName: "knock", recursively: false) ?? holder
         let ticket = SCNNode()
         let card = ToonModels.ticketNode()
         let k = 0.95 * ToonModels.kioskScale
         card.scale = SCNVector3(k, k, k)
         card.eulerAngles = SCNVector3(0, 0, -0.17)
         ticket.addChildNode(card)
-        holder.addChildNode(ticket)
-        holder.position = Stage3D.spot(patch.centre)
-        content.addChildNode(holder)
-        let roll = (((patch.origin.col &* 73_856_093) ^ (patch.origin.row &* 19_349_663)) & 0x7FFF_FFFF) % 100
-        kiosks.append(KioskRig(holder: holder, model: model, ticket: ticket, centre: patch.centre,
-                               phase: Double(roll) * 0.37))
+        knock.addChildNode(ticket)
+        kiosks.append(KioskRig(holder: holder, knock: knock, ticket: ticket, centre: centre,
+                               phase: Double(id.raw) * 1.3))
     }
 
     private func syncKiosks(_ world: World) {
@@ -3803,7 +3808,7 @@ final class Stage3D {
             lit = kiosks.firstIndex { ($0.centre - near.centre).length < 0.01 }
         }
         if lit != kioskLit {
-            if let old = kioskLit { kiosks[old].model.scale = SCNVector3(1, 1, 1) }
+            if let old = kioskLit { kiosks[old].holder.scale = SCNVector3(1, 1, 1) }
             kioskRim?.removeFromParentNode()
             kioskPointer?.removeFromParentNode()
             kioskRim = nil
@@ -3812,7 +3817,7 @@ final class Stage3D {
             if let lit {
                 let rig = kiosks[lit]
                 let rim = Stage3D.whiteRim(around: ToonModels.kiosk(), centreY: 1.0)
-                rig.model.addChildNode(rim)
+                rig.knock.addChildNode(rim)
                 kioskRim = rim
                 let pointer = SCNNode()
                 pointer.constraints = [SCNBillboardConstraint()]
@@ -3842,7 +3847,7 @@ final class Stage3D {
             if index == kioskLit, since < 0.5 {
                 k *= 1 + 0.09 * exp(-since * 7) * sin(since * 26)
             }
-            rig.model.scale = SCNVector3(Float(k), Float(k), Float(k))
+            if index == kioskLit { rig.holder.scale = SCNVector3(Float(k), Float(k), Float(k)) }
         }
         if let rim = kioskRim {
             let k = Float(1.035 + 0.015 * pulse)
