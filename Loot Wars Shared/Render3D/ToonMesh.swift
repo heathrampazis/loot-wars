@@ -591,6 +591,10 @@ enum ToonMaterials {
         m.diffuse.wrapS = .clamp
         m.diffuse.wrapT = .clamp
         m.shaderModifiers = [.fragment: fragment(mode, dark: dark, heal: heal, sick: sick, smooth: smooth)]
+        // The time of day's light (Dec 2026) - see setTint. Item pictures
+        // (smooth) are always in daylight.
+        let t = smooth ? F3(1, 1, 1) : tint
+        m.setValue(SCNVector3(t.x, t.y, t.z), forKey: "dayTint")
         m.isDoubleSided = false
         // Fading figures (invisibility, foam) draw only their front-most
         // surface, so no part shows through another and flickers as the
@@ -645,6 +649,19 @@ enum ToonMaterials {
         return m
     }
 
+    /// The colour the world's light has: white by day, warm at sunset, a
+    /// dim blue at night (Dec 2026) - see Stage3D.TimeOfDay. Multiplies every
+    /// toon material but the item pictures'.
+    private(set) static var tint = F3(1, 1, 1)
+
+    static func setTint(_ value: F3) {
+        tint = value
+        let v = SCNVector3(value.x, value.y, value.z)
+        for group in [modes, darkModes, healModes, sickModes] {
+            for (_, m) in group { m.setValue(v, forKey: "dayTint") }
+        }
+    }
+
     static func usePalette(_ image: UIImage) {
         for (_, m) in smoothModes { m.diffuse.contents = image }
         for (_, m) in sickModes { m.diffuse.contents = image }
@@ -682,6 +699,8 @@ enum ToonMaterials {
         let L = Toon.norm(Toon.lightDirection)
         let tint = Toon.shadowTint
         var body = """
+        #pragma arguments
+        float3 dayTint;
         #pragma body
         float3 lin = clamp(_surface.diffuse.rgb, float3(0.0), float3(1.0));
         float3 s = mix(lin * 12.92, 1.055 * pow(lin, float3(1.0 / 2.4)) - 0.055, step(float3(0.0031308), lin));
@@ -705,6 +724,7 @@ enum ToonMaterials {
         body += """
         float3 o = mix(s * float3(\(tint.x), \(tint.y), \(tint.z)), s, lit);
         \(smooth && mode != 3 ? "o += sheen;" : "")
+        o *= dayTint;
         \(dark ? "o *= 0.65;" : "")
         \(heal ? "o = mix(o, float3(0.42, 0.9, 0.5), 0.45);" : "")
         \(sick ? "o = mix(o, float3(0.62, 0.78, 0.3), 0.42) * 0.88;" : "")

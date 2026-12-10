@@ -35,6 +35,7 @@ enum Prefs {
         static let lessonsVersion = "lessonsVersion"
         static let soundOn = "soundOn"
         static let render3D = "render3D"
+        static let timeOfDay = "timeOfDay"
         static let vibrationOn = "vibrationOn"
         static let tipsOn = "tipsOn"
         static let leftHanded = "leftHanded"
@@ -150,6 +151,13 @@ enum Prefs {
 
     /// The 3D world (Dec 2026, beta) - see Stage3D. Off until somebody turns
     /// it on, and read when a match starts, so it applies from the next one.
+    /// The 3D world's time of day (Dec 2026): "day", "sunset" or "night" -
+    /// see Stage3D.TimeOfDay.
+    static var timeOfDay: String {
+        get { store.string(forKey: Key.timeOfDay) ?? "day" }
+        set { store.set(newValue, forKey: Key.timeOfDay) }
+    }
+
     static var render3D: Bool {
         get { store.object(forKey: Key.render3D) as? Bool ?? false }
         set { store.set(newValue, forKey: Key.render3D) }

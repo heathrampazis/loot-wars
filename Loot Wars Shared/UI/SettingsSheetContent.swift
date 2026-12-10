@@ -61,7 +61,7 @@ final class SettingsSheetContent: MenuSheetContent {
     var onAbout: (() -> Void)?
 
     private enum Row: Int, CaseIterable {
-        case sound, vibration, leftHanded, tips, render3D, devMode, about
+        case sound, vibration, leftHanded, tips, render3D, timeOfDay, devMode, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -77,6 +77,10 @@ final class SettingsSheetContent: MenuSheetContent {
     private var tipsToggle: MenuToggleNode?
     private var render3DToggle: MenuToggleNode?
     private var devToggle: MenuToggleNode?
+
+    /// Day / Sunset / Night for the 3D world (Dec 2026) - see Stage3D.TimeOfDay.
+    private let timeControl = SKNode()
+    private static let segment = CGSize(width: 62, height: 28)
 
 
     func layOut(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
@@ -131,6 +135,13 @@ final class SettingsSheetContent: MenuSheetContent {
                 node.addChild(toggle)
                 render3DToggle = toggle
 
+            case .timeOfDay:
+                addLabels("Time of day", detail: "The 3D world's light", y: centreY)
+                let size = SettingsSheetContent.segment
+                timeControl.position = CGPoint(x: width / 2 - 4 - size.width * 1.5, y: centreY)
+                drawTimeControl()
+                node.addChild(timeControl)
+
             case .devMode:
                 addLabels("Dev mode", detail: "Max level, Easy bots, rank untouched", y: centreY)
                 let toggle = MenuToggleNode(isOn: Prefs.devMode)
@@ -183,6 +194,26 @@ final class SettingsSheetContent: MenuSheetContent {
             render3DToggle?.set(Prefs.render3D)
             SoundPlayer.shared.play(.select)
 
+        case .timeOfDay:
+            // The segment tapped, or the next one round for a tap elsewhere
+            // on the row.
+            let all = Stage3D.TimeOfDay.allCases
+            let size = SettingsSheetContent.segment
+            let along = point.x - timeControl.position.x + size.width * 1.5
+            let picked: Stage3D.TimeOfDay
+            if along >= 0, along < size.width * 3 {
+                picked = all[min(all.count - 1, Int(along / size.width))]
+            } else {
+                let now = all.firstIndex(of: Stage3D.timeOfDay) ?? 0
+                picked = all[(now + 1) % all.count]
+            }
+            guard picked != Stage3D.timeOfDay else { return }
+            Prefs.timeOfDay = picked.rawValue
+            drawTimeControl()
+            SoundPlayer.shared.play(.select)
+            // The menu's 3D world behind shows it straight away.
+            if Stage3D.shared.isActive { Stage3D.shared.applyTime() }
+
         case .devMode:
             Prefs.devMode.toggle()
             devToggle?.set(Prefs.devMode)
@@ -191,6 +222,38 @@ final class SettingsSheetContent: MenuSheetContent {
         case .about:
             SoundPlayer.shared.play(.select)
             onAbout?()
+        }
+    }
+
+    /// Three segments in a pill, the chosen one lit.
+    private func drawTimeControl() {
+        timeControl.removeAllChildren()
+        let size = SettingsSheetContent.segment
+        let all = Stage3D.TimeOfDay.allCases
+        let track = SKShapeNode(rect: CGRect(x: -size.width * 1.5, y: -size.height / 2,
+                                             width: size.width * 3, height: size.height),
+                                cornerRadius: size.height / 2)
+        track.fillColor = SKColor(white: 0, alpha: 0.08)
+        track.strokeColor = .clear
+        timeControl.addChild(track)
+        for (index, when) in all.enumerated() {
+            let x = (CGFloat(index) - 1) * size.width
+            let chosen = when == Stage3D.timeOfDay
+            if chosen {
+                let plate = SKShapeNode(rect: CGRect(x: x - size.width / 2 + 2, y: -size.height / 2 + 2,
+                                                     width: size.width - 4, height: size.height - 4),
+                                        cornerRadius: (size.height - 4) / 2)
+                plate.fillColor = RenderPalette.menuPlay.face
+                plate.strokeColor = .clear
+                timeControl.addChild(plate)
+            }
+            let label = SKLabelNode()
+            label.attributedText = Sheet.text(when.title, size: 10, weight: .heavy,
+                                              colour: chosen ? .white : SKColor(white: 0, alpha: 0.55))
+            label.verticalAlignmentMode = .center
+            label.position = CGPoint(x: x, y: 0)
+            label.zPosition = 1
+            timeControl.addChild(label)
         }
     }
 
