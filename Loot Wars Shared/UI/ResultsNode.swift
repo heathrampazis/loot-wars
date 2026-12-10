@@ -1067,7 +1067,7 @@ final class ResultsNode: SKNode {
     private func pickTarget(after level: Int) {
         target = ResultsNode.unlockTarget(after: level)
         let reached = Roadmap.milestones.map(\.level).filter { $0 <= level }
-            + Skin.allCases.map(\.level).filter { $0 <= level }
+            + Skin.offered.map(\.level).filter { $0 <= level }
         targetFrom = max(1, reached.max() ?? 1)
 
         nextArt.removeAllChildren()
@@ -1096,7 +1096,7 @@ final class ResultsNode: SKNode {
 
     private static func unlockTarget(after level: Int) -> UnlockTarget? {
         let feature = Roadmap.milestones.first { $0.level > level }
-        let skin = Skin.allCases.filter { $0.level > level }.min { $0.level < $1.level }
+        let skin = Skin.offered.filter { $0.level > level }.min { $0.level < $1.level }
         if let feature, feature.level <= (skin?.level ?? Int.max) {
             return UnlockTarget(level: feature.level, feature: feature.feature, skin: nil)
         }

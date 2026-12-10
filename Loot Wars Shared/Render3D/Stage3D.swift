@@ -511,6 +511,7 @@ final class Stage3D {
         ballTrailAt.removeAll()
         bombs.removeAll()
         bombTrail.removeAll()
+        treasureGlint.removeAll()
         flags.removeAll()
         markers.removeAll()
         turrets.removeAll()
@@ -2309,6 +2310,7 @@ final class Stage3D {
         for (id, box) in world.lootboxes {
             if let node = boxes[id] {
                 node.isHidden = !inView(box.position, pad: 1)
+                if !node.isHidden, box.rare || box.supply { treasure(node, id: id, supply: box.supply) }
                 continue
             }
             let kind: ToonModels.EskyKind = box.supply ? .supply : (box.rare ? .rare : .ordinary)
@@ -2316,6 +2318,9 @@ final class Stage3D {
             node.position = Stage3D.spot(box.position)
             content.addChildNode(node)
             boxes[id] = node
+            if box.rare || box.supply, let model = node.childNodes.first {
+                model.addChildNode(Stage3D.aura(supply: box.supply))
+            }
             if !box.supply { appear(node) }
             // A supply drop floats down on a parachute (Dec 2026), swinging
             // gently, lands with a bump, and the canopy sags and folds away.
@@ -2360,6 +2365,65 @@ final class Stage3D {
                 }
             }
         }
+    }
+
+    /// When each rare crate or supply drop last gave off a glint.
+    private var treasureGlint: [LootboxID: Double] = [:]
+
+    /// The rare crate's purple aura and the supply drop's gold one breathe,
+    /// and both give off glints in their colours now and then (Dec 2026: "it
+    /// should feel more rare", then "stay faithful but at least have a glow
+    /// aura around them purple and gold" - new models were tried and dropped).
+    private func treasure(_ node: SCNNode, id: LootboxID, supply: Bool) {
+        let phase = Double(id.raw) * 0.9
+        if let aura = node.childNodes.first?.childNode(withName: "aura", recursively: false) {
+            aura.opacity = CGFloat(0.8 + 0.2 * sin(time * 2.4 + phase))
+            let k = Float(1 + 0.05 * sin(time * 2.4 + phase))
+            aura.scale = SCNVector3(k, k, k)
+        }
+        let every = supply ? 0.5 : 0.4
+        guard time - (treasureGlint[id] ?? -9) > every else { return }
+        // Not while a supply drop is still coming down.
+        if supply, let model = node.childNodes.first, model.position.y > 0.05 { return }
+        treasureGlint[id] = time + Double.random(in: 0...0.15)
+        let p = node.position
+        let colours = supply ? [Toon.h("#FFD24A"), Toon.h("#FFF1C9")] : [Toon.h("#C258FF"), Toon.h("#FF5CC8")]
+        glints(from: F3(p.x, 0.5, p.z), count: 1, colours: colours)
+    }
+
+    /// A soft aura round a rare crate (purple) or a supply drop (gold): a
+    /// glow facing the camera, a little behind the crate so it rings it
+    /// rather than covering it, added on, never white.
+    private static func aura(supply: Bool) -> SCNNode {
+        let holder = SCNNode()
+        holder.name = "aura"
+        holder.position = SCNVector3(0, 0.34, 0)
+        holder.constraints = [SCNBillboardConstraint()]
+        holder.castsShadow = false
+        let plane = SCNPlane(width: 2.1, height: 2.1)
+        plane.firstMaterial = supply ? goldAura : purpleAura
+        let glow = SCNNode(geometry: plane)
+        glow.position = SCNVector3(0, 0, -0.7)
+        glow.castsShadow = false
+        glow.renderingOrder = 35
+        holder.addChildNode(glow)
+        return holder
+    }
+
+    private static let purpleAura = auraMaterial(UIColor(red: 0.72, green: 0.38, blue: 1, alpha: 1), name: "aura-purple")
+    private static let goldAura = auraMaterial(UIColor(red: 1, green: 0.74, blue: 0.16, alpha: 1), name: "aura-gold")
+
+    private static func auraMaterial(_ colour: UIColor, name: String) -> SCNMaterial {
+        let m = wispMaterial(name) { g in
+            let colours = [colour.withAlphaComponent(0.75).cgColor, colour.withAlphaComponent(0.35).cgColor,
+                           colour.withAlphaComponent(0).cgColor] as CFArray
+            guard let fade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours,
+                                        locations: [0, 0.45, 1]) else { return }
+            g.drawRadialGradient(fade, startCenter: CGPoint(x: 64, y: 64), startRadius: 0,
+                                 endCenter: CGPoint(x: 64, y: 64), endRadius: 63, options: [])
+        }
+        m.blendMode = .add
+        return m
     }
 
     /// How long a supply drop takes to float down.

@@ -108,6 +108,14 @@ enum Skin: String, CaseIterable {
 
     // MARK: - Yours
 
+    /// Skins are switched off for now (Dec 2026: Heath, "disable skins for
+    /// now"): everybody wears Classic, there is no Skins button on the menu,
+    /// and none unlock or show as coming. Flip to bring them all back.
+    static let enabled = false
+
+    /// The skins there are to unlock and wear - none while they are off.
+    static var offered: [Skin] { enabled ? allCases : [] }
+
     /// Unlocked at a level - or everything, in dev mode.
     func isUnlocked(atLevel level: Int) -> Bool {
         Prefs.devMode || self.level <= level
@@ -118,12 +126,13 @@ enum Skin: String, CaseIterable {
     /// The skin you wear into a match: the one you picked, as long as you still
     /// have it - a reshuffle of the levels could take one away - else Classic.
     static var equipped: Skin {
+        guard enabled else { return .classic }
         let picked = Prefs.skin
         return picked.isUnlocked ? picked : .classic
     }
 
     /// The skins a level-up from one level to another unlocks, in order.
     static func unlocked(after old: Int, upTo new: Int) -> [Skin] {
-        allCases.filter { $0.level > old && $0.level <= new }
+        offered.filter { $0.level > old && $0.level <= new }
     }
 }

@@ -571,8 +571,15 @@ final class MenuScene: SKScene {
         info.position = CGPoint(x: playCentre.x - spread, y: squareRowY)
         skins.position = CGPoint(x: playCentre.x, y: squareRowY)
         settings.position = CGPoint(x: playCentre.x + spread, y: squareRowY)
+        // Skins off for now (see Skin.enabled): the other two close up round
+        // the middle, the same gap apart.
+        if !Skin.enabled {
+            let half = spread / 2
+            info.position = CGPoint(x: playCentre.x - half, y: squareRowY)
+            settings.position = CGPoint(x: playCentre.x + half, y: squareRowY)
+        }
 
-        for button in [info, skins, settings] {
+        for button in (Skin.enabled ? [info, skins, settings] : [info, settings]) {
             button.zPosition = 10
             addChild(button)
         }
@@ -585,7 +592,7 @@ final class MenuScene: SKScene {
         Motion.popIn(settings, delay: 0.36, from: 0.4)
 
         infoButton = info
-        skinsButton = skins
+        skinsButton = Skin.enabled ? skins : nil
         settingsButton = settings
 
         // Offset from the wordmark's float, so the two never nod together. Two
