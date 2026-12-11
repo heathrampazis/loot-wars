@@ -123,6 +123,9 @@ enum CombatSystem {
         }
 
         actor.health -= taken
+        // Nobody goes out during the tutorial's lessons - your own bomb
+        // included. Hurt, yes; never down (Dec 2026).
+        if world.sparesLocal, id == world.localPlayerID { actor.health = max(1, actor.health) }
         actor.secondsSinceHit = 0
         // A hit shows an invisible player's outline for a moment.
         if actor.perk == .invisibility { actor.revealTimer = GameConfig.Perks.revealTime }

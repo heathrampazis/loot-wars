@@ -22,7 +22,23 @@ final class World {
     ///
     /// Asked by everything that could hand one out, so the grace period cannot be
     /// got round by finding a chest instead of a crate.
-    var bombsAllowed: Bool { elapsed >= GameConfig.Match.bombGrace }
+    var bombsAllowed: Bool { elapsed >= GameConfig.Match.bombGrace || bombGraceWaived }
+
+    /// Bombs allowed from now, whatever the clock says - the tutorial match
+    /// hands you one to learn with (Dec 2026).
+    var bombGraceWaived = false
+
+    /// The bots leave you alone - no shooting at you, no raiding you - while
+    /// the tutorial match teaches (Dec 2026). They play on among themselves.
+    var sparesLocal = false
+
+    /// Whether loot here is left for you: while the tutorial teaches, the bots
+    /// leave alone anything within a few steps of you, so a lesson's crate or
+    /// its gear is still there when you get to it (Dec 2026).
+    func leftForLocal(_ spot: Vec2) -> Bool {
+        guard sparesLocal, let me = localPlayer else { return false }
+        return (spot - me.position).length < 9
+    }
 
     /// Whether the bomb supply has finished ramping up - see Match.bombRampEnd.
     var bombsAtFullSupply: Bool { elapsed >= GameConfig.Match.bombRampEnd }
@@ -157,6 +173,7 @@ final class World {
     /// fair game from the start; the player's waits - see AI.playerRaidBy.
     func raidable(_ team: TeamID) -> Bool {
         guard team == localPlayer?.team else { return true }
+        if sparesLocal { return false }
         if elapsed >= GameConfig.AI.playerRaidBy { return true }
         guard let at = playerFirstBombAt else { return false }
         return elapsed >= at + GameConfig.AI.playerRaidHeadStart
@@ -258,6 +275,19 @@ final class World {
     private var localOutLongEnough: Bool {
         guard let team = localPlayer?.team, let at = knockedOutAt[team] else { return false }
         return elapsed - at >= GameConfig.Lives.outLinger
+    }
+
+    /// Takes somebody out of the match there and then, quietly: no kill, no
+    /// points, nothing in the feed. The tutorial match thins the field this way
+    /// to hand you its closing stretch (Dec 2026).
+    func retire(_ id: ActorID) {
+        guard var actor = actors[id], !actor.isOut else { return }
+        actor.livesLeft = 0
+        actor.health = 0
+        actor.respawnTimer = .infinity
+        actor.moveInput = .zero
+        actors[id] = actor
+        knockOut(actor.team)
     }
 
     /// Takes a team out of the match. Called once, by CombatSystem, on the death
@@ -841,6 +871,17 @@ final class World {
     /// Every supply drop on the map, oldest first.
     var supplyDrops: [Lootbox] {
         lootboxes.values.filter { $0.supply }.sorted { $0.id.raw < $1.id.raw }
+    }
+
+    /// An ordinary crate on a tile, now - the tutorial match plants one to
+    /// learn on (Dec 2026).
+    @discardableResult
+    func spawnCrate(at tile: GridPoint) -> LootboxID {
+        let crate = Lootbox(id: LootboxID(nextLootboxID), tile: tile, rare: false)
+        nextLootboxID += 1
+        lootboxes[crate.id] = crate
+        structuresChanged()
+        return crate.id
     }
 
     /// - Parameter seconds: how long it stays locked. Always the full countdown in
