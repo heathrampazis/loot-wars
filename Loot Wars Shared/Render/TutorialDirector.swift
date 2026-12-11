@@ -16,10 +16,11 @@
 //  One step at a time, each waiting until you have done it, with a prompt at
 //  the top of the screen and an arrow on the map (Stage3D.guide):
 //
-//    move - build your base - open a crate and take its gear - heal - shoot
-//    a target - a crate with bombs in it - blow a hole in an enemy base (ringed
-//    in its colour) - take its flag - break its chest open - a few tickets from
-//    a kiosk by your base - buy something there - meet your own chest
+//    build your base - open a crate and take its gear - heal - shoot a
+//    target - a crate with bombs in it - blow a hole in an enemy base (its
+//    owners kept well away) - take its flag - break its chest open - a few
+//    tickets from a kiosk that pops up by your base - buy something there -
+//    meet your own chest
 //
 //  Nothing just appears: gear and the bombs come out of crates (their rolls
 //  swapped for the lesson's), tickets out of the kiosk. Then it lets go at the
@@ -46,10 +47,35 @@ final class TutorialDirector {
     /// The lessons are over and the match is yours.
     private(set) var isFree = false
 
+    /// How fast the match runs while the lessons do, nought to one. GameScene
+    /// runs the clock at the slower of this and its own slow motion. Heath:
+    /// "utilise slowing down the game, make sure it plays seamlessly for an
+    /// actual beginner". So the game eases right down for a moment as each new
+    /// prompt comes up, to be read; runs calmer while you aim at somebody or
+    /// are hurt and looking for the heal; and drops to bullet time while the
+    /// bomb button is lit and again while your bomb is in the air.
+    private(set) var pace: Double = 1
+
+    /// The control on screen a lesson is about - GameScene rings it with
+    /// focusRing.
+    enum Focus { case moveStick, aimStick, heal, bomb }
+    private(set) var focus: Focus?
+    let focusRing = TutorialFocusNode()
+
     private enum Step {
-        case welcome, move, home, ownChest, crate, loot, heal, shoot
+        case welcome, home, ownChest, crate, loot, heal, shoot
         case bombCrate, blast, flag, raidChest, tickets, shop, free
     }
+
+    /// The lessons in order, for the "3/13" on the prompt.
+    private static let lessons: [Step] = [.home, .crate, .loot, .heal, .shoot, .bombCrate,
+                                          .blast, .flag, .raidChest, .tickets, .shop, .ownChest]
+
+    /// Prompts that change partway through a lesson, said once each.
+    private var bombLit = false
+    private var atKiosk = false
+    private var needsBandage = false
+    private var dummyWeakened = false
 
     private var step: Step?
     private var stepAt: Double = 0
@@ -60,7 +86,6 @@ final class TutorialDirector {
     private var parked: [ActorID: AIState] = [:]
 
     // What each step planted or is watching.
-    private var target: Vec2?
     private var dummy: ActorID?
     private var crate: LootboxID?
     private var cratePlace: Vec2?
@@ -87,16 +112,21 @@ final class TutorialDirector {
 
     // MARK: - Every frame
 
-    /// - Parameter live: the match is under way - after GO, before the end.
-    func update(world: World, events: [WorldEvent], dt: TimeInterval, live: Bool) {
+    /// - Parameters:
+    ///   - live: the match is under way - after GO, before the end.
+    ///   - bombReady: the bomb button is up - you are aiming a bomb at a wall.
+    func update(world: World, events: [WorldEvent], dt: TimeInterval, live: Bool, bombReady: Bool) {
         clock += dt
-        guard live, let me = world.localPlayer else { return }
+        guard live, let me = world.localPlayer else {
+            pace = 1
+            focus = nil
+            return
+        }
 
         if !started {
             started = true
             startedAt = me.position
             world.sparesLocal = true
-            kiosk = placeKiosk(world: world, me: me)
         }
         if !isFree {
             // The clock is held: the match is made longer by whatever time
@@ -111,23 +141,21 @@ final class TutorialDirector {
         }
         let age = clock - stepAt
         let mine = world.localPlayerID
+        steerPace(step: step, age: age, world: world, bombReady: bombReady, dt: dt)
 
         switch step {
         // Each step also passes the moment you have already done what it asks,
         // so the prompts keep up with somebody running ahead of them.
         case .welcome:
-            if age > 3.6 || moved(me) > 1.5 { enter(.move, world: world, me: me) }
-
-        case .move:
-            if let target, (me.position - target).length < 1.3 || moved(me) > 4 {
-                done(.home, world: world, me: me)
-            }
+            if age > 3.6 || moved(me) > 1.5 { enter(.home, world: world, me: me) }
 
         case .home:
             // The arrow is on the nearest square of wall still to go up - the
             // same plan the markers on the ground show, which moves as you
             // build - and the step is done the moment the base is shut.
             let base = world.enclosure(of: me.team)
+            // The ring on the left stick until you've got walking.
+            if focus == .moveStick, moved(me) > 3 { focus = nil }
             if base.isSealed {
                 done(.crate, world: world, me: me)
             } else {
@@ -156,11 +184,28 @@ final class TutorialDirector {
             if !left || age > 9 { done(.heal, world: world, me: me) }
 
         case .heal:
-            if me.health > healthBefore { done(.shoot, world: world, me: me) }
+            // No bandage on you (dropped, or never picked up): the crate
+            // planted for one, and once it's in your bag, back to the heal.
+            if needsBandage {
+                if opened(world) { Stage3D.shared.guide = cratePlace }
+                if ConsumableSystem.bestHeal(for: me) != nil {
+                    needsBandage = false
+                    Stage3D.shared.guide = nil
+                    focus = .heal
+                    prompt.show("Now heal up", detail: "Tap the heal button, or the bandage on your bar")
+                }
+            }
+            if me.health > healthBefore || age > 45 { done(.shoot, world: world, me: me) }
 
         case .shoot:
-            if let dummy, let foe = world.actors[dummy], foe.isAlive {
+            if let dummy, var foe = world.actors[dummy], foe.isAlive {
                 Stage3D.shared.guide = foe.position
+                // Still missing after a while: one more hit will do it.
+                if age > 20, !dummyWeakened {
+                    dummyWeakened = true
+                    foe.health = 1
+                    world.actors[dummy] = foe
+                }
             } else {
                 slow?(1.2)
                 done(.bombCrate, world: world, me: me)
@@ -174,7 +219,14 @@ final class TutorialDirector {
             if me.inventory.count(of: .bomb) > 0 { done(.blast, world: world, me: me) }
 
         case .blast:
+            keepOwnersAway(world)
             let broken = raidWalls.contains { world.map[$0].blockOwner != raidTeam }
+            if bombReady, !bombLit, !broken {
+                // Aimed at the wall: the bomb button has come up, and the game
+                // all but stops while you find it.
+                bombLit = true
+                prompt.show("Tap the bomb button!", detail: "It lit up - you're aiming right at their wall")
+            }
             if broken {
                 slow?(1.0)
                 done(.flag, world: world, me: me)
@@ -187,6 +239,7 @@ final class TutorialDirector {
             }
 
         case .flag:
+            keepOwnersAway(world)
             for event in events {
                 if case .flagCaptured(_, let taker) = event, taker == mine {
                     slow?(1.2)
@@ -198,6 +251,7 @@ final class TutorialDirector {
             if age > 40 { done(.raidChest, world: world, me: me) }
 
         case .raidChest:
+            keepOwnersAway(world)
             for event in events {
                 if case .chestCracked = event, crackedAt == nil {
                     crackedAt = clock
@@ -233,6 +287,11 @@ final class TutorialDirector {
                     return
                 }
             }
+            if !atKiosk, let id = kiosk, world.reachableKiosk(for: me)?.id == id {
+                atKiosk = true
+                prompt.show("Tap the kiosk", detail: "Pick something you can afford")
+            }
+            if age > 45 { done(.ownChest, world: world, me: me) }
 
         case .free:
             if age > 5 { prompt.dismiss() }
@@ -250,8 +309,13 @@ final class TutorialDirector {
     private func enter(_ next: Step, world: World, me: Actor) {
         step = next
         stepAt = clock
+        focus = nil
         Stage3D.shared.guide = nil
-        if ![Step.bombCrate, .blast, .flag, .raidChest].contains(next) { Stage3D.shared.guideArea = nil }
+        if let number = TutorialDirector.lessons.firstIndex(of: next) {
+            prompt.setProgress(number + 1, of: TutorialDirector.lessons.count)
+        } else {
+            prompt.setProgress(nil, of: 0)
+        }
         let centre = Vec2(x: Double(world.map.width) / 2, y: Double(world.map.height) / 2)
         let home = world.claim(for: me.team)?.centreTile.center ?? me.position
 
@@ -259,14 +323,9 @@ final class TutorialDirector {
         case .welcome:
             prompt.show("Welcome to Loot Wars!", detail: "Let's learn how to play")
 
-        case .move:
-            let spot = clearSpot(near: toward(me.position, centre, 4), in: world)
-            target = spot
-            Stage3D.shared.guide = spot
-            prompt.show("Walk to the arrow", detail: "Use the left stick to move")
-
         case .home:
-            prompt.show("Build your base", detail: "Walk along the outline - your walls go up as you go")
+            focus = .moveStick
+            prompt.show("Build your base", detail: "Drag the left stick to walk the outline - walls go up as you go")
 
         case .ownChest:
             // A chest of your own, in your base.
@@ -294,11 +353,19 @@ final class TutorialDirector {
 
         case .heal:
             var player = me
-            player.health = max(1, player.maxHealth / 2)
+            player.health = max(1, player.maxHealth * 2 / 5)
             world.actors[me.id] = player
             healthBefore = player.health
             slow?(0.8)
-            prompt.show("Ouch - you're hurt!", detail: "Tap the bandage on your bar to heal")
+            if ConsumableSystem.bestHeal(for: me) == nil {
+                needsBandage = true
+                plantCrate(near: me.position, toward: centre, giving: [.item(.bandage)], world: world)
+                Stage3D.shared.guide = cratePlace
+                prompt.show("Ouch - you're hurt!", detail: "Open that crate - there's a bandage in it")
+            } else {
+                focus = .heal
+                prompt.show("Ouch - you're hurt!", detail: "Tap the heal button, or the bandage on your bar")
+            }
 
         case .shoot:
             // A bot from another base, stood in front of you at a third of
@@ -313,12 +380,12 @@ final class TutorialDirector {
                 dummy = foe.id
                 Stage3D.shared.guide = placed.position
             }
-            prompt.show("Shoot the enemy!", detail: "Use the right stick to aim and fire")
+            focus = .aimStick
+            prompt.show("Shoot the enemy!", detail: "Drag the right stick toward them - you fire as you aim")
 
         case .bombCrate:
             world.bombGraceWaived = true
             pickRaidTarget(world: world, me: me)
-            markRaidBase(world)
             plantCrate(near: me.position, toward: raidCentre(world) ?? centre,
                        giving: [.item(.bomb), .item(.bomb)], world: world)
             Stage3D.shared.guide = cratePlace
@@ -329,9 +396,10 @@ final class TutorialDirector {
             buildRaidTarget(world: world, me: me)
             let nearest = raidWalls.min { ($0.center - me.position).length < ($1.center - me.position).length }
             Stage3D.shared.guide = nearest?.center
-            markRaidBase(world)
+            bombLit = false
+            focus = .bomb
             slow?(0.8)
-            prompt.show("Raid the \(raidName) base!", detail: "Aim at the arrow on their wall, then tap the bomb button")
+            prompt.show("Aim at the \(raidName) wall", detail: "Point the right stick at the arrow - a bomb button pops up")
 
         case .flag:
             Stage3D.shared.guide = raidTeam.flatMap { world.flagPosition(of: $0) }
@@ -343,17 +411,22 @@ final class TutorialDirector {
             prompt.show("Now raid their chest", detail: "Shoot it open and grab what falls out")
 
         case .tickets:
+            // The kiosk pops up now, by your base where you can see it, with
+            // the arrow on it and a moment's slow to look.
+            kiosk = placeKiosk(world: world, me: me)
+            slow?(0.7)
             // Enough for a bandage, and never fewer than three - in three handfuls.
             let need = max(3, (ShopSystem.price(of: .bandage) ?? 9) - me.tokens)
             ticketsOwed = [need / 3, need / 3, need - 2 * (need / 3)].filter { $0 > 0 }
             ticketTarget = me.tokens + need
-            payoutAt = clock
+            payoutAt = clock + 0.4    // once it has popped up
             Stage3D.shared.guide = kiosk.flatMap { world.arcades[$0]?.centre }
             prompt.show("Collect tickets", detail: "Kiosks pay out tickets - grab them")
 
         case .shop:
             Stage3D.shared.guide = kiosk.flatMap { world.arcades[$0]?.centre }
-            prompt.show("Buy something", detail: "Tap the kiosk to open the shop")
+            atKiosk = false
+            prompt.show("Buy something", detail: "Walk up to the kiosk, then tap it to shop")
 
         case .free:
             isFree = true
@@ -362,32 +435,62 @@ final class TutorialDirector {
             unparkAll(world)
             world.difficulty = .easy
             // The end of the match from here: the pacing clock nearly run, and
-            // the field thinned to the last few, who push to win.
+            // the field down to one easy rival, who comes for you.
             world.duration = max(1, world.elapsed / 0.92)
-            let left = thinField(world: world, me: me)
+            thinField(world: world, me: me)
             slow?(1.0)
-            prompt.show("Final battle!", detail: "\(left) left - be the last one standing")
+            prompt.show("Final battle!", detail: "One rival left - take them down to win")
         }
     }
 
-    /// How many rivals are left for the final battle.
-    private static let finalRivals = 3
+    // MARK: - Pace
 
-    /// Takes everybody out but the few nearest you - quietly, off screen - and
-    /// leaves those on their last life. Returns how many are left.
-    private func thinField(world: World, me: Actor) -> Int {
+    private func steerPace(step: Step, age: Double, world: World, bombReady: Bool, dt: TimeInterval) {
+        var want = 1.0
+        switch step {
+        case .shoot: want = 0.6
+        case .heal: want = needsBandage ? 0.85 : 0.5
+        case .blast:
+            if world.bombs.contains(where: { $0.owner == world.localPlayerID }) {
+                want = 0.3
+            } else if bombReady {
+                want = 0.35
+            } else {
+                want = 0.75
+            }
+        case .free: want = 1
+        default: break
+        }
+        // A moment to read each new prompt.
+        if step != .free, age < 1.1 { want = min(want, 0.45) }
+        pace += (want - pace) * min(1, dt * 5)
+    }
+
+    /// Everybody out but one rival - the nearest one up and about - quietly,
+    /// off screen, for a 1v1 with no raiding left to do. Heath: "it should be
+    /// a 1v1 and not even need to raid, just a final battle. it should be
+    /// really easy too". So the one left is on its last life, at half health,
+    /// bare-headed with the starting blaster and nothing in its bag, and
+    /// brought within a short walk of you if it was further off.
+    private func thinField(world: World, me: Actor) {
         let rivals = world.actors.values
             .filter { $0.id != world.localPlayerID && !$0.isOut }
-            .sorted { ($0.position - me.position).length < ($1.position - me.position).length }
-        for (index, rival) in rivals.enumerated() {
-            if index >= TutorialDirector.finalRivals {
-                world.retire(rival.id)
-            } else if var actor = world.actors[rival.id], let lives = actor.livesLeft, lives > 1 {
-                actor.livesLeft = 1
-                world.actors[rival.id] = actor
+            .sorted {
+                if $0.isAlive != $1.isAlive { return $0.isAlive }
+                return ($0.position - me.position).length < ($1.position - me.position).length
             }
+        for rival in rivals.dropFirst() { world.retire(rival.id) }
+        guard let last = rivals.first, var foe = world.actors[last.id] else { return }
+        foe.livesLeft = 1
+        foe.helmet = .none
+        foe.blaster = .starting
+        foe.inventory = Inventory()
+        if foe.isAlive { foe.health = max(1, min(foe.health, foe.maxHealth / 2)) }
+        if (foe.position - me.position).length > 12 {
+            let centre = Vec2(x: Double(world.map.width) / 2, y: Double(world.map.height) / 2)
+            foe.position = clearSpot(near: toward(me.position, centre, 9), in: world, outsideBases: true)
         }
-        return min(rivals.count, TutorialDirector.finalRivals)
+        world.actors[last.id] = foe
     }
 
     // MARK: - Rigging
@@ -439,34 +542,52 @@ final class TutorialDirector {
         return true
     }
 
-    /// A kiosk of its own a short walk out of your base, toward the middle,
-    /// for the ticket and shop lessons.
+    /// A kiosk of its own for the ticket and shop lessons, put down where
+    /// you'll see it: just outside your base on your side of it, or a few
+    /// steps from you if you're well away from home. Heath: "the kiosk is off
+    /// the screen, it should conveniently spawn in near the base".
     private func placeKiosk(world: World, me: Actor) -> ArcadeID? {
-        guard let claim = world.claim(for: me.team) else { return nil }
         let centre = Vec2(x: Double(world.map.width) / 2, y: Double(world.map.height) / 2)
-        let home = claim.centreTile.center
         let kind = ArcadeKind.mini
-        for reach in stride(from: Double(claim.size) / 2 + 3, through: Double(claim.size) / 2 + 9, by: 1) {
-            let spot = toward(home, centre, reach)
-            let origin = GridPoint(col: Int(spot.x) - kind.width / 2, row: Int(spot.y) - kind.height / 2)
-            var clear = true
+        var want = toward(me.position, centre, 3)
+        if let claim = world.claim(for: me.team) {
+            let home = claim.centreTile.center
+            let edge = Double(claim.size) / 2 + 2
+            if (me.position - home).length < edge + 7 {
+                var side = me.position - home
+                if side.length < 1.5 { side = centre - home }
+                want = home + side.normalized() * edge
+            } else {
+                want = toward(me.position, home, 3)
+            }
+        }
+        func fits(_ origin: GridPoint) -> Bool {
             for col in (origin.col - 1)...(origin.col + kind.width) {
                 for row in (origin.row - 1)...(origin.row + kind.height) {
                     let tile = GridPoint(col: col, row: row)
-                    let inClaim = world.claims.values.contains {
-                        tile.col >= $0.origin.col && tile.col < $0.origin.col + $0.size
-                            && tile.row >= $0.origin.row && tile.row < $0.origin.row + $0.size
-                    }
-                    if !world.map.contains(tile) || inClaim || !world.isClearForDrop(tile.center) {
-                        clear = false
-                    }
+                    guard world.map.contains(tile), world.isClearForDrop(tile.center),
+                          !world.claims.values.contains(where: { $0.contains(tile) }),
+                          !world.actors.values.contains(where: { $0.overlaps(tile) }) else { return false }
                 }
             }
-            if clear { return world.spawnArcade(at: origin, kind: kind, owner: nil) }
+            return true
+        }
+        let base = GridPoint(col: Int(want.x) - kind.width / 2, row: Int(want.y) - kind.height / 2)
+        for ring in 0...8 {
+            var best: GridPoint?
+            for dc in -ring...ring {
+                for dr in -ring...ring where abs(dc) == ring || abs(dr) == ring {
+                    let origin = GridPoint(col: base.col + dc, row: base.row + dr)
+                    guard fits(origin) else { continue }
+                    let gap = { (o: GridPoint) in (o.center - want).length }
+                    if best.map({ gap(origin) < gap($0) }) ?? true { best = origin }
+                }
+            }
+            if let best { return world.spawnArcade(at: best, kind: kind, owner: nil) }
         }
         // Nowhere clear: the nearest of the map's own.
         return world.arcades.values.filter { $0.owner == nil }
-            .min { ($0.centre - home).length < ($1.centre - home).length }?.id
+            .min { ($0.centre - me.position).length < ($1.centre - me.position).length }?.id
     }
 
     /// A chest for a team on its own ground, a step off the middle, clear of
@@ -485,33 +606,47 @@ final class TutorialDirector {
     /// The nearest enemy base: its owner held still well away from it, so
     /// there is nobody home while you learn to raid it.
     private func pickRaidTarget(world: World, me: Actor) {
+        // Not the base of the bot you just shot: it would come back to life
+        // there, on top of its flag.
+        let shotTeam = dummy.flatMap { world.actors[$0]?.team }
         let enemies = world.claims.values.filter { $0.team != me.team }
-        guard let claim = enemies.min(by: {
+        let choices = enemies.filter { $0.team != shotTeam }.isEmpty ? Array(enemies)
+            : enemies.filter { $0.team != shotTeam }
+        guard let claim = choices.min(by: {
             ($0.centreTile.center - me.position).length < ($1.centreTile.center - me.position).length
         }) else { return }
         raidTeam = claim.team
-        let out = claim.centreTile.center + (claim.centreTile.center - me.position).normalized() * 8
-        let away = Vec2(x: min(max(out.x, 3), Double(world.map.width) - 3),
+        let out = claim.centreTile.center + (claim.centreTile.center - me.position).normalized() * 9
+        raidAway = Vec2(x: min(max(out.x, 3), Double(world.map.width) - 3),
                         y: min(max(out.y, 3), Double(world.map.height) - 3))
-        for (id, actor) in world.actors where actor.team == claim.team && id != world.localPlayerID {
-            park(id, world: world)
-            guard var moved = world.actors[id] else { continue }
-            moved.position = clearSpot(near: away, in: world)
-            world.actors[id] = moved
+        keepOwnersAway(world)
+    }
+
+    /// Where the raided base's owners are kept while you raid it.
+    private var raidAway: Vec2?
+
+    /// The raided base's owners held still, well out of it - and put back out
+    /// if one comes back to life at home, so nobody is ever stood on the flag
+    /// you're there to take. Heath: "the enemy is on top of their flag so u
+    /// cant steal it".
+    private func keepOwnersAway(_ world: World) {
+        guard let team = raidTeam, let away = raidAway, let claim = world.claim(for: team) else { return }
+        let flag = world.flagPosition(of: team)
+        for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard id != world.localPlayerID, let actor = world.actors[id], actor.team == team else { continue }
+            if actor.ai != nil { park(id, world: world) }
+            guard var held = world.actors[id], held.isAlive else { continue }
+            let home = claim.contains(GridPoint(containing: held.position))
+            let onFlag = flag.map { (held.position - $0).length < 4 } ?? false
+            guard home || onFlag else { continue }
+            held.position = clearSpot(near: away, in: world)
+            world.actors[id] = held
         }
     }
 
     /// The raid target's colour, as the alerts say it - "RED".
     private var raidName: String {
         raidTeam.map { RenderPalette.colourName(for: $0) } ?? "enemy"
-    }
-
-    /// A ring in its colour round the whole of the base being raided.
-    private func markRaidBase(_ world: World) {
-        guard let team = raidTeam, let claim = world.claim(for: team) else { return }
-        Stage3D.shared.guideArea = (centre: claim.centreTile.center,
-                                    radius: Double(claim.size) * 0.72 + 1,
-                                    colour: RenderPalette.vibrantColour(for: team))
     }
 
     private func raidCentre(_ world: World) -> Vec2? {
@@ -608,6 +743,13 @@ final class TutorialPromptNode: SKNode {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// "TUTORIAL  3/13" on the card's top edge - or just "TUTORIAL".
+    func setProgress(_ number: Int?, of total: Int) {
+        let words = number.map { "TUTORIAL  \($0)/\(total)" } ?? "TUTORIAL"
+        tag.attributedText = MenuButtonNode.text(words, size: 9, weight: .heavy,
+                                                 colour: RenderPalette.menuPlay.face)
+    }
+
     func show(_ text: String, detail words: String) {
         isHidden = false
         title.attributedText = MenuButtonNode.text(text, size: 19, weight: .heavy, colour: .white)
@@ -639,5 +781,53 @@ final class TutorialPromptNode: SKNode {
     func dismiss() {
         guard !isHidden, action(forKey: "dismiss") == nil else { return }
         run(.sequence([.fadeOut(withDuration: 0.3), .hide()]), withKey: "dismiss")
+    }
+}
+
+/// A ring round the control on screen the tutorial is asking for (Dec 2026):
+/// one breathing on it in the tutorial green, and a fainter one spreading out
+/// from it every second or so, so a beginner's eye finds the stick or button
+/// the prompt means.
+final class TutorialFocusNode: SKNode {
+
+    private let ring = SKShapeNode()
+    private let ripple = SKShapeNode()
+    private var radius: CGFloat = 0
+
+    override init() {
+        super.init()
+        zPosition = 1055
+        isHidden = true
+        let colour = RenderPalette.menuPlay.face
+        for shape in [ring, ripple] {
+            shape.fillColor = .clear
+            shape.strokeColor = colour
+            addChild(shape)
+        }
+        ring.lineWidth = 4
+        ripple.lineWidth = 2.5
+        ring.run(.repeatForever(.sequence([
+            Motion.eased(.scale(to: 1.07, duration: 0.5), Motion.inOut),
+            Motion.eased(.scale(to: 1, duration: 0.5), Motion.inOut)
+        ])))
+        ripple.run(.repeatForever(.sequence([
+            .group([.scale(to: 1, duration: 0), .fadeAlpha(to: 0.55, duration: 0)]),
+            .group([Motion.eased(.scale(to: 1.4, duration: 0.9), Motion.cubicOut), .fadeOut(withDuration: 0.9)]),
+            .wait(forDuration: 0.3)
+        ])))
+    }
+
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Rings something this big, in points.
+    func fit(_ size: CGFloat) {
+        guard abs(size - radius) > 0.5 else { return }
+        radius = size
+        let path = CGPath(ellipseIn: CGRect(x: -size, y: -size, width: size * 2, height: size * 2),
+                          transform: nil)
+        ring.path = path
+        ripple.path = path
     }
 }

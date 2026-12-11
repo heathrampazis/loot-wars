@@ -533,9 +533,6 @@ final class Stage3D {
         kiosks.removeAll()
         guideNode = nil
         guide = nil
-        guideAreaNode = nil
-        guideAreaKey = nil
-        guideArea = nil
         kioskLit = nil
         kioskRim = nil
         kioskPointer = nil
@@ -779,7 +776,6 @@ final class Stage3D {
         syncTags(world, scene: sk, dt: dt)
         syncAtmosphere(world)
         syncGuide()
-        syncGuideArea()
         syncDamage(scene: sk)
         syncStage(dt)
         runMotion(dt)
@@ -4092,49 +4088,6 @@ final class Stage3D {
         guideArrow?.position = SCNVector3(0, Float(1.9 + 0.15 * sin(time * 4)), 0)
         let k = Float(1 + 0.08 * sin(time * 3))
         guideRing?.scale = SCNVector3(k, 1, k)
-    }
-
-    /// The base the tutorial has you raiding: a wide ring in its colour round
-    /// the whole of it, breathing gently, so there is no missing which one.
-    /// Heath: "the raiding needs to be more obvious". Nil for none.
-    var guideArea: (centre: Vec2, radius: Double, colour: UIColor)?
-    private var guideAreaNode: SCNNode?
-    private var guideAreaRing: SCNNode?
-    private var guideAreaKey: String?
-
-    private func syncGuideArea() {
-        guard let area = guideArea else {
-            guideAreaNode?.removeFromParentNode()
-            guideAreaNode = nil
-            guideAreaKey = nil
-            return
-        }
-        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
-        area.colour.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let key = String(format: "guide-area-%.2f-%.2f-%.2f", r, g, b)
-        if guideAreaKey != key + "\(area.radius)" {
-            guideAreaNode?.removeFromParentNode()
-            let material = Stage3D.wispMaterial(key) { c in
-                c.setStrokeColor(area.colour.withAlphaComponent(0.95).cgColor)
-                c.setLineWidth(4)
-                c.strokeEllipse(in: CGRect(x: 5, y: 5, width: 118, height: 118))
-                c.setStrokeColor(area.colour.withAlphaComponent(0.35).cgColor)
-                c.setLineWidth(2.5)
-                c.strokeEllipse(in: CGRect(x: 12, y: 12, width: 104, height: 104))
-            }
-            let holder = SCNNode()
-            let ring = Stage3D.lightPool(material, size: CGFloat(area.radius * 2))
-            holder.addChildNode(ring)
-            content.addChildNode(holder)
-            guideAreaNode = holder
-            guideAreaRing = ring
-            guideAreaKey = key + "\(area.radius)"
-            appear(holder)
-        }
-        let p = Stage3D.spot(area.centre)
-        guideAreaNode?.position = SCNVector3(p.x, 0.04, p.z)
-        let k = Float(1 + 0.025 * sin(time * 2.5))
-        guideAreaRing?.scale = SCNVector3(k, 1, k)
     }
 
     private static let guideRingMaterial: SCNMaterial = wispMaterial("guide-ring") { g in

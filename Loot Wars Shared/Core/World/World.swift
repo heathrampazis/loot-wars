@@ -32,6 +32,14 @@ final class World {
     /// the tutorial match teaches (Dec 2026). They play on among themselves.
     var sparesLocal = false
 
+    /// Whether loot here is left for you: while the tutorial teaches, the bots
+    /// leave alone anything within a few steps of you, so a lesson's crate or
+    /// its gear is still there when you get to it (Dec 2026).
+    func leftForLocal(_ spot: Vec2) -> Bool {
+        guard sparesLocal, let me = localPlayer else { return false }
+        return (spot - me.position).length < 9
+    }
+
     /// Whether the bomb supply has finished ramping up - see Match.bombRampEnd.
     var bombsAtFullSupply: Bool { elapsed >= GameConfig.Match.bombRampEnd }
 
