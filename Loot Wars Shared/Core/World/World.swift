@@ -1436,7 +1436,9 @@ final class World {
         var closest: Arcade?
         var shortest = Double.greatestFiniteMagnitude
         for id in arcades.keys.sorted(by: { $0.raw < $1.raw }) {
-            guard let machine = arcades[id], machine.owner == nil else { continue }
+            // The map's, or the one in your own base (Dec 2026) - never another
+            // team's.
+            guard let machine = arcades[id], machine.owner == nil || machine.owner == actor.team else { continue }
             let distance = (machine.centre - actor.position).length
             guard distance <= GameConfig.Kiosk.radius + GameConfig.Kiosk.reach, distance < shortest else { continue }
             shortest = distance

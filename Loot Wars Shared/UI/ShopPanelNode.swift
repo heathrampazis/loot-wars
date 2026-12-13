@@ -796,6 +796,8 @@ final class ShopPanelNode: SKNode {
         let stripes = SKSpriteNode(texture: ShopPanelNode.stripeTexture)
         let shade = SKShapeNode(ellipseOf: CGSize(width: 56, height: 11))
         let cost = SKShapeNode()
+        /// A padlock in the top corner of a card you can't afford yet.
+        let lock = SKNode()
         var look: (Rarity, Bool)?
     }
 
@@ -854,6 +856,36 @@ final class ShopPanelNode: SKNode {
         dress.cost.position = CGPoint(x: 0, y: faceBottom - 1)
         dress.cost.zPosition = 0.5
         dress.node.addChild(dress.cost)
+
+        // The padlock: a shackle over a rounded body with a keyhole, on a
+        // dark disc so it reads on any rarity.
+        let disc = SKShapeNode(circleOfRadius: 13)
+        disc.fillColor = SKColor(red: 0.08, green: 0.08, blue: 0.11, alpha: 0.85)
+        disc.strokeColor = .clear
+        dress.lock.addChild(disc)
+        let shackle = SKShapeNode()
+        let loop = CGMutablePath()
+        loop.move(to: CGPoint(x: -4.2, y: 0))
+        loop.addLine(to: CGPoint(x: -4.2, y: 3.5))
+        loop.addArc(center: CGPoint(x: 0, y: 3.5), radius: 4.2, startAngle: .pi, endAngle: 0, clockwise: true)
+        loop.addLine(to: CGPoint(x: 4.2, y: 0))
+        shackle.path = loop
+        shackle.strokeColor = SKColor(white: 0.88, alpha: 1)
+        shackle.lineWidth = 2.2
+        shackle.lineCap = .round
+        dress.lock.addChild(shackle)
+        let body = SKShapeNode(rect: CGRect(x: -6.5, y: -7, width: 13, height: 9.5), cornerRadius: 2.2)
+        body.fillColor = SKColor(white: 0.88, alpha: 1)
+        body.strokeColor = .clear
+        dress.lock.addChild(body)
+        let hole = SKShapeNode(circleOfRadius: 1.5)
+        hole.fillColor = SKColor(red: 0.08, green: 0.08, blue: 0.11, alpha: 1)
+        hole.strokeColor = .clear
+        hole.position = CGPoint(x: 0, y: -2.6)
+        dress.lock.addChild(hole)
+        dress.lock.position = CGPoint(x: w / 2 - 17, y: faceTop - 17)
+        dress.lock.zPosition = 0.6
+        dress.node.addChild(dress.lock)
         return dress
     }
 
@@ -862,13 +894,26 @@ final class ShopPanelNode: SKNode {
         dress.look = (rarity, live)
         let colour = RenderPalette.colour(of: rarity)
         let deep = mix(colour, with: .black, by: 0.45)
-        dress.face.fillColor = colour
-        dress.face.strokeColor = deep
+        // Can't afford it: the card goes dark - its rarity kept in a tint of
+        // the face and a full-colour rim - so what you can buy is the bright
+        // cards and what you can't is the dark ones, at a glance (Dec 2026:
+        // "hard to differentiate between items that you can purchase and
+        // items you cant afford quickly at glance").
+        let dark = SKColor(red: 0.13, green: 0.13, blue: 0.17, alpha: 1)
+        dress.face.fillColor = live ? colour : mix(colour, with: dark, by: 0.82)
+        dress.face.strokeColor = live ? deep : colour
+        dress.face.lineWidth = live ? 2.5 : 3
+        dress.stripes.isHidden = !live
         dress.lip.fillColor = mix(colour, with: .black, by: 0.55)
         dress.lip.isHidden = !live
         // Flat, a lip's height down, when it can't be bought yet.
         dress.node.position = CGPoint(x: 0, y: live ? 0 : -5)
-        dress.cost.strokeColor = deep
+        // A padlock, and a red price tag, on a card you can't buy (Dec 2026:
+        // "it should be even more obvious if something isnt purchasable").
+        dress.lock.isHidden = live
+        dress.cost.fillColor = live ? SKColor(red: 0.11, green: 0.09, blue: 0.19, alpha: 1)
+                                    : SKColor(red: 0.36, green: 0.08, blue: 0.12, alpha: 1)
+        dress.cost.strokeColor = live ? deep : SKColor(red: 0.85, green: 0.3, blue: 0.35, alpha: 1)
     }
 
     /// What a card calls its item: its plain name - "Helmet", "Blaster"
@@ -1478,7 +1523,16 @@ final class ShopPanelNode: SKNode {
         // The whole catalogue at once. What the gear half offers depends on what
         // you are wearing, so this comes from Core rather than straight out of the
         // config.
-        let items = ShopSystem.everythingOffered(to: player, unlocks: world.unlocks)
+        let offered = ShopSystem.everythingOffered(to: player, unlocks: world.unlocks)
+        // In 3D, what you can buy now comes first, in the shop's own order,
+        // then the rest (Dec 2026: "the shop should order items in
+        // purchasable order").
+        let buyable = { (item: GameConfig.Shop.Item) -> Bool in
+            player.tokens >= item.price && !ShopSystem.isSoldOut(item.type, actor: player, in: world)
+        }
+        let items = Stage3D.shared.isActive
+            ? offered.filter(buyable) + offered.filter { !buyable($0) }
+            : offered
 
         // Redrawn when the purse, the offers, their prices or their sold-out state
         // change - and not otherwise, because a redraw resets card positions and
@@ -1522,7 +1576,13 @@ final class ShopPanelNode: SKNode {
             let soldOutHere = ShopSystem.isSoldOut(item.type, actor: player, in: world)
             let live = player.tokens >= item.price && !soldOutHere
             if fancy { ShopPanelNode.paint(card.dress, for: item.type.rarity, live: live) }
-            card.icon.colorBlendFactor = 0
+            // And its picture dimmed with it.
+            // A card you can't buy: its picture sunk nearly to a silhouette,
+            // and its name dimmed.
+            card.icon.color = .black
+            card.icon.colorBlendFactor = fancy && !live ? 0.7 : 0
+            card.icon.alpha = fancy && !live ? 0.7 : 1
+            card.name.alpha = fancy && !live ? 0.6 : 1
             card.price.fontColor = fancy && !live ? SKColor(red: 1, green: 0.5, blue: 0.5, alpha: 1) : .white
             card.icon.size = ItemArt.size(of: texture, fittingInto: 48)
             card.glow.color = RenderPalette.colour(of: item.type.rarity)
@@ -1545,7 +1605,9 @@ final class ShopPanelNode: SKNode {
             }
 
             let soldOut = ShopSystem.isSoldOut(item.type, actor: player, in: world)
-            card.holder.alpha = soldOut ? 0.45 : (fancy && !live ? 0.55 : 1.0)
+            // Not faded as well: dark already says it, and fading washed the
+            // dark card back toward the bright ones.
+            card.holder.alpha = soldOut ? 0.45 : 1.0
 
             // Lit green when you can have it, dark when you cannot afford it yet -
             // see RenderPalette.unaffordable for why that is grey rather than red.

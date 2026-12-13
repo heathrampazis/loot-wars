@@ -63,6 +63,7 @@ enum Progress {
     /// The match is under way: from here, walking out counts as last place.
     /// Anything left open by the last one is settled first.
     static func openRankedMatch() {
+        guard Rank.enabled else { return }
         settleWalkout()
         // Dev mode plays unranked: nothing is opened, so nothing is settled.
         guard !Prefs.devMode else { return }
@@ -78,6 +79,7 @@ enum Progress {
     ///   - players: how many were in the match.
     @discardableResult
     static func settleRank(place: Int, of players: Int) -> RankChange? {
+        guard Rank.enabled else { return nil }
         guard Prefs.rankMatchOpen else { return nil }
         Prefs.rankMatchOpen = false
         let before = Prefs.rankPoints
@@ -118,7 +120,7 @@ enum Progress {
 
         let oldLevel = Roadmap.level(forXP: before).level
         let newLevel = Roadmap.level(forXP: before + gained).level
-        let unlocked = Roadmap.milestones
+        let unlocked = Roadmap.shown
             .filter { $0.level > oldLevel && $0.level <= newLevel }
             .map { $0.feature }
 

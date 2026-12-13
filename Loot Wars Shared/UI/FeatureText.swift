@@ -11,13 +11,13 @@ extension Feature {
     var title: String {
         switch self {
         case .strength:      return "Strength"
-        case .miniArcade:    return "Mini Arcade"
-        case .speed:         return "Swiftness"
+        case .miniArcade:    return Stage3D.wanted ? "Kiosk" : "Mini Arcade"
+        case .speed:         return "Speed"
         case .turrets:       return "Turrets"
         case .regeneration:  return "Regeneration"
         case .stinkBombs:    return "Stink Bombs"
         case .foamBombs:     return "Foam Bombs"
-        case .confettiPoppers: return "Confetti Poppers"
+        case .confettiPoppers: return "Poppers"
         case .spikes:        return "Spikes"
         case .fireworks:     return "Fireworks"
         case .fullArcade:    return "Arcade"
@@ -26,14 +26,14 @@ extension Feature {
         case .discoBall:     return "Disco Ball"
         case .cosmicHelmet:  return "Cosmic Helmet"
         case .cosmicBlaster: return "Cosmic Blaster"
-        case .mythicalDiscoBall: return "Mythical Disco Ball"
+        case .mythicalDiscoBall: return "Disco Ball"
         }
     }
 
     var blurb: String {
         switch self {
         case .strength:      return "Hit harder"
-        case .miniArcade:    return "Earns tickets"
+        case .miniArcade:    return Stage3D.wanted ? "A shop in your base" : "Earns tickets"
         case .speed:         return "Run faster"
         case .turrets:       return "Bases fight back"
         case .regeneration:  return "Heal over time"
@@ -58,6 +58,9 @@ extension Feature {
         case .strength:
             return "Your shots hit harder for a few seconds. Use it just before a fight."
         case .miniArcade:
+            if Stage3D.wanted {
+                return "A kiosk for your base. Shop at it any time, and it pays out tickets. One to a base."
+            }
             return "A small machine for your base. It pays out tokens to spend in the shop."
         case .speed:
             return "Run faster for a few seconds. Good for reaching a supply drop first."
@@ -90,5 +93,15 @@ extension Feature {
         case .mythicalDiscoBall:
             return "Every power-up at once, each stronger than ever. Very rare: look in raid chests and supply drops."
         }
+    }
+}
+
+extension Roadmap {
+
+    /// The road as the player sees it. In 3D the big arcade is left off it:
+    /// a base has one kiosk, and that is the unlock (Dec 2026: "Just make it 1
+    /// kiosk and adjust the roadmap accordingly").
+    static var shown: [(level: Int, feature: Feature)] {
+        Stage3D.wanted ? milestones.filter { $0.feature != .fullArcade } : milestones
     }
 }

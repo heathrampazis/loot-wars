@@ -32,6 +32,7 @@ enum Prefs {
         static let wins = "wins"
         static let taughtSelling  = "taughtSelling"
         static let taughtHolding  = "taughtHolding"
+        static let taughtDropping = "taughtDropping"
         static let lessonsVersion = "lessonsVersion"
         static let soundOn = "soundOn"
         static let render3D = "render3D"
@@ -97,6 +98,12 @@ enum Prefs {
         set { store.set(newValue, forKey: Key.taughtSelling) }
     }
 
+    /// Dragging an item off the bar drops it (3D, Dec 2026).
+    static var taughtDropping: Bool {
+        get { migrateIfNeeded(); return store.bool(forKey: Key.taughtDropping) }
+        set { store.set(newValue, forKey: Key.taughtDropping) }
+    }
+
     /// The one lesson that teaches itself by happening: the first time your own
     /// base pays out, the game says what the number was for.
     static var taughtHolding: Bool {
@@ -109,6 +116,7 @@ enum Prefs {
         store.set(lessons, forKey: Key.lessonsVersion)
         store.set(false, forKey: Key.taughtSelling)
         store.set(false, forKey: Key.taughtHolding)
+        store.set(false, forKey: Key.taughtDropping)
     }
 
     /// Matches played to the whistle, and the best you have ever scored.
@@ -223,7 +231,16 @@ enum Prefs {
 
     /// How hard the bots play - your rank's difficulty now. See Rank. Easy in
     /// dev mode.
-    static var difficulty: Difficulty { devMode ? .easy : rank.difficulty }
+    /// With ranks off (Dec 2026, see Rank.enabled), the one picked in
+    /// Settings again: Hard, the game as tuned, until somebody picks another.
+    static var difficulty: Difficulty {
+        get {
+            if devMode { return .easy }
+            guard !Rank.enabled else { return rank.difficulty }
+            return pickedDifficulty ?? .hard
+        }
+        set { store.set(newValue.rawValue, forKey: Key.difficulty) }
+    }
 
     /// Your rank points: one running total, which alone says your rank - see
     /// Rank. Never below nought.
@@ -340,5 +357,6 @@ enum Prefs {
     static func forgetLessons() {
         taughtSelling = false
         taughtHolding = false
+        taughtDropping = false
     }
 }

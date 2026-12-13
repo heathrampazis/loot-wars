@@ -33,6 +33,13 @@
 //
 
 enum Rank: Int, CaseIterable {
+
+    /// Ranks are off for now (Dec 2026): Heath, "for now, i want to turn off
+    /// the ... ELO system (bronze silver, gold etc)". Nothing is settled,
+    /// Settings picks the difficulty again, the profile badge is purple with
+    /// the profile icon, and the profile sheet is just the roadmap. True
+    /// brings all of it back.
+    static let enabled = false
     case bronze, silver, gold, platinum
 
     var title: String {

@@ -473,13 +473,15 @@ enum ToonModels {
 
     /// The stink bomb (Dec 2026): the foam bomb's can, in greens.
     static func stinkItem(_ root: TG) {
-        canItem(root, label: Toon.h("#7FD86A"), cap: Toon.h("#3E8E4E"), skull: true)
+        // The cap in the label's colour (Dec 2026: "lids should be the same
+        // colour as the label").
+        canItem(root, label: Toon.h("#7FD86A"), cap: Toon.h("#7FD86A"), skull: true)
     }
 
     /// The foam bomb, after the 2D art (Dec 2026): a pink can with a purple
     /// band and cap, a yellow ring pull, and a puff of foam out of the top.
     static func foamItem(_ root: TG) {
-        canItem(root, label: Toon.h("#FF6FB5"), cap: Toon.h("#7E4CE0"), skull: false)
+        canItem(root, label: Toon.h("#FF6FB5"), cap: Toon.h("#FF6FB5"), skull: false)
     }
 
     /// The foam's own derpy question mark (Heath's pick, the second one), in
@@ -1289,7 +1291,8 @@ enum ToonModels {
         case .chest:
             return (cached(key, scale: 0.6) { chest($0, scale: 0.6) }, 0.6)
         case .turret:
-            return (turret(ItemArt.viewer ?? TeamID.all[0]), 0.42)
+            // A tad bigger (Dec 2026): 0.42 -> 0.5.
+            return (turret(ItemArt.viewer ?? TeamID.all[0]), 0.5)
         case .spikes:
             let node = SCNNode()
             node.addChildNode(spikePlate(ItemArt.viewer ?? TeamID.all[0]))
@@ -1297,6 +1300,11 @@ enum ToonModels {
             return (node, 0.42)
         case .sticky:
             return (stickyGoo(), 0.42)
+        case .arcade(.mini):
+            // A kiosk for your base (Dec 2026). Built full size and shown at
+            // the scale returned - it was scaled twice before, which made it
+            // tiny ("way too small as a floor item").
+            return (cached("item-kiosk", scale: 0.46) { addKiosk($0) }, 0.46)
         case .arcade:
             return (cached(key, scale: 0.45) { arcade($0, scale: 0.45) }, 0.45)
         default:
@@ -1350,7 +1358,13 @@ enum ToonModels {
     static let kioskScale: Float = 0.8
 
     static func kiosk() -> SCNNode {
-        cached("kiosk", scale: 1) { root in
+        cached("kiosk", scale: 1) { addKiosk($0) }
+    }
+
+    /// The kiosk's parts, for the map's model, a pickup and an icon - the
+    /// kiosk you can put in your base (Dec 2026) is the same booth.
+    static func addKiosk(_ root: TG) {
+        do {
             let g = root.sub(Toon.X(F3(0, 0, 0), F3(0, 0, 0), kioskScale))
             let body = Toon.h("#8B7CF5"), trim = Toon.h("#FFC462"), accent = Toon.h("#FF517B")
             let dark = Toon.h("#4F57A8"), cream = Toon.h("#FFF1C9"), window = Toon.h("#2B2F45")
@@ -1579,8 +1593,18 @@ enum ToonModels {
             return h * (rising[tile] ?? 1)
         }
         var body = Mesh()
+        // The strip of side above a lower wall beside it - a block still
+        // rising into place. Drawn in the wall's colour but with no outline
+        // shell, so a block joining a wall comes up with no line round the
+        // step (Dec 2026: "the connecting blocks when building a base to be
+        // even more seamless").
+        var joins = Mesh()
         var ink = Mesh()
+        func side(_ joined: Bool, _ a: F3, _ b: F3, _ c: F3, _ d: F3, _ n: F3) {
+            if joined { joins.quad(a, b, c, d, n) } else { body.quad(a, b, c, d, n) }
+        }
         func inkBox(_ cx: Float, _ cy: Float, _ cz: Float, _ sx: Float, _ sy: Float, _ sz: Float) {
+            guard wallInk else { return }
             let x0: Float = cx - sx / 2, x1: Float = cx + sx / 2
             let y0: Float = cy - sy / 2, y1: Float = cy + sy / 2
             let z0: Float = cz - sz / 2, z1: Float = cz + sz / 2
@@ -1613,23 +1637,23 @@ enum ToonModels {
                 let hE = height(col + 1, row), hW = height(col - 1, row)
                 let line = top - 0.02
                 if top > hS + 0.001 {
-                    body.quad(F3(x0, hS, zS), F3(x1, hS, zS), F3(x1, top, zS), F3(x0, top, zS), F3(0, 0, 1))
-                    inkBox((x0 + x1) / 2, line, zS, 1 + w, w, w)
+                    side(hS > 0, F3(x0, hS, zS), F3(x1, hS, zS), F3(x1, top, zS), F3(x0, top, zS), F3(0, 0, 1))
+                    if hS == 0 { inkBox((x0 + x1) / 2, line, zS, 1 + w, w, w) }
                     if hS == 0 { inkBox((x0 + x1) / 2, 0.012, zS, 1 + w, w, w) }
                 }
                 if top > hN + 0.001 {
-                    body.quad(F3(x1, hN, zN), F3(x0, hN, zN), F3(x0, top, zN), F3(x1, top, zN), F3(0, 0, -1))
-                    inkBox((x0 + x1) / 2, line, zN, 1 + w, w, w)
+                    side(hN > 0, F3(x1, hN, zN), F3(x0, hN, zN), F3(x0, top, zN), F3(x1, top, zN), F3(0, 0, -1))
+                    if hN == 0 { inkBox((x0 + x1) / 2, line, zN, 1 + w, w, w) }
                     if hN == 0 { inkBox((x0 + x1) / 2, 0.012, zN, 1 + w, w, w) }
                 }
                 if top > hE + 0.001 {
-                    body.quad(F3(x1, hE, zS), F3(x1, hE, zN), F3(x1, top, zN), F3(x1, top, zS), F3(1, 0, 0))
-                    inkBox(x1, line, (zN + zS) / 2, w, w, 1 + w)
+                    side(hE > 0, F3(x1, hE, zS), F3(x1, hE, zN), F3(x1, top, zN), F3(x1, top, zS), F3(1, 0, 0))
+                    if hE == 0 { inkBox(x1, line, (zN + zS) / 2, w, w, 1 + w) }
                     if hE == 0 { inkBox(x1, 0.012, (zN + zS) / 2, w, w, 1 + w) }
                 }
                 if top > hW + 0.001 {
-                    body.quad(F3(x0, hW, zN), F3(x0, hW, zS), F3(x0, top, zS), F3(x0, top, zN), F3(-1, 0, 0))
-                    inkBox(x0, line, (zN + zS) / 2, w, w, 1 + w)
+                    side(hW > 0, F3(x0, hW, zN), F3(x0, hW, zS), F3(x0, top, zS), F3(x0, top, zN), F3(-1, 0, 0))
+                    if hW == 0 { inkBox(x0, line, (zN + zS) / 2, w, w, 1 + w) }
                     if hW == 0 { inkBox(x0, 0.012, (zN + zS) / 2, w, w, 1 + w) }
                 }
                 // Corner posts: where two open sides meet, and in the inside of
@@ -1649,11 +1673,25 @@ enum ToonModels {
             }
         }
         guard any else { return nil }
-        let builder = ToonBuilder(scale: 1)
+        let builder = ToonBuilder(scale: wallLineThinning)
         builder.add(body, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 1.25)
-        builder.add(ink, Toon.X(), IC.ink, 3)
+        if !joins.P.isEmpty { builder.add(joins, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 0) }
+        if wallInk { builder.add(ink, Toon.X(), IC.ink, 3) }
         return builder.node()
     }
+
+    /// The black lines drawn ON a wall - along its top edges, at its foot and
+    /// up its corners. Back on (Dec 2026: "just add all the outlines on the
+    /// base walls again, except the inside line when placing a new block"):
+    /// a top edge is inked only against open ground, so a block rising beside
+    /// a wall no longer draws a line across the join.
+    static let wallInk = true
+
+    /// How much thinner a wall's outline shell is than everything else's.
+    /// 1.6 lost it ("i still want the black outline, but just on the outer
+    /// so its not so harsh"): a touch under full weight, round the outside
+    /// only, with no lines drawn on the wall itself.
+    static let wallLineThinning: Float = 1
 
     private static var blockCache: [TeamID: SCNNode] = [:]
 
@@ -1861,13 +1899,14 @@ enum ToonModels {
                 g.add(Toon.rcyl(0.17, 0.6, 0.06), Toon.X(F3(0, 0.3, 0)), trunk)
                 let tiers: [(r: Float, h: Float, y: Float)] = [(0.95, 0.85, 0.45), (0.74, 0.8, 0.95), (0.5, 0.7, 1.45)]
                 let snow = Toon.h("#F2F6FA")
-                for tier in tiers {
+                for (index, tier) in tiers.enumerated() {
                     g.add(Toon.cone(tier.r, tier.h, 32), Toon.X(F3(0, tier.y, 0)), needles)
-                    if kind == .snowPine {
-                        // Simple: a white cap on the top of each tier.
-                        // Sitting just proud of the needles, never in them.
-                        g.add(Toon.cone(tier.r * 0.66, tier.h * 0.64, 32),
-                              Toon.X(F3(0, tier.y + tier.h * 0.37, 0)), snow)
+                    // Snow on the very top only (Dec 2026: a cap on every tier
+                    // read as "a weird middle white layer"): a pine like the
+                    // others, with a white tip, sitting just proud of the needles.
+                    if kind == .snowPine, index == tiers.count - 1 {
+                        g.add(Toon.cone(tier.r * 0.58, tier.h * 0.56, 32),
+                              Toon.X(F3(0, tier.y + tier.h * 0.45, 0)), snow)
                     }
                 }
             case .cactus:

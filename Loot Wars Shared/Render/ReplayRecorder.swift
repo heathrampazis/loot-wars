@@ -49,7 +49,10 @@ final class ReplayRecorder {
     /// After every world step.
     func record(_ world: World) {
         frames.append(Frame(actors: world.actors, projectiles: world.projectiles))
-        if frames.count > ReplayRecorder.keep {
+        // Trimmed in one go once it reaches twice the keep, not by one every
+        // tick (Dec 2026, performance): dropping the first frame shifted all
+        // three hundred others, sixty times a second.
+        if frames.count >= ReplayRecorder.keep * 2 {
             frames.removeFirst(frames.count - ReplayRecorder.keep)
         }
     }

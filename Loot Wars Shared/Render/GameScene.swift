@@ -576,6 +576,15 @@ final class GameScene: SKScene {
 
     private var pending: PendingPress?
 
+    /// A finger that left a hotbar slot, being watched for a swipe up that
+    /// throws the item away (3D, Dec 2026) - see trackSwipe.
+    private var swipe: (touch: UITouch, slot: Int, origin: CGPoint, began: TimeInterval)?
+
+    // The slow-frame report (Dec 2026, lag spikes) - see reportSlowFrame.
+    private var probeSim: Double = 0
+    private var probeSteps = 0
+    private var probeLastReport: CFTimeInterval = 0
+
     /// The finger carrying a defence - see carry.
     private var carryTouch: UITouch?
 
@@ -1345,6 +1354,8 @@ final class GameScene: SKScene {
     // MARK: - Loop
 
     override func update(_ currentTime: TimeInterval) {
+        let frameStarted = CACurrentMediaTime()
+        defer { reportSlowFrame(since: frameStarted) }
         guard world != nil else { return }
         liftIntroCover()
 
@@ -1420,6 +1431,8 @@ final class GameScene: SKScene {
             worldLayer.speed = CGFloat(scale)
             // Results up early (out of lives, see finalOutAt): nothing moves on.
             if !results.isHidden { accumulator = 0 }
+            let simStarted = CACurrentMediaTime()
+            defer { probeSim = (CACurrentMediaTime() - simStarted) * 1000 }
             if scale < 1, results.isHidden {
                 // Slowed: one small step every frame, sized to the slowed
                 // clock, so the world glides rather than holding each tick
@@ -1429,10 +1442,12 @@ final class GameScene: SKScene {
                 if dt > 0, !world.isOver {
                     world.step(commands: gatherCommands(), dt: dt)
                     replayRecorder.record(world)
+                    probeSteps += 1
                 }
             }
             while accumulator >= GameConfig.fixedTimeStep, !world.isOver {
                 world.step(commands: gatherCommands(), dt: GameConfig.fixedTimeStep)
+                probeSteps += 1
                 // Kept for the win replay - see ReplayRecorder.
                 replayRecorder.record(world)
                 accumulator -= GameConfig.fixedTimeStep
@@ -2047,15 +2062,19 @@ final class GameScene: SKScene {
         // worth mentioning than it was at thirty seconds, not less.
         guard world.matchProgress < GameScene.hintWindow else { return }
 
+        // 3D: dropping is not taught on screen (Dec 2026: "dont care about
+        // showing it off on the screen at this point").
+        guard holdSells else { return }
+
         guard stepped, !hasUsedHold, holdHintsLeft > 0, !hint.isShowing,
-              !Prefs.taughtSelling else { return }
+              !(holdSells ? Prefs.taughtSelling : Prefs.taughtDropping) else { return }
 
         // Shown, not learned. The lesson ends when a slot is actually held and
         // sold - see resolveHold - on the same principle the build lesson follows:
         // being told something is not the same as being able to do it.
         holdHintsLeft -= 1
         hint.show(holdSells ? "HOLD AN ITEM TO SELL IT"
-                                      : "HOLD AN ITEM TO DROP IT")
+                                      : "DRAG AN ITEM OFF THE BAR TO DROP IT")
     }
 
     /// Points the camera at whoever it should be watching.
@@ -4105,9 +4124,16 @@ extension GameScene {
             let moved = press.touch.location(in: cameraController.node) - press.screenOrigin
             if hypot(moved.x, moved.y) > tapSlop {
                 if case .map = press.target, !press.fired { beginPainting(from: press) }
+                // Moving off a hotbar slot: watched for a quick swipe up, which
+                // throws the item away (3D, Dec 2026).
+                if case .hotbar(let slot) = press.target, !press.fired, !holdSells {
+                    swipe = (press.touch, slot, press.screenOrigin, press.beganAt)
+                }
                 cancelPress()
             }
         }
+
+        if let watched = swipe, touches.contains(watched.touch) { trackSwipe(lifted: false) }
 
         // Deliberately after the block above, so the tile the finger STARTED on and
         // the tile it has reached are both laid on the frame the drag is recognised.
@@ -4141,6 +4167,11 @@ extension GameScene {
 
         if let active = carryTouch, touches.contains(active) { dropCarry(commit: true) }
 
+        if let watched = swipe, touches.contains(watched.touch) {
+            trackSwipe(lifted: true)
+            swipe = nil
+        }
+
         guard let press = pending, touches.contains(press.touch) else { return }
 
         // A hold that already fired has had its turn. Letting the release act too
@@ -4161,6 +4192,8 @@ extension GameScene {
         releaseControls(matching: touches)
 
         if let active = carryTouch, touches.contains(active) { dropCarry(commit: false) }
+
+        if let watched = swipe, touches.contains(watched.touch) { swipe = nil }
 
         // A cancelled shop finger buys nothing; a half swipe springs back.
         if let active = shopTouch, touches.contains(active) {
@@ -4307,9 +4340,91 @@ extension GameScene {
             // Somebody who has done it once knows how to do it - this match, and
             // every match after it.
             hasUsedHold = true
-            Prefs.taughtSelling = true
+            if holdSells { Prefs.taughtSelling = true } else { Prefs.taughtDropping = true }
             hint.hide()
         }
+    }
+
+    // MARK: - Slow frames (Dec 2026)
+    //
+    // Heath: "there are sometimes lag spikes still". In a debug build, a frame
+    // that takes more than 22 ms of the game's own time is written to Xcode's
+    // console with where it went - the simulation (and how many steps), and
+    // the three slowest parts of the 3D sync - at most twice a second. Time
+    // SceneKit spends drawing is not in it: a hitch with no line here was the
+    // drawing.
+
+    private func reportSlowFrame(since started: CFTimeInterval) {
+        #if DEBUG
+        let now = CACurrentMediaTime()
+        let total = (now - started) * 1000
+        defer {
+            probeSim = 0
+            probeSteps = 0
+        }
+        guard total > 22, matchLive, !matchDone, now - probeLastReport > 0.5 else { return }
+        probeLastReport = now
+        let parts = Stage3D.shared.isActive
+            ? Stage3D.shared.lastSyncTimes.sorted { $0.1 > $1.1 }.prefix(3)
+                .map { "\($0.0) \(String(format: "%.1f", $0.1))" }.joined(separator: ", ")
+            : "-"
+        print("[perf] slow frame \(String(format: "%.1f", total)) ms: sim \(String(format: "%.1f", probeSim)) ms "
+              + "(\(probeSteps) steps), 3D \(parts)")
+        #endif
+    }
+
+    // MARK: - Dropping (3D, Dec 2026)
+    //
+    // Heath: "it should be more quick like a swipe", then "the drop button
+    // can just go entirely, but keep the swiping. Make it so you can hold down
+    // as well". So a quick swipe up off any slot throws the whole stack out
+    // the way you swiped, a step or so - nothing follows your finger - and
+    // holding a slot drops it where you stand. No hint on screen for either.
+
+    /// Whether the finger that left a slot is a swipe up - quick, mostly
+    /// upward, and far enough - and if it is, throws the item. A slow drag is
+    /// nothing at all.
+    private func trackSwipe(lifted: Bool) {
+        guard let watched = swipe else { return }
+        let now = watched.touch.location(in: cameraController.node)
+        let moved = CGVector(dx: now.x - watched.origin.x, dy: now.y - watched.origin.y)
+        let length = hypot(moved.dx, moved.dy)
+        guard watched.touch.timestamp - watched.began < 0.45 else {
+            swipe = nil
+            return
+        }
+        let upward = moved.dy > 0 && moved.dy >= abs(moved.dx) * 0.5
+        guard upward, length >= (lifted ? 26 : 44) else { return }
+        swipe = nil
+        throwFromBar(watched.slot, along: moved)
+    }
+
+    private func throwFromBar(_ slot: Int, along moved: CGVector) {
+        guard let player = world.localPlayer, player.isAlive,
+              let stack = player.inventory.stack(at: slot) else { return }
+        let toward = Stage3D.shared.groundDirection(Vec2(x: Double(moved.dx), y: Double(moved.dy)))
+        queuedCommands.append(.dropItem(slot: slot, toward: toward))
+        hotbar.acknowledge(slot)
+        if selectedSlot == slot { selectedSlot = nil }
+
+        // The picture leaps from its slot into you, quickly, as the item comes
+        // out of you in the world - one movement.
+        let texture = ItemArt.texture(for: stack.type)
+        let ghost = SKSpriteNode(texture: texture)
+        ghost.size = ItemArt.size(of: texture, fittingInto: 50)
+        ghost.zPosition = 1200
+        ghost.position = hud.convert(hotbar.slotCentre(slot), from: hotbar)
+        hud.addChild(ghost)
+        let you = hudPoint(fromMap: GridGeometry.point(for: player.position), lift: 0.6)
+        let leap = SKAction.move(to: you, duration: 0.18)
+        leap.timingMode = .easeIn
+        ghost.run(.sequence([.group([leap, .scale(to: 0.35, duration: 0.18),
+                                     .sequence([.wait(forDuration: 0.08), .fadeOut(withDuration: 0.1)])]),
+                             .removeFromParent()]))
+        SoundPlayer.shared.play(.tap)
+        hasUsedHold = true
+        Prefs.taughtDropping = true
+        hint.hide()
     }
 
     // MARK: - Carrying a defence (3D only, Dec 2026)

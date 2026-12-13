@@ -1066,12 +1066,12 @@ final class ResultsNode: SKNode {
     /// Shows the next unlock after a level, or that the roadmap is done.
     private func pickTarget(after level: Int) {
         target = ResultsNode.unlockTarget(after: level)
-        let reached = Roadmap.milestones.map(\.level).filter { $0 <= level }
+        let reached = Roadmap.shown.map(\.level).filter { $0 <= level }
             + Skin.offered.map(\.level).filter { $0 <= level }
         targetFrom = max(1, reached.max() ?? 1)
 
         nextArt.removeAllChildren()
-        let shown: UnlockTarget? = target ?? Roadmap.milestones.last.map {
+        let shown: UnlockTarget? = target ?? Roadmap.shown.last.map {
             UnlockTarget(level: $0.level, feature: $0.feature, skin: nil)
         }
         if let feature = shown?.feature {
@@ -1095,7 +1095,7 @@ final class ResultsNode: SKNode {
     }
 
     private static func unlockTarget(after level: Int) -> UnlockTarget? {
-        let feature = Roadmap.milestones.first { $0.level > level }
+        let feature = Roadmap.shown.first { $0.level > level }
         let skin = Skin.offered.filter { $0.level > level }.min { $0.level < $1.level }
         if let feature, feature.level <= (skin?.level ?? Int.max) {
             return UnlockTarget(level: feature.level, feature: feature.feature, skin: nil)

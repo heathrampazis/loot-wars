@@ -144,19 +144,46 @@ enum LootSystem {
     private static func dropItems(_ world: World, commands: [ActorID: [Command]]) {
         for (id, list) in commands {
             for command in list {
-                guard case .dropItem(let slot) = command else { continue }
+                guard case .dropItem(let slot, let toward) = command else { continue }
 
                 // Re-read per command: two drops can land in one tick, and the
                 // second has to see what the first did to the bag.
                 guard var actor = world.actors[id], actor.isAlive,
                       let stack = actor.inventory.stack(at: slot),
-                      let spot = spotToThrow(from: actor, in: world) else { continue }
+                      let spot = toward.flatMap({ spotToFling(from: actor, toward: $0, in: world) })
+                        ?? spotToThrow(from: actor, in: world) else { continue }
 
-                guard actor.inventory.consume(at: slot) != nil else { continue }
+                // In 3D the whole stack goes (Dec 2026: "Items should drop the
+                // full stack, there is no point in dropping 1 at a time"),
+                // flying out of you and landing in a little spread round the
+                // spot. 2D drops one, where it lands.
+                let count = Bodies.solid ? stack.count : 1
+                var dropped = 0
+                for _ in 0..<count {
+                    guard actor.inventory.consume(at: slot) != nil else { break }
+                    let at = dropped == 0 ? spot : world.scatteredSpot(near: spot)
+                    world.spawnGroundItem(.item(stack.type), at: at,
+                                          from: Bodies.solid ? actor.position : nil)
+                    dropped += 1
+                }
+                guard dropped > 0 else { continue }
                 world.actors[id] = actor
-                world.spawnGroundItem(.item(stack.type), at: spot)
             }
         }
+    }
+
+    /// Where a flicked item lands (3D, Dec 2026): out along the flick, as far
+    /// as there is clear ground for it, and never under the thrower's feet.
+    private static func spotToFling(from actor: Actor, toward: Vec2, in world: World) -> Vec2? {
+        guard toward.length > 0.01 else { return nil }
+        let heading = toward.normalized()
+        let box = actor.hitbox
+        for distance in GameConfig.Drops.flingDistances {
+            let spot = actor.position + heading * distance
+            guard world.isClearForDrop(spot), !box.contains(spot) else { continue }
+            return spot
+        }
+        return nil
     }
 
     /// Somewhere BEHIND the actor an item can actually be left.

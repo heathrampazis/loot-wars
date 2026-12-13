@@ -110,7 +110,8 @@ enum ItemArt {
         case .fireworks: return "Fireworks"
         case .chest:   return "Chest"
         case .arcade(let kind):
-            return kind == .mini ? "Mini Arcade" : "Arcade"
+            // A kiosk in 3D (Dec 2026): one to a base, a shop that earns tickets.
+            return kind == .mini ? (Stage3D.wanted ? "Kiosk" : "Mini Arcade") : "Arcade"
         case .turret: return "Turret"
         case .perk(let which):
             switch which {

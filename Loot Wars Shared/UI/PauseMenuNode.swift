@@ -142,7 +142,8 @@ final class PauseMenuNode: SKNode {
         card.addChild(quit)
 
         let warning = SKLabelNode()
-        warning.attributedText = PauseMenuNode.ink("Quitting gives no XP and counts as last place",
+        warning.attributedText = PauseMenuNode.ink(Rank.enabled ? "Quitting gives no XP and counts as last place"
+                                                                  : "Quitting ends the match with no XP",
                                                    size: 11, weight: .semibold, faint: true)
         warning.verticalAlignmentMode = .center
         warning.position = CGPoint(x: 0, y: top - 234)
