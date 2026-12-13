@@ -86,10 +86,12 @@ enum Command {
     case storeItem(chest: ChestID, slot: Int)
     case takeItem(chest: ChestID, slot: Int)
 
-    /// Throw one item out of a hotbar slot onto the ground.
+    /// Throw an item out of a hotbar slot onto the ground - in 3D the whole
+    /// stack, and flung along `toward` when the item was flicked off the bar
+    /// (Dec 2026).
     ///
     /// Where it lands is the simulation's business, not the input's - it has to
     /// clear your own hitbox or you would walk straight back over it, and it has to
     /// miss the walls and trees or nobody could reach it.
-    case dropItem(slot: Int)
+    case dropItem(slot: Int, toward: Vec2? = nil)
 }

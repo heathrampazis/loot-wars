@@ -3278,6 +3278,9 @@ enum GameConfig {
         /// sweep hands it straight back on the next tick, and dropping an item
         /// would silently do nothing at all.
         static let throwDistances: [Double] = [1.25, 1.6, 2.0]
+        /// How far a flicked item goes (3D, Dec 2026), furthest first.
+        /// Shorter (Dec 2026: "not launch the item so far").
+        static let flingDistances: [Double] = [1.6, 1.3, 1.05]
     }
 
     enum Perks {

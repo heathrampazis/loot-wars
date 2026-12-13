@@ -175,9 +175,11 @@ enum Roadmap {
         // into the gap it left.
         (3, .spikes),
         (4, .strength),
-        (6, .turrets),
+        // Kiosk and Turrets swapped (Dec 2026: "swap turret and kiosk") - the
+        // kiosk, your own shop, at 6, and turrets at 10.
+        (6, .miniArcade),
         (7, .confettiPoppers),
-        (10, .miniArcade),
+        (10, .turrets),
         (13, .speed),
         (16, .stinkBombs),
         (20, .regeneration),

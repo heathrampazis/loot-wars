@@ -24,7 +24,8 @@ final class LevelBadgeNode: SKNode {
         super.init()
 
         let size = LevelBadgeNode.size
-        let tone = RankArt.tone(for: Prefs.rank)
+        // Purple with the profile icon while ranks are off (Dec 2026).
+        let tone = Rank.enabled ? RankArt.tone(for: Prefs.rank) : RenderPalette.menuProfile
         let progress = Roadmap.level(forXP: Prefs.totalXP)
 
         // The button body, centred - the node's origin is its top-left corner.
@@ -53,8 +54,11 @@ final class LevelBadgeNode: SKNode {
         tile.zPosition = 1
         addChild(tile)
 
-        let icon = SKSpriteNode(texture: RankArt.glyph(Prefs.rank),
-                                size: CGSize(width: square * 0.74, height: square * 0.74))
+        let icon = Rank.enabled
+            ? SKSpriteNode(texture: RankArt.glyph(Prefs.rank),
+                           size: CGSize(width: square * 0.74, height: square * 0.74))
+            : SKSpriteNode(texture: Glyphs.profile,
+                           size: CGSize(width: square * 0.64, height: square * 0.64))
         icon.position = CGPoint(x: pad + square / 2, y: -size.height / 2)
         icon.zPosition = 2
         addChild(icon)

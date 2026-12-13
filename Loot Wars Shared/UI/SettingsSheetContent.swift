@@ -61,7 +61,7 @@ final class SettingsSheetContent: MenuSheetContent {
     var onAbout: (() -> Void)?
 
     private enum Row: Int, CaseIterable {
-        case sound, vibration, leftHanded, tips, render3D, timeOfDay, devMode, about
+        case sound, vibration, leftHanded, difficulty, tips, render3D, timeOfDay, devMode, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -77,6 +77,21 @@ final class SettingsSheetContent: MenuSheetContent {
     private var tipsToggle: MenuToggleNode?
     private var render3DToggle: MenuToggleNode?
     private var devToggle: MenuToggleNode?
+
+    // Difficulty, back while ranks are off (Dec 2026, see Rank.enabled).
+    private var difficultyButton: SKShapeNode?
+    private var difficultyLabel: SKLabelNode?
+    private var difficultyDetailLabel: SKLabelNode?
+
+    /// What the chosen difficulty means, in a few words.
+    private var difficultyDetail: String {
+        switch Prefs.difficulty {
+        case .easy:     return "Aim help, auto heals, soft bots"
+        case .medium:   return "Some aim help, tougher bots"
+        case .hard:     return "No aim help, sharp bots"
+        case .hardcore: return "No help at all"
+        }
+    }
 
     /// Day / Sunset / Night for the 3D world (Dec 2026) - see Stage3D.TimeOfDay.
     private let timeControl = SKNode()
@@ -120,6 +135,10 @@ final class SettingsSheetContent: MenuSheetContent {
                 toggle.position = CGPoint(x: width / 2 - MenuToggleNode.trackSize.width / 2 - 4, y: centreY)
                 node.addChild(toggle)
                 handToggle = toggle
+
+            case .difficulty:
+                difficultyDetailLabel = addLabels("Difficulty", detail: difficultyDetail, y: centreY)
+                addDifficultyButton(y: centreY)
 
             case .tips:
                 addLabels("Tips", detail: "Hints while you play", y: centreY)
@@ -183,6 +202,13 @@ final class SettingsSheetContent: MenuSheetContent {
             Prefs.leftHanded.toggle()
             handToggle?.set(Prefs.leftHanded)
             SoundPlayer.shared.play(.select)
+
+        case .difficulty:
+            Prefs.difficulty = Prefs.difficulty.next
+            SoundPlayer.shared.play(.select)
+            paintDifficultyButton()
+            difficultyButton?.run(.sequence([.scale(to: 0.9, duration: 0.05),
+                                             .scale(to: 1, duration: 0.12)]))
 
         case .tips:
             Prefs.tipsOn.toggle()
@@ -280,6 +306,46 @@ final class SettingsSheetContent: MenuSheetContent {
         small.position = CGPoint(x: left, y: y - 10)
         node.addChild(small)
         return small
+    }
+
+    /// Easy, Medium, Hard or Hardcore, on a pill. Tapping the row steps to the
+    /// next one round; the next match is played on whichever it shows.
+    private func addDifficultyButton(y: CGFloat) {
+        let size = CGSize(width: 92, height: 30)
+        let button = SKShapeNode(rect: CGRect(x: -size.width / 2, y: -size.height / 2,
+                                              width: size.width, height: size.height),
+                                 cornerRadius: size.height / 2)
+        button.lineWidth = 2.5
+        button.position = CGPoint(x: width / 2 - size.width / 2 - 4, y: y)
+        node.addChild(button)
+
+        let label = SKLabelNode()
+        label.verticalAlignmentMode = .center
+        label.horizontalAlignmentMode = .center
+        label.zPosition = 1
+        button.addChild(label)
+
+        difficultyButton = button
+        difficultyLabel = label
+        paintDifficultyButton()
+    }
+
+    private func paintDifficultyButton() {
+        let difficulty = Prefs.difficulty
+        let tone: RenderPalette.MenuTone
+        switch difficulty {
+        case .easy:     tone = RenderPalette.menuPlay
+        case .medium:   tone = RenderPalette.menuCaution
+        case .hard:     tone = RenderPalette.menuSettings
+        case .hardcore: tone = RenderPalette.menuDanger
+        }
+        difficultyButton?.fillColor = tone.face
+        difficultyButton?.strokeColor = tone.edge
+        difficultyLabel?.attributedText = Sheet.text(difficulty.title, size: 13, weight: .bold,
+                                                     colour: .white)
+        difficultyDetailLabel?.attributedText = Sheet.text(difficultyDetail, size: 12,
+                                                           weight: .regular,
+                                                           colour: SKColor(white: 0, alpha: 0.45))
     }
 }
 

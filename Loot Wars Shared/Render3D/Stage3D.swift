@@ -40,7 +40,7 @@ final class Stage3D {
     static let shared = Stage3D()
 
     /// Features a 3D match goes without, because they have no 3D model yet.
-    static let withheld: Set<Feature> = [.fullArcade, .miniArcade]   // no arcades at all in 3D: kiosks (Dec 2026)   // poppers in 3D since Dec 2026
+    static let withheld: Set<Feature> = [.fullArcade]   // one kiosk to a base instead (Dec 2026)   // no arcades at all in 3D: kiosks (Dec 2026)   // poppers in 3D since Dec 2026
 
     /// Whether the next match should be 3D - the Settings switch.
     static var wanted: Bool { Prefs.render3D }
@@ -112,6 +112,16 @@ final class Stage3D {
     private struct WallKey: Hashable { let team: TeamID; let cx: Int; let cy: Int }
     private var wallChunks: [WallKey: SCNNode] = [:]
     private var chunkBuiltAt: [WallKey: Double] = [:]
+    /// Squares of other teams' wall that changed while out of sight, rebuilt
+    /// when they come into view (Dec 2026, performance).
+    private var staleChunks = Set<WallKey>()
+    /// How many of other teams' squares are rebuilt in one frame; the rest
+    /// wait for the next. Yours always go at once.
+    private static let chunkBudget = 3
+
+    /// How long each part of the last sync took, in milliseconds - for
+    /// GameScene's slow-frame report (Dec 2026, lag spikes).
+    private(set) var lastSyncTimes: [(String, Double)] = []
     private var wallsPending = false
 
     // Hand-run motion (SceneKit's actions need the view playing, which costs
@@ -502,6 +512,7 @@ final class Stage3D {
         overlay.removeFromParent()
         damagePops.removeAll()
         wallChunks.removeAll()
+        staleChunks.removeAll()
         chunkBuiltAt.removeAll()
         wallSignatures.removeAll()
         actors.removeAll()
@@ -738,6 +749,25 @@ final class Stage3D {
             _ = ToonModels.spikePlate(team)
         }
         _ = ToonModels.spikeTeeth()
+        // And everything else that turns up mid-match, built now rather than
+        // on the frame it first appears (Dec 2026, lag spikes): the rest of
+        // the pickups, the kiosk, the parachute, and the bits bursts are made
+        // of in the colours they use.
+        let more: [ItemType] = [.stink, .foam, .popper, .spikes, .turret]
+        for type in more { _ = ToonModels.pickup(type) }
+        _ = ToonModels.kiosk()
+        _ = ToonModels.parachute()
+        _ = ToonModels.pointer()
+        _ = ToonModels.plus()
+        let burstColours = RenderPalette.confetti.map { Toon.col($0) }
+            + [Toon.col(RenderPalette.blast), Toon.col(RenderPalette.treasure), Toon.col(RenderPalette.projectile)]
+        for colour in burstColours {
+            _ = ToonModels.paper(colour)
+            _ = ToonModels.spark(colour)
+            _ = ToonModels.star(colour)
+            _ = ToonModels.puff(colour)
+            _ = ToonModels.chip(colour)
+        }
         ToonIcons.prepare()
     }
 
@@ -756,29 +786,37 @@ final class Stage3D {
         time += dt
         lastDt = dt
 
+        var times: [(String, Double)] = []
+        var mark = CACurrentMediaTime()
+        func lap(_ name: String) {
+            let now = CACurrentMediaTime()
+            times.append((name, (now - mark) * 1000))
+            mark = now
+        }
         aim(camera: camera, shake: shake, screenHeight: sk.size.height, world: world, dt: dt)
-        syncWalls(world, dt: dt)
-        syncActors(world, dt: dt)
-        syncItems(world)
+        syncWalls(world, dt: dt); lap("walls")
+        syncActors(world, dt: dt); lap("people")
+        syncItems(world); lap("items")
         syncBoxes(world)
         syncChests(world)
-        syncArcades(world)
+        syncArcades(world); lap("props")
         syncBullets(world)
-        syncBombs(world)
-        syncFlags(world)
-        syncGas(world)
+        syncBombs(world); lap("shots")
+        syncFlags(world); lap("flags")
+        syncGas(world); lap("gas")
         syncScenery(world)
         syncKiosks(world)
         syncTurrets(world)
-        syncSpikes(world)
+        syncSpikes(world); lap("scenery")
         syncGhost(wanted)
         syncMarkers(shown)
-        syncTags(world, scene: sk, dt: dt)
+        syncTags(world, scene: sk, dt: dt); lap("tags")
         syncAtmosphere(world)
         syncGuide()
         syncDamage(scene: sk)
-        syncStage(dt)
-        runMotion(dt)
+        syncStage(dt); lap("overlay")
+        runMotion(dt); lap("effects")
+        lastSyncTimes = times
     }
 
     /// The camera as last placed, for projecting by hand. Asking SceneKit
@@ -900,12 +938,18 @@ final class Stage3D {
                     let before = Set(old), after = Set(signature)
                     var rising = growing[team] ?? [:]
                     for index in after.subtracting(before) {
-                        rising[index] = time
+                        // Only rises where it can be seen (Dec 2026,
+                        // performance): out of view it is just there.
+                        if inView(GridPoint(col: index % width, row: index / width).center, pad: 2) {
+                            rising[index] = time
+                        }
                         touch(team, index)
                     }
                     for index in before.subtracting(after) {
                         rising[index] = nil
-                        vanish(block(team, at: index, width: width))
+                        if inView(GridPoint(col: index % width, row: index / width).center, pad: 2) {
+                            vanish(block(team, at: index, width: width))
+                        }
                         touch(team, index)
                     }
                     growing[team] = rising.isEmpty ? nil : rising
@@ -929,7 +973,10 @@ final class Stage3D {
                     continue
                 }
                 let tile = GridPoint(col: index % width, row: index / width)
-                heights[team, default: [:]][tile] = Float(max(0.01, Stage3D.backOut(t)))
+                // Eased, with no overshoot (Dec 2026, "even more seamless"):
+                // a block that sprang up past its neighbours stood proud of
+                // the wall for a moment, outlined all round.
+                heights[team, default: [:]][tile] = Float(max(0.01, Stage3D.cubicOut(t)))
                 if team == mine || time - (chunkBuiltAt[key(team, index)] ?? -1) >= 0.08 { touch(team, index) }
             }
             growing[team] = still.isEmpty ? nil : still
@@ -938,6 +985,32 @@ final class Stage3D {
         // Walls fading round people: only the squares whose fade changed.
         for (team, indices) in updateFade(world, dt: dt) {
             for index in indices { dirty.insert(key(team, index)) }
+        }
+
+        // Out of sight, out of the scene; and other teams' squares that
+        // changed out of sight wait until they are back in it. A few of theirs
+        // a frame at most - early on every bot is building at once, and each
+        // square is a mesh, its outline and an upload (Dec 2026, lag spikes).
+        func chunkInView(_ chunk: WallKey) -> Bool {
+            inView(Vec2(x: (Double(chunk.cx) + 0.5) * Double(size), y: (Double(chunk.cy) + 0.5) * Double(size)),
+                   pad: Float(size))
+        }
+        for (chunk, node) in wallChunks {
+            let shown = chunkInView(chunk)
+            if node.isHidden == shown { node.isHidden = !shown }
+        }
+        for chunk in staleChunks where chunkInView(chunk) {
+            staleChunks.remove(chunk)
+            dirty.insert(chunk)
+        }
+        var spent = 0
+        for chunk in dirty where chunk.team != mine {
+            if !chunkInView(chunk) || spent >= Stage3D.chunkBudget {
+                dirty.remove(chunk)
+                staleChunks.insert(chunk)
+            } else {
+                spent += 1
+            }
         }
 
         guard !dirty.isEmpty else { return }
@@ -2296,10 +2369,13 @@ final class Stage3D {
             rig.sway.position = SCNVector3(0, Float((rig.ticket ? 0.36 : 0.22) + bob), 0)
             rig.sway.eulerAngles = SCNVector3(0, Float(0.35 * sin(1.3 * t)), 0)
             rig.glow?.opacity = CGFloat(0.82 + 0.18 * sin(time * 3.2 + rig.phase * 2))
-            // No loot glow at night (Dec 2026: "the glow should persist in
-            // the day, but not at night") - bright and unlit, it flared over
-            // the darkened items as they bobbed.
-            rig.glow?.isHidden = shownTime == .night
+            // At night, the pool and ring on the ground but not the beam
+            // (Dec 2026: "At night, items do not have a glow / rarity
+            // indicator. They should"). The beam is what flared over the
+            // darkened item as it bobbed; on the ground it reads as rarity.
+            if let glow = rig.glow, glow.childNodes.count > 2 {
+                glow.childNodes[2].isHidden = shownTime == .night
+            }
         }
     }
 
@@ -2357,22 +2433,27 @@ final class Stage3D {
                     let k = 1 - sin(t * .pi) * 0.12
                     holder.scale = SCNVector3(Float(2 - k), Float(k), Float(2 - k))
                 }
-                // Landed: the canopy drifts over to one side, settles on the
-                // ground like a sheet and fades.
+                // Landed: the canopy loses its air and tips over to one side,
+                // its edge coming to rest just above the grass, wobbles as it
+                // settles, then shrinks away into the crate. Revised (Dec
+                // 2026: "falls into the ground weirdly"): it used to squash
+                // flat and sink, which sent it through the ground, and fade,
+                // which showed its outline through itself.
                 // Not owned: an owned animation with a delay hides its node
                 // until it starts, which kept the canopy hidden all the way
                 // down. It removes itself when done instead.
-                animate(chute, delay: fall, life: 1.3, owned: false) { canopy, t in
+                animate(chute, delay: fall, life: 1.6, owned: false) { canopy, t in
                     guard t < 1 else {
                         canopy.removeFromParentNode()
                         return
                     }
-                    let e = Float(Stage3D.cubicOut(min(1, t / 0.7)))
-                    let flat = max(0.06, 1 - e)
-                    canopy.scale = SCNVector3(1 + 0.15 * e, flat, 1 + 0.15 * e)
-                    canopy.position = SCNVector3(0.9 * e, -0.2 * e, -0.5 * e)
-                    canopy.eulerAngles = SCNVector3(0, 0, -0.35 * e)
-                    canopy.opacity = CGFloat(t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4)
+                    let e = Float(Stage3D.cubicOut(min(1, t / 0.6)))
+                    let settle = Float(0.07 * sin(t * 16) * max(0, 1 - t / 0.75))
+                    let fold = 1 - 0.14 * e
+                    let gone = t < 0.72 ? 1 : Float(max(0, 1 - Stage3D.cubicOut((t - 0.72) / 0.28)))
+                    canopy.scale = SCNVector3(fold * gone, (1 - 0.08 * e) * gone, fold * gone)
+                    canopy.position = SCNVector3(0.3 * e, 0.12 * e, 0)
+                    canopy.eulerAngles = SCNVector3(0, 0, -0.78 * e + settle)
                 }
             }
         }
@@ -2408,19 +2489,38 @@ final class Stage3D {
     /// A soft aura round a rare crate (purple) or a supply drop (gold): a
     /// glow facing the camera, a little behind the crate so it rings it
     /// rather than covering it, added on, never white.
+    ///
+    /// Revised (Dec 2026: "Supply drops and rare loot boxes should have a
+    /// purple and gold glow around them"): the glow was pushed back along the
+    /// camera's line, which with the camera looking down put most of it under
+    /// the ground, where it was cut away. Now a wide pool of the colour lies
+    /// on the ground round the crate, and the halo stands only a little
+    /// behind it, never reaching the ground.
     private static func aura(supply: Bool) -> SCNNode {
         let holder = SCNNode()
         holder.name = "aura"
-        holder.position = SCNVector3(0, 0.34, 0)
-        holder.constraints = [SCNBillboardConstraint()]
         holder.castsShadow = false
-        let plane = SCNPlane(width: 2.1, height: 2.1)
-        plane.firstMaterial = supply ? goldAura : purpleAura
+        let material = supply ? goldAura : purpleAura
+
+        let pool = SCNNode(geometry: SCNPlane(width: 2.6, height: 2.6))
+        pool.geometry?.firstMaterial = material
+        pool.eulerAngles.x = -.pi / 2
+        pool.position = SCNVector3(0, 0.015, 0)
+        pool.castsShadow = false
+        pool.renderingOrder = 31
+        holder.addChildNode(pool)
+
+        let halo = SCNNode()
+        halo.position = SCNVector3(0, 0.55, 0)
+        halo.constraints = [SCNBillboardConstraint()]
+        let plane = SCNPlane(width: 1.9, height: 1.9)
+        plane.firstMaterial = material
         let glow = SCNNode(geometry: plane)
-        glow.position = SCNVector3(0, 0, -0.7)
+        glow.position = SCNVector3(0, 0, -0.25)
         glow.castsShadow = false
         glow.renderingOrder = 35
-        holder.addChildNode(glow)
+        halo.addChildNode(glow)
+        holder.addChildNode(halo)
         return holder
     }
 
@@ -2713,7 +2813,16 @@ final class Stage3D {
 
     private func syncArcades(_ world: World) {
         for id in arcades.keys where world.arcades[id] == nil {
-            if let node = arcades[id] { vanish(node) }
+            if let node = arcades[id] {
+                vanish(node)
+                // A kiosk gone (one in a base, raided): its rig too.
+                if kiosks.contains(where: { $0.holder === node }) {
+                    kiosks.removeAll { $0.holder === node }
+                    kioskLit = nil
+                    kioskRim = nil
+                    kioskPointer = nil
+                }
+            }
             arcades[id] = nil
         }
         for (id, machine) in world.arcades {
@@ -2723,8 +2832,10 @@ final class Stage3D {
             }
             // In 3D the map's machines are token kiosks (Dec 2026: "Arcades
             // can go, lets completely replace with the kiosks, these should
-            // now drop the tokens") - see syncKiosks.
-            if Bodies.solid, machine.owner == nil {
+            // now drop the tokens") - see syncKiosks. And so is the one you
+            // put in your base: "you should be able to find kiosks to put in
+            // the base to have a shop and ticket spawner".
+            if Bodies.solid {
                 let node = knockable(ToonModels.kiosk())
                 node.position = Stage3D.spot(machine.centre)
                 content.addChildNode(node)
@@ -4335,6 +4446,8 @@ final class Stage3D {
                 trap.addChildNode(ToonModels.spikePlate(ItemArt.viewer ?? TeamID.all[0]))
                 trap.addChildNode(ToonModels.spikeTeeth())
                 model = trap
+            case .arcade(.mini) where Bodies.solid:
+                model = held(ToonModels.kiosk())
             case .arcade(let kind):
                 let s = Stage3D.arcadeScale(kind)
                 model = held(ToonModels.arcadeNode(scale: s), scale: s)

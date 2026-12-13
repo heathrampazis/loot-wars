@@ -115,6 +115,9 @@ enum ToonIcons {
                 let view = g.sub(Toon.X(F3(0, 0, 0), F3(38, -20, 0), 1))
                 ToonModels.addSpikePlate(view, team)
                 ToonModels.addSpikeTeeth(view)
+            case .arcade(.mini):
+                // The kiosk you can put in your base (Dec 2026).
+                ToonModels.addKiosk(g.sub(Toon.X(F3(0, 0, 0), F3(0, -18, 0), 1)))
             case .arcade:
                 ToonModels.arcade(g.sub(Toon.X(F3(0, 0, 0), F3(0, -18, 0), 1)), scale: 1)
             default:
