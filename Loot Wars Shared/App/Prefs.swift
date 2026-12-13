@@ -36,6 +36,7 @@ enum Prefs {
         static let soundOn = "soundOn"
         static let render3D = "render3D"
         static let timeOfDay = "timeOfDay"
+        static let tutorialDone = "tutorialDone"
         static let vibrationOn = "vibrationOn"
         static let tipsOn = "tipsOn"
         static let leftHanded = "leftHanded"
@@ -156,6 +157,13 @@ enum Prefs {
     static var timeOfDay: String {
         get { store.string(forKey: Key.timeOfDay) ?? "day" }
         set { store.set(newValue, forKey: Key.timeOfDay) }
+    }
+
+    /// Whether the tutorial match has been played through to its free part
+    /// (Dec 2026) - see TutorialDirector.
+    static var tutorialDone: Bool {
+        get { store.bool(forKey: Key.tutorialDone) }
+        set { store.set(newValue, forKey: Key.tutorialDone) }
     }
 
     static var render3D: Bool {

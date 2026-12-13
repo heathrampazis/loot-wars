@@ -1158,6 +1158,7 @@ enum AIBrain {
 
         for id in world.groundItems.keys.sorted(by: { $0.raw < $1.raw }) {
             guard let item = world.groundItems[id], actor.wants(item.pickup),
+                  !world.leftForLocal(item.position),
                   case .item(let type) = item.pickup else { continue }
             let prized = groundWorth(item.pickup, for: actor, healingShort: false)
                 >= GameConfig.AI.prizedWorth
@@ -1193,7 +1194,8 @@ enum AIBrain {
         var bestScore = 0.0
 
         for id in world.groundItems.keys.sorted(by: { $0.raw < $1.raw }) {
-            guard let item = world.groundItems[id], actor.wants(item.pickup) else { continue }
+            guard let item = world.groundItems[id], actor.wants(item.pickup),
+                  !world.leftForLocal(item.position) else { continue }
             let distance = (item.position - actor.position).length
             let worth = groundWorth(item.pickup, for: actor, healingShort: short)
 
@@ -2533,7 +2535,7 @@ enum AIBrain {
         // Ordinary crates only. A supply drop is chosen on purpose, above, and a
         // locked one found by accident would be walked at and waited on by a bot
         // that only wanted a bandage.
-        for crate in world.lootboxes.values where !crate.supply {
+        for crate in world.lootboxes.values where !crate.supply && !world.leftForLocal(crate.position) {
             let distance = (crate.position - actor.position).length
             guard distance < shortest else { continue }
             shortest = distance
@@ -4044,7 +4046,8 @@ enum AIBrain {
     /// spawn protected. (Bot on bot in the opening seconds is softened in
     /// CombatSystem.damage rather than refused here - see AI.botTruce.)
     private static func canTarget(_ enemy: Actor, by actor: Actor, in world: World) -> Bool {
-        enemy.invulnerability <= 0 && (!enemy.isHidden || nearEnoughToSpot(enemy, by: actor))
+        if world.sparesLocal, enemy.id == world.localPlayerID { return false }
+        return enemy.invulnerability <= 0 && (!enemy.isHidden || nearEnoughToSpot(enemy, by: actor))
     }
 
     // MARK: - Somebody unseen (Nov 2026)

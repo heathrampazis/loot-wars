@@ -620,6 +620,9 @@ final class GameScene: SKScene {
     /// False until GO. The world does not step and touches are ignored.
     private var matchLive = false
 
+    /// Your first 3D match is the tutorial (Dec 2026) - see TutorialDirector.
+    private var tutorial: TutorialDirector?
+
     /// How far out the camera starts the countdown, against its usual zoom.
     private static let countdownZoom: CGFloat = 1.12
 
@@ -695,6 +698,14 @@ final class GameScene: SKScene {
         // Your rank's difficulty (Dec 2026) - see Rank. From here the match
         // counts for your rank: walk out and it is last place.
         world.difficulty = Prefs.difficulty
+        if TutorialDirector.wanted {
+            // Super easy, and the lessons run it until the end - see
+            // TutorialDirector.
+            world.difficulty = .easy
+            let director = TutorialDirector()
+            director.slow = { [weak self] seconds in self?.slowMotion(for: seconds, floor: 0.35) }
+            tutorial = director
+        }
         Progress.openRankedMatch()
         world.setLocalName(Prefs.playerName)
         // You are a player the help is for; how MUCH help is the difficulty's
@@ -858,6 +869,10 @@ final class GameScene: SKScene {
         hud.addChild(shopPanel)
         hud.addChild(quickBuy)
         hud.addChild(hint)
+        if let tutorial {
+            hud.addChild(tutorial.prompt)
+            hud.addChild(tutorial.focusRing)
+        }
         hud.addChild(supplyCompass)
         hud.addChild(killBanner)
         hud.addChild(announcement)
@@ -1322,6 +1337,8 @@ final class GameScene: SKScene {
         // which it just did, when the ammo bar came out.
         hint.position = CGPoint(x: 0, y: matchPanel.position.y - MatchPanelNode.size.height
                                      - 10 - KillBannerNode.height / 2)
+        // The tutorial's prompt in the same strip, a little lower for its size.
+        tutorial?.prompt.position = CGPoint(x: 0, y: matchPanel.position.y - MatchPanelNode.size.height - 50)
 
     }
 
@@ -1343,7 +1360,8 @@ final class GameScene: SKScene {
         frameDelta = min(0.25, currentTime - lastUpdateTime)
         // Slow motion and hit-stop (Nov 2026): the world's clock runs slower
         // for a moment - see timeScale.
-        let scale = timeScale(at: currentTime)
+        // The tutorial's own pace too, whichever is slower (Dec 2026).
+        let scale = min(timeScale(at: currentTime), tutorial?.pace ?? 1)
         accumulator += (currentTime - lastUpdateTime) * scale
         lastUpdateTime = currentTime
 
@@ -1609,6 +1627,9 @@ final class GameScene: SKScene {
         knockedOutNow.removeAll()
         Stage3D.shared.play(events)
         dispatch(events, in: world)
+        tutorial?.update(world: world, events: events, dt: frameDelta, live: matchLive && !matchDone,
+                         bombReady: !throwButton.isHidden)
+        placeTutorialFocus(world: world)
         aimCamera(in: world)
         if Stage3D.shared.isActive {
             sync3D()
@@ -1947,6 +1968,11 @@ final class GameScene: SKScene {
     /// on that attention.
     private func updateHint(with world: World) {
         guard tipsOn else { return }
+        // The tutorial says what to do while it runs.
+        if let tutorial, !tutorial.isFree {
+            hint.hide()
+            return
+        }
         guard let player = world.localPlayer, player.isAlive, !matchDone else {
             wasBlocked = false
             wasAtEnemyChest = false
@@ -3078,6 +3104,46 @@ final class GameScene: SKScene {
     /// - Parameters:
     ///   - floor: how slow it gets at its slowest.
     ///   - lean: how far the camera leans in, as a share of its usual zoom.
+    /// Rings the control the tutorial's lesson is about (Dec 2026) - see
+    /// TutorialDirector.focus. The bomb lesson rings the aim stick until the
+    /// bomb button comes up, then the button; the heal lesson rings the heal
+    /// button, or the bandage on the bar while that is hidden.
+    private func placeTutorialFocus(world: World) {
+        guard let tutorial else { return }
+        let ring = tutorial.focusRing
+        var spot: CGPoint?
+        var size: CGFloat = 40
+        func at(_ node: SKNode, _ radius: CGFloat) {
+            guard !node.isHidden, let parent = node.parent else { return }
+            spot = hud.convert(node.position, from: parent)
+            size = radius
+        }
+        let stick = JoystickNode.baseRadius * moveStick.xScale + 10
+        switch tutorial.focus {
+        case .moveStick?: at(moveStick, stick)
+        case .aimStick?: at(aimStick, stick)
+        case .bomb?:
+            if throwButton.isHidden { at(aimStick, stick) } else { at(throwButton, HealButtonNode.radius + 10) }
+        case .heal?:
+            if !healButton.isHidden {
+                at(healButton, HealButtonNode.radius + 10)
+            } else if let player = world.localPlayer, let slot = ConsumableSystem.bestHeal(for: player),
+                      !hotbar.isHidden {
+                spot = hud.convert(hotbar.slotCentre(slot), from: hotbar)
+                size = 34 * hotbar.xScale
+            }
+        case nil:
+            break
+        }
+        guard let spot, !matchDone, !shopPanel.isOpen, chestPanel.openChest == nil else {
+            ring.isHidden = true
+            return
+        }
+        ring.isHidden = false
+        ring.position = spot
+        ring.fit(size)
+    }
+
     private func slowMotion(for length: TimeInterval,
                             floor: Double = GameScene.slowMoFloor,
                             lean: CGFloat = 0.86) {
