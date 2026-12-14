@@ -69,6 +69,12 @@ final class ItemSlotNode: SKNode {
 
     // The slot's own background in the item's rarity colour, with a matching border.
     private let rarityPlate: SKShapeNode
+    /// In 3D the slot is a little item card like the shop's and the roadmap's
+    /// (Dec 2026: "the background of items in the hotbar to look like the shop
+    /// items and roadmap"): the plate in the rarity's colour with a darker rim,
+    /// faint stripes across its top, and a soft shadow under the picture.
+    private let cardStripes = SKCropNode()
+    private let cardShade = SKShapeNode()
 
     private let badge = SKNode()
     private let count = GameLabel(fontNamed: "AvenirNext-Bold")
@@ -134,6 +140,30 @@ final class ItemSlotNode: SKNode {
         rarityPlate.zPosition = 0.2
         rarityPlate.isHidden = true
         addChild(rarityPlate)
+
+        let window = SKShapeNode(rect: CGRect(x: -side / 2 + 1.5, y: -side / 2 + 1.5,
+                                              width: side - 3, height: side - 3),
+                                 cornerRadius: side * 0.182 - 1.5)
+        window.fillColor = .white
+        cardStripes.maskNode = window
+        let stripes = SKSpriteNode(texture: RoadmapSheetContent.stripes)
+        stripes.size = CGSize(width: side + 24, height: side * 0.8)
+        stripes.anchorPoint = CGPoint(x: 0.5, y: 1)
+        stripes.position = CGPoint(x: 0, y: side / 2)
+        stripes.alpha = 0.4
+        cardStripes.addChild(stripes)
+        cardStripes.zPosition = 0.3
+        cardStripes.isHidden = true
+        addChild(cardStripes)
+
+        cardShade.path = CGPath(ellipseIn: CGRect(x: -side * 0.3, y: -side * 0.065, width: side * 0.6, height: side * 0.13),
+                                transform: nil)
+        cardShade.fillColor = SKColor(white: 0, alpha: 0.18)
+        cardShade.strokeColor = .clear
+        cardShade.position = CGPoint(x: 0, y: -side * 0.31)
+        cardShade.zPosition = 0.6
+        cardShade.isHidden = true
+        addChild(cardShade)
 
         glow.size = CGSize(width: side * 1.05, height: side * 1.05)
         glow.colorBlendFactor = 1
@@ -509,21 +539,37 @@ final class ItemSlotNode: SKNode {
             rarityPlate.isHidden = true
             glow.isHidden = true
             glow.removeAllActions()
+            cardStripes.isHidden = true
+            cardShade.isHidden = true
             return
         }
 
         // The plate in the interface's dark slate for a common item, the glow in
         // the rarity's own colour - a smoked tile with a soft light in it, rather
         // than a light grey tile or a dark smudge. See RenderPalette.interfaceColour.
-        let plate = RenderPalette.interfaceColour(of: stack.type.rarity)
+        let card = Stage3D.shared.isActive
         rarityPlate.isHidden = false
-        rarityPlate.fillColor = plate.withAlphaComponent(0.5)
-        rarityPlate.strokeColor = plate
+        cardStripes.isHidden = !card
+        cardShade.isHidden = !card
+        if card {
+            // The shop's card: the rarity's colour, a darker rim, no glow.
+            let colour = RenderPalette.colour(of: stack.type.rarity)
+            rarityPlate.fillColor = colour
+            rarityPlate.strokeColor = ItemSlotNode.mix(colour, with: .black, by: 0.45)
+            rarityPlate.lineWidth = 2.5
+            glow.isHidden = true
+            glow.removeAction(forKey: "rare")
+        } else {
+            let plate = RenderPalette.interfaceColour(of: stack.type.rarity)
+            rarityPlate.fillColor = plate.withAlphaComponent(0.5)
+            rarityPlate.strokeColor = plate
+            rarityPlate.lineWidth = 3
 
-        glow.isHidden = false
-        glow.color = RenderPalette.colour(of: stack.type.rarity)
-        glow.alpha = 0.95 * RenderPalette.glowStrength(of: stack.type.rarity)
-        breathe(for: stack.type.rarity)
+            glow.isHidden = false
+            glow.color = RenderPalette.colour(of: stack.type.rarity)
+            glow.alpha = 0.95 * RenderPalette.glowStrength(of: stack.type.rarity)
+            breathe(for: stack.type.rarity)
+        }
 
         let texture = ItemArt.texture(for: stack.type)
         // In a 3D match a helmet's eyes glance about now and then - the only
@@ -548,7 +594,9 @@ final class ItemSlotNode: SKNode {
             }
             icon.texture = texture
         }
-        icon.size = ItemArt.size(of: texture, fittingInto: side - side * 0.152)
+        // A little smaller on a card, and lifted off its shadow.
+        icon.size = ItemArt.size(of: texture, fittingInto: card ? side * 0.74 : side - side * 0.152)
+        icon.position = CGPoint(x: 0, y: card ? side * 0.04 : 0)
         icon.isHidden = false
         icon.alpha = awaitingArrival ? 0 : 1.0
 
@@ -565,5 +613,13 @@ final class ItemSlotNode: SKNode {
         // is more than one.
         badge.isHidden = stack.count <= 1
         count.text = "\(stack.count)"
+    }
+
+    private static func mix(_ a: SKColor, with b: SKColor, by t: CGFloat) -> SKColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        a.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        b.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return SKColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: 1)
     }
 }

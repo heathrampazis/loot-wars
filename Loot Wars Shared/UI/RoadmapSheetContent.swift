@@ -378,7 +378,8 @@ final class RoadmapSheetContent: MenuSheetContent {
 
     /// Pale diagonal stripes, white, fading out down the card - the shop
     /// card's texture.
-    private static let stripes: SKTexture = {
+    /// Shared with the hotbar's slots in 3D (Dec 2026).
+    static let stripes: SKTexture = {
         let size = CGSize(width: 152, height: 90)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 2
