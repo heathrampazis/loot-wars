@@ -545,6 +545,7 @@ final class Stage3D {
         guideNode = nil
         guide = nil
         kioskLit = nil
+        kioskBounceAt = -9
         kioskRim = nil
         kioskPointer = nil
         puffs.removeAll()
@@ -4289,7 +4290,11 @@ final class Stage3D {
             if index == kioskLit { k = 1.04 + 0.02 * pulse }
             // A bounce when you buy something: down, up past and settle.
             let since = time - kioskBounceAt
-            if index == kioskLit, since < 0.5 {
+            // Not before it happened: the bounce time outlives a match (the
+            // clock starts again at nought), and a bounce "in the future" blew
+            // the scale up to infinity - the kiosk vanished as you came into
+            // reach (Dec 2026: "kiosks glitch out when getting too close").
+            if index == kioskLit, since >= 0, since < 0.5 {
                 k *= 1 + 0.09 * exp(-since * 7) * sin(since * 26)
             }
             if index == kioskLit { rig.holder.scale = SCNVector3(Float(k), Float(k), Float(k)) }
