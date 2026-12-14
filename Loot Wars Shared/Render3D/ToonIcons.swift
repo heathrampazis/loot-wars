@@ -96,9 +96,9 @@ enum ToonIcons {
             case .medkit:
                 ToonModels.medkitItem(g)
             case .perk(.overdrive):
-                ToonModels.discoItem(ToonModels.discoSilver, ToonModels.IC.grey, Toon.h("#3C4252"), g)
+                ToonModels.discoItem(ToonModels.discoSilver, ToonModels.IC.grey, Toon.h("#3C4252"), g, picture: true)
             case .perk(.ultimate):
-                ToonModels.discoItem(ToonModels.discoMythic, ToonModels.IC.yellow, Toon.h("#3E2C72"), g)
+                ToonModels.discoItem(ToonModels.discoMythic, ToonModels.IC.yellow, Toon.h("#3E2C72"), g, picture: true)
             case .perk(let perk):
                 ToonModels.candy(ToonModels.candyColour(perk), g, tilted: false)
             case .chest:
@@ -117,7 +117,9 @@ enum ToonIcons {
                 ToonModels.addSpikeTeeth(view)
             case .arcade(.mini):
                 // The kiosk you can put in your base (Dec 2026).
-                ToonModels.addKiosk(g.sub(Toon.X(F3(0, 0, 0), F3(0, -18, 0), 1)))
+                let view = g.sub(Toon.X(F3(0, 0, 0), F3(0, -18, 0), 1))
+                ToonModels.addKiosk(view)
+                ToonModels.kioskPictureFlair(view)
             case .arcade:
                 ToonModels.arcade(g.sub(Toon.X(F3(0, 0, 0), F3(0, -18, 0), 1)), scale: 1)
             default:
@@ -165,7 +167,7 @@ enum ToonIcons {
                 continue
             }
             guard let image = snapshot({ root in
-                ToonModels.helmetItem(Toon.col(PlayerArt.colour(of: shown)), root, look: look)
+                ToonModels.helmetItem(Toon.col(PlayerArt.colour(of: shown)), posed(root, for: .item(.helmet(shown))), look: look)
             }) else { return nil }
             let made = SKTexture(image: image)
             made.usesMipmaps = true
@@ -260,7 +262,50 @@ enum ToonIcons {
         // blaster images") - inked at the held gun's weight instead.
         var ink = outlineScale
         if case .item(.blaster) = pickup { ink = Toon.line / gunLine }
-        return snapshot(decal: decal, ink: ink) { root in _ = build(pickup, root) }
+        return snapshot(decal: decal, ink: ink) { root in _ = build(pickup, posed(root, for: pickup)) }
+    }
+
+    /// How an item stands for its picture (Dec 2026). Heath picked "a mix
+    /// between the current and option B" of three card mock-ups: still
+    /// nearly straight on, but turned a little (16 degrees round, 6 tipped
+    /// toward you) so it reads as a 3D thing rather than a flat badge - and
+    /// a blaster raised 16 degrees, muzzle up, instead of lying flat ("the
+    /// positioning of blasters should look better").
+    /// Then: "power ups, medkit/bandage, bombs can go back to how they were
+    /// front facing. disco balls need to be angling center and pointing top
+    /// left" - so those face front again, and a disco ball leans its cap 22
+    /// degrees to the top left, tipped 10 toward you so the cap shows.
+    /// Things that already stand at their own angle (chest, machines,
+    /// traps, tickets) keep it.
+    private static let cardTurn = F3(6, -16, 0)
+    private static let gunRaise: Float = 16
+    private static let discoLean = F3(10, 0, 22)
+    private static let kioskTurn = F3(12, -14, 0)
+
+    private static func posed(_ root: TG, for pickup: Pickup) -> TG {
+        guard case .item(let type) = pickup else { return root }
+        switch type {
+        case .arcade(.mini):
+            // Turned further and tipped so the striped canopy shows.
+            return root.sub(Toon.X(F3(0, 0, 0), kioskTurn, 1))
+        case .chest, .turret, .sticky, .spikes, .arcade,
+             .bomb, .stink, .foam, .bandage, .medkit:
+            return root
+        case .perk(.overdrive), .perk(.ultimate):
+            return root.sub(Toon.X(F3(0, 0, 0), discoLean, 1))
+        case .perk:
+            return root
+        case .blaster:
+            return root.sub(Toon.X(F3(0, 0, 0), cardTurn, 1)).sub(Toon.X(F3(0, 0, 0), F3(0, 0, gunRaise), 1))
+        default:
+            return root.sub(Toon.X(F3(0, 0, 0), cardTurn, 1))
+        }
+    }
+
+    /// Whether this texture is the 3D picture drawn for this pickup - so
+    /// ItemArt can size the 3D pictures on their own terms.
+    static func isPicture(_ texture: SKTexture, of pickup: Pickup) -> Bool {
+        cache[pickup] === texture
     }
 
     /// The outline a blaster icon is drawn with, in model units.
@@ -277,7 +322,15 @@ enum ToonIcons {
             guard let geometry = node.geometry else { return }
             geometry.materials = geometry.materials.map { ToonMaterials.smoothed($0) }
         }
-        if let decal { model.addChildNode(decal) }
+        if let decal {
+            // The can's aluminium sleeve comes with its decal, and wants the
+            // pictures' soft shading too.
+            decal.enumerateHierarchy { node, _ in
+                guard let geometry = node.geometry else { return }
+                geometry.materials = geometry.materials.map { ToonMaterials.smoothed($0) }
+            }
+            model.addChildNode(decal)
+        }
         scene.rootNode.addChildNode(model)
         defer { model.removeFromParentNode() }
 
@@ -308,20 +361,48 @@ enum ToonIcons {
             context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
             let bytes = raw.bindMemory(to: UInt8.self)
             var minX = w, minY = h, maxX = -1, maxY = -1
+            var massX = 0.0, massY = 0.0, mass = 0.0
             for y in 0..<h {
-                for x in 0..<w where bytes[(y * w + x) * 4 + 3] > 8 {
+                for x in 0..<w {
+                    let alpha = bytes[(y * w + x) * 4 + 3]
+                    guard alpha > 8 else { continue }
                     minX = min(minX, x)
                     maxX = max(maxX, x)
                     minY = min(minY, y)
                     maxY = max(maxY, y)
+                    let a = Double(alpha)
+                    massX += Double(x) * a
+                    massY += Double(y) * a
+                    mass += a
                 }
             }
-            guard maxX >= minX, maxY >= minY else { return nil }
-            // A bitmap context's first row in memory is the image's top row, the
-            // same way up as cropping(to:) counts.
-            return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+            guard maxX >= minX, maxY >= minY, mass > 0 else { return nil }
+            // Centred on what the eye takes as the middle (Dec 2026: "everything
+            // needs to be centered well"): most of the way from the middle of
+            // the box to the middle of the drawn weight, so a bomb's fuse or a
+            // blaster's grip no longer pulls the body off centre. The square
+            // grows on the light side to keep that point in the middle.
+            let boxX = Double(minX + maxX) / 2, boxY = Double(minY + maxY) / 2
+            let midX = boxX + (massX / mass - boxX) * ToonIcons.massPull
+            let midY = boxY + (massY / mass - boxY) * ToonIcons.massPull
+            let halfW = max(midX - Double(minX), Double(maxX) - midX) + 2.5
+            let halfH = max(midY - Double(minY), Double(maxY) - midY) + 2.5
+            // A bitmap context's first row in memory is the image's top row.
+            return CGRect(x: midX - halfW, y: midY - halfH, width: halfW * 2, height: halfH * 2)
         }
-        guard let rect = found, let cut = cg.cropping(to: rect.insetBy(dx: -2, dy: -2)) else { return image }
+        guard let rect = found else { return image }
+        let outW = Int(rect.width.rounded(.up)), outH = Int(rect.height.rounded(.up))
+        guard outW > 0, outH > 0,
+              let out = CGContext(data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+        // Drawn with the wanted square at the context's origin. The context
+        // counts up from the bottom, the rows above from the top.
+        out.draw(cg, in: CGRect(x: -rect.minX, y: rect.maxY - CGFloat(h), width: CGFloat(w), height: CGFloat(h)))
+        guard let cut = out.makeImage() else { return image }
         return UIImage(cgImage: cut)
     }
+
+    /// How far a picture is centred toward its drawn weight rather than its
+    /// box: 0 is the box, 1 the weight.
+    private static let massPull: Double = 0.6
 }

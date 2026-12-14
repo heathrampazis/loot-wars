@@ -118,7 +118,10 @@ struct Unlocks: Equatable {
         case .popper:              return has(.confettiPoppers) || Bodies.solid
         case .spikes:              return has(.spikes) || GameConfig.Loot.testingSpikes
         case .sticky:              return false   // off for now (Dec 2026: "remove the sticky traps from spawning")
-        case .fireworks:           return has(.fireworks) || GameConfig.Loot.testingFireworks
+        // Off for now (Dec 2026: "remove fireworks for now, they arent necessary
+        // since there is only 1 wall tier atm") - not in the shop, chests,
+        // supply drops or the roadmap. Was: has(.fireworks) || Loot.testingFireworks.
+        case .fireworks:           return false
         case .helmet(.cosmic):     return has(.cosmicHelmet)
         case .blaster(.six):       return has(.cosmicBlaster)
         case .bandage, .medkit, .bomb, .chest, .helmet, .blaster:

@@ -18,7 +18,7 @@
 //
 //    build your base - open a crate and take its gear - heal - shoot a
 //    target - a crate with bombs in it - blow a hole in an enemy base (its
-//    owners kept well away) - take its flag - break its chest open - a few
+//    owners kept well away) - take its flag - open its chest - a few
 //    tickets from a kiosk that pops up by your base - buy something there -
 //    meet your own chest
 //
@@ -262,7 +262,7 @@ final class TutorialDirector {
             }
             var gone = true
             if let id = raidChest, let chest = world.chests[id] {
-                gone = chest.contents.slots.allSatisfy { stack in stack == nil }
+                gone = chest.looted || chest.contents.slots.allSatisfy { stack in stack == nil }
             }
             if gone, crackedAt == nil { crackedAt = clock }
             if let at = crackedAt, clock - at > 4 { done(.tickets, world: world, me: me) }
@@ -408,7 +408,9 @@ final class TutorialDirector {
         case .raidChest:
             crackedAt = nil
             Stage3D.shared.guide = raidChest.flatMap { world.chests[$0]?.position }
-            prompt.show("Now raid their chest", detail: "Shoot it open and grab what falls out")
+            // Opened, not shot (Dec 2026: "enemy chests shouldnt be shot, they
+            // should be opened and looted like regular items").
+            prompt.show("Now raid their chest", detail: "Walk up to it to open it, then grab the loot")
 
         case .tickets:
             // The kiosk pops up now, by your base where you can see it, with

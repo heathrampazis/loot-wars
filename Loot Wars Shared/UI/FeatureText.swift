@@ -102,6 +102,8 @@ extension Roadmap {
     /// a base has one kiosk, and that is the unlock (Dec 2026: "Just make it 1
     /// kiosk and adjust the roadmap accordingly").
     static var shown: [(level: Int, feature: Feature)] {
-        Stage3D.wanted ? milestones.filter { $0.feature != .fullArcade } : milestones
+        // Fireworks are off for now (Dec 2026) - see Unlocks.allows.
+        let live = milestones.filter { $0.feature != .fireworks }
+        return Stage3D.wanted ? live.filter { $0.feature != .fullArcade } : live
     }
 }

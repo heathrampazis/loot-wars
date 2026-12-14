@@ -974,6 +974,11 @@ enum GameConfig {
         static let claimSpacing: Double = 12
         static let claimSpacingFloor: Double = 10
 
+        /// The least open ground, in tiles, between two claims on either axis
+        /// (Dec 2026: "Bases should have at least 1 block buffer between
+        /// them"). Checked on top of claimSpacing - see MapFactory.leavesGap.
+        static let claimGap = 1
+
         /// How far a claim's centre must stay from the map's edge.
         static let claimMargin = 6
 
@@ -3949,12 +3954,18 @@ enum GameConfig {
         /// vanish without warning.
         static let itemWarningTime: Double = 4
 
-        /// Seconds before an opened crate comes back, in the same spot. Without
-        /// this the map is stripped bare a minute into a match.
+        /// Seconds before an opened crate comes back - somewhere new since Dec
+        /// 2026 (World.freshCrateTile). Without this the map is stripped bare
+        /// a minute into a match.
         /// 3-minute matches (Oct 2026): 45 -> 27.
         /// 2-minute matches (Oct 2026): 27 -> 18.
         /// 18 -> 10 (Nov 2026, 3x faster).
         static let respawnDelay: Double = 10
+
+        /// The least distance, in tiles, between where a crate was opened and
+        /// where it comes back (Dec 2026: "Lootboxes should spawn more
+        /// randomly, it seems they have set positions").
+        static let respawnMoveAway: Double = 8
     }
 
     enum Chest {

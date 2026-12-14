@@ -22,6 +22,19 @@ enum BombSystem {
     private static func launch(_ world: World, commands: [ActorID: [Command]]) {
         for (id, list) in commands {
             for command in list {
+                if case .throwToward(let slot, let offset) = command {
+                    // Turned to face it first - see Command.throwToward.
+                    let heading = offset.normalized()
+                    if heading.length > 0, var actor = world.actors[id], actor.isAlive,
+                       canThrow(actor, from: slot) {
+                        actor.aim = heading
+                        actor.assistThrowAim = nil
+                        if abs(heading.x) > 0.01 { actor.facesLeft = heading.x < 0 }
+                        world.actors[id] = actor
+                        throwBomb(by: id, from: slot, in: world)
+                    }
+                    break
+                }
                 guard case .useItem(let slot) = command else { continue }
                 throwBomb(by: id, from: slot, in: world)
                 break   // one per tick, however many times it was asked

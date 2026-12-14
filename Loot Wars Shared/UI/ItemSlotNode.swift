@@ -594,9 +594,14 @@ final class ItemSlotNode: SKNode {
             }
             icon.texture = texture
         }
-        // A little smaller on a card, and lifted off its shadow.
-        icon.size = ItemArt.size(of: texture, fittingInto: card ? side * 0.74 : side - side * 0.152)
-        icon.position = CGPoint(x: 0, y: card ? side * 0.04 : 0)
+        // A little smaller on a card, and lifted off its shadow - only by the
+        // room it has spare, so a picture as tall as the box (a bandage, a
+        // bomb) sits dead centre rather than crowding the top edge (Dec 2026:
+        // "bandage needs to be more centered").
+        let fit = card ? side * 0.8 : side - side * 0.152
+        icon.size = ItemArt.size(of: texture, fittingInto: fit)
+        let lift = card ? min(side * 0.04, max(0, (fit - icon.size.height) / 2)) : 0
+        icon.position = CGPoint(x: 0, y: lift)
         icon.isHidden = false
         icon.alpha = awaitingArrival ? 0 : 1.0
 

@@ -345,6 +345,7 @@ final class ChestPanelNode: SKNode {
     func update(with world: World) -> Bool {
         guard let id = openChest,
               let chest = world.chests[id],
+              !chest.looted,          // raided while open: shut (Dec 2026)
               let player = world.localPlayer,
               player.isAlive,
               ChestSystem.canReach(chest, from: player) else {

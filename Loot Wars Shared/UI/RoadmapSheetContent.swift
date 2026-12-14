@@ -238,6 +238,18 @@ final class RoadmapSheetContent: MenuSheetContent {
         return pill
     }
 
+    /// The rung a roadmap card is coloured by: the item's own, except where
+    /// Heath has picked another for the roadmap (Dec 2026: "kiosks should be
+    /// purple rarity on the roadmap. Poppers should be green"). The items
+    /// keep their rung everywhere else. Shared with the card's detail page.
+    static func cardRarity(of feature: Feature) -> Rarity {
+        switch feature {
+        case .miniArcade:      return .mythical   // purple
+        case .confettiPoppers: return .epic       // green
+        default:               return feature.item.rarity
+        }
+    }
+
     /// A card in the shop's look: the rarity's colour with a darker rim,
     /// faint stripes, the item's picture over a soft shadow, and its name.
     /// Yours stands on a lip; not yet yours is dark, flat, its picture sunk
@@ -245,7 +257,7 @@ final class RoadmapSheetContent: MenuSheetContent {
     private func makeCard(_ feature: Feature, unlocked: Bool, isNext: Bool) -> SKNode {
         let size = RoadmapSheetContent.cardSize
         let root = SKNode()
-        let rarity = feature.item.rarity
+        let rarity = RoadmapSheetContent.cardRarity(of: feature)
         let colour = RenderPalette.colour(of: rarity)
         let deep = RoadmapSheetContent.mix(colour, with: .black, by: 0.45)
         let dark = SKColor(red: 0.13, green: 0.13, blue: 0.17, alpha: 1)
@@ -302,7 +314,7 @@ final class RoadmapSheetContent: MenuSheetContent {
         root.addChild(shade)
 
         let texture = ItemArt.texture(for: feature.item)
-        let art = SKSpriteNode(texture: texture, size: ItemArt.size(of: texture, fittingInto: 60))
+        let art = SKSpriteNode(texture: texture, size: ItemArt.size(of: texture, fittingInto: 65))
         art.position = CGPoint(x: 0, y: pictureY)
         art.zPosition = 1
         if !unlocked {

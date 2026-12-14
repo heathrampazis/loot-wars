@@ -814,6 +814,7 @@ final class Stage3D {
         syncTags(world, scene: sk, dt: dt); lap("tags")
         syncAtmosphere(world)
         syncGuide()
+        syncRaidMark()
         syncDamage(scene: sk)
         syncStage(dt); lap("overlay")
         runMotion(dt); lap("effects")
@@ -2674,7 +2675,10 @@ final class Stage3D {
             visited.insert(chest.id)
         }
         for (id, lid) in chestLids {
-            let wanted: Double = id == openChest || visited.contains(id) ? 1 : 0
+            // A raided chest stands open and empty until its base is sealed
+            // again (Dec 2026) - see Chest.looted.
+            let looted = world.chests[id]?.looted == true
+            let wanted: Double = id == openChest || visited.contains(id) || looted ? 1 : 0
             guard wanted != 0 || lid.open > 0.001 else { continue }
             // Opening springs; closing settles.
             let rate = wanted > lid.open ? 11.0 : 9.0
@@ -2683,7 +2687,7 @@ final class Stage3D {
             let angle = 1.85 * Stage3D.backOut(min(1, lid.open))
             lid.hinge.eulerAngles = SCNVector3(Float(-angle), 0, 0)
 
-            if lid.open > 0.6, time - lid.glintAt >= 0.12, let holder = chests[id] {
+            if lid.open > 0.6, !looted, time - lid.glintAt >= 0.12, let holder = chests[id] {
                 lid.glintAt = time
                 let x = Float.random(in: -0.3...0.3), z = Float.random(in: -0.18...0.18)
                 let glint = sparkle(Bool.random() ? Toon.col(RenderPalette.treasure) : Toon.h("#FFC463"),
@@ -4162,6 +4166,112 @@ final class Stage3D {
         flagLights[team.raw] = made
         return made
     }
+
+    // MARK: The raid marker (Dec 2026)
+
+    /// The enemy wall square a bomb in your bag could open from where you
+    /// stand, and where that is - set by GameScene each frame, nil for none.
+    /// Heath: "when a player has a bomb in their inventory, when going near a
+    /// base, an indicator to tap to raid the base without having to press the
+    /// bomb button should appear ... it should look beautiful on the map and
+    /// make sense". A soft purple target turning on the wall top, and a dotted
+    /// throw arc flowing from your hand to it - the path the bomb will take.
+    /// The "TAP TO RAID" tag over it is GameScene's (RaidTagNode).
+    var raidMark: (tile: GridPoint, from: Vec2)?
+    private var raidNode: SCNNode?
+    private var raidTarget: SCNNode?
+    private var raidSpin: SCNNode?
+    private var raidDots: [SCNNode] = []
+    private var raidAt: F3?
+
+    private static let raidDotCount = 11
+
+    private func syncRaidMark() {
+        guard let mark = raidMark else {
+            if let node = raidNode { vanish(node) }
+            raidNode = nil
+            raidTarget = nil
+            raidSpin = nil
+            raidDots = []
+            raidAt = nil
+            return
+        }
+        let wallTop = F3(Float(mark.tile.center.x), 0.95, -Float(mark.tile.center.y))
+        if raidNode == nil {
+            let holder = SCNNode()
+            let target = SCNNode()
+            let spin = SCNNode()
+            spin.addChildNode(Stage3D.lightPool(Stage3D.raidRingMaterial, size: 1.45))
+            target.addChildNode(spin)
+            holder.addChildNode(target)
+            for _ in 0..<Stage3D.raidDotCount {
+                let dot = SCNNode(geometry: SCNSphere(radius: 1))
+                dot.geometry?.firstMaterial = Stage3D.raidDotMaterial
+                dot.castsShadow = false
+                dot.renderingOrder = 32
+                holder.addChildNode(dot)
+                raidDots.append(dot)
+            }
+            content.addChildNode(holder)
+            raidNode = holder
+            raidTarget = target
+            raidSpin = spin
+            appear(target)
+        }
+        // Glides from square to square rather than jumping, as you walk along
+        // a wall and the nearest square changes.
+        var at = raidAt ?? wallTop
+        let ease = Float(min(1, lastDt * 14))
+        at = F3(at.x + (wallTop.x - at.x) * ease, wallTop.y, at.z + (wallTop.z - at.z) * ease)
+        raidAt = at
+        raidTarget?.position = SCNVector3(at.x, at.y, at.z)
+        raidSpin?.eulerAngles = SCNVector3(0, Float(time * 0.9), 0)
+        let breathe = Float(1 + 0.07 * sin(time * 4))
+        raidSpin?.scale = SCNVector3(breathe, 1, breathe)
+
+        // The arc: from the hand up and over to the target, its dots flowing
+        // toward the wall, smallest at either end.
+        let hand = F3(Float(mark.from.x), 0.7, -Float(mark.from.y))
+        let span = simd_length(F3(at.x - hand.x, 0, at.z - hand.z))
+        let peak = 0.55 + 0.16 * span
+        let flow = Float((time * 0.8).truncatingRemainder(dividingBy: 1))
+        for (i, dot) in raidDots.enumerated() {
+            let t = (Float(i) + flow) / Float(Stage3D.raidDotCount)
+            let p = hand + (at - hand) * t
+            let lift = peak * 4 * t * (1 - t)
+            dot.position = SCNVector3(p.x, p.y + lift, p.z)
+            let r = 0.065 * Float(sqrt(max(0, sin(Double(t) * .pi))))
+            dot.scale = SCNVector3(r, r, r)
+        }
+    }
+
+    private static let raidRingMaterial: SCNMaterial = wispMaterial("raid-ring") { g in
+        // A target: a soft purple ring, a fainter one inside, and four ticks.
+        g.setStrokeColor(UIColor(red: 0.66, green: 0.52, blue: 1, alpha: 0.95).cgColor)
+        g.setLineWidth(8)
+        g.strokeEllipse(in: CGRect(x: 14, y: 14, width: 100, height: 100))
+        g.setStrokeColor(UIColor(red: 0.8, green: 0.72, blue: 1, alpha: 0.55).cgColor)
+        g.setLineWidth(4)
+        g.strokeEllipse(in: CGRect(x: 36, y: 36, width: 56, height: 56))
+        g.setStrokeColor(UIColor(red: 0.66, green: 0.52, blue: 1, alpha: 0.95).cgColor)
+        g.setLineWidth(7)
+        g.setLineCap(.round)
+        for (a, b) in [(CGPoint(x: 64, y: 4), CGPoint(x: 64, y: 22)), (CGPoint(x: 64, y: 106), CGPoint(x: 64, y: 124)),
+                       (CGPoint(x: 4, y: 64), CGPoint(x: 22, y: 64)), (CGPoint(x: 106, y: 64), CGPoint(x: 124, y: 64))] {
+            g.move(to: a)
+            g.addLine(to: b)
+        }
+        g.strokePath()
+    }
+
+    private static let raidDotMaterial: SCNMaterial = {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = UIColor(red: 0.82, green: 0.74, blue: 1, alpha: 1)
+        m.writesToDepthBuffer = false
+        m.readsFromDepthBuffer = false
+        return m
+    }()
 
     // MARK: The tutorial's pointer (Dec 2026)
 
@@ -6335,8 +6445,10 @@ final class Stage3D {
                     stolen(rig, by: taker)
                 }
             case .chestCracked(let at, _):
-                smash(at, colours: [RaidArt.chestBody, RaidArt.chestLid, RaidArt.dark],
-                      height: 0.35, tickets: 0, gold: true)
+                // Opened, not broken (Dec 2026): a burst of gold out of the top
+                // as the lid flies up - the chest itself stays.
+                smash(at, colours: [Toon.col(RenderPalette.treasure), Toon.h("#FFC463")],
+                      height: 0.5, tickets: 0, gold: true)
             default:
                 break
             }

@@ -62,6 +62,14 @@ struct Chest {
     /// GameConfig.Chest.restockInterval.
     var restockTimer: Double = 0
 
+    /// Opened by a raider and emptied (Dec 2026). Heath: "enemy chests
+    /// shouldnt be shot, they should be opened and looted like regular items.
+    /// They just need to be replenished when the base rebuilds." A looted chest
+    /// stands open and empty - it is not destroyed, and it does not restock on
+    /// its own clock - until its owner seals the base again, which refills it
+    /// (World.furnish). See ChestSystem.openRaided.
+    var looted = false
+
     var position: Vec2 { tile.center }
 
     /// Solid, and exactly the size the renderer draws.

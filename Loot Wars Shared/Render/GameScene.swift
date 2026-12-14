@@ -191,6 +191,12 @@ final class GameScene: SKScene {
     /// The base upgrade tag beside you - see BaseUpgradeNode.
     private let baseUpgrade = BaseUpgradeNode()
 
+    /// "TAP TO RAID" over the enemy wall square a bomb in your bag would open
+    /// from where you stand (Dec 2026) - see updateRaidMark.
+    private let raidTag = RaidTagNode()
+    private var raidWall: GridPoint?
+    private var raidTappedAt: TimeInterval = -10
+
     /// Teaches the one gesture nothing on screen suggests: hold a slot to drop it.
     private let hint = HintNode()
 
@@ -860,6 +866,7 @@ final class GameScene: SKScene {
         // Waiting for GO - see goLive.
         for control in matchControls { control.alpha = 0 }
         hud.addChild(moveStick)
+        hud.addChild(raidTag)
         hud.addChild(aimStick)
         hud.addChild(openButton)
         openButton.isHidden = true
@@ -1621,6 +1628,7 @@ final class GameScene: SKScene {
 
         updateRightControl(with: world)
         updateQuickButton(with: world)
+        updateRaidMark(with: world)
         updateNotices(with: world)
         updateBaseCompass()
         updatePlacementGhost(with: world)
@@ -2039,18 +2047,20 @@ final class GameScene: SKScene {
             return
         }
 
-        // Within reach of somebody else's chest, on the rising edge of getting
-        // there. Reach rather than line of sight, because being close enough to
-        // touch one is the moment somebody looks for the button that is not there.
-        let atEnemyChest = world.reachableChest(for: player)
-            .map { $0.owner != player.team } ?? false
+        // Near somebody else's unopened chest, on the rising edge of getting
+        // there. A chest is opened like a crate now (Dec 2026: "enemy chests
+        // shouldnt be shot") - it opens as you reach it - so the moment to say
+        // so is a few tiles out, not at arm's length when it has already opened.
+        let atEnemyChest = world.chests.values.contains {
+            $0.owner != player.team && !$0.looted && ($0.position - player.position).length < 4
+        }
 
         let arrivedAtChest = atEnemyChest && !wasAtEnemyChest
         wasAtEnemyChest = atEnemyChest
 
         if arrivedAtChest, raidHintsLeft > 0 {
             raidHintsLeft -= 1
-            hint.show("SHOOT THE CHEST TO BREAK IT OPEN", seconds: 2.2)
+            hint.show("WALK UP TO THEIR CHEST TO LOOT IT", seconds: 2.2)
             return
         }
 
@@ -3721,6 +3731,93 @@ final class GameScene: SKScene {
         return best
     }
 
+    // MARK: - The raid marker (Dec 2026)
+    //
+    // Heath: "when a player has a bomb in their inventory, when going near a
+    // base, an indicator to tap to raid the base without having to press the
+    // bomb button should appear to help players who dont know how to play
+    // raid. it should look beautiful on the map and make sense." In 3D: a
+    // purple target on the wall square and a dotted throw arc to it
+    // (Stage3D.raidMark), with "TAP TO RAID" hanging over it (RaidTagNode).
+    // A tap on either throws the bomb there (Command.throwToward).
+
+    private func updateRaidMark(with world: World) {
+        var wall: GridPoint?
+        if Stage3D.shared.isActive, !matchDone, chestPanel.openChest == nil, !shopPanel.isOpen,
+           CACurrentMediaTime() - raidTappedAt > 0.9,
+           let player = world.localPlayer {
+            wall = GameScene.raidWall(for: player, in: world)
+        }
+        raidWall = wall
+        guard let wall, let player = world.localPlayer,
+              let view = Stage3D.shared.viewPoint(of: wall.center, height: 2.1) else {
+            if Stage3D.shared.isActive { Stage3D.shared.raidMark = nil }
+            raidTag.hide()
+            return
+        }
+        Stage3D.shared.raidMark = (wall, player.position)
+        raidTag.position = hud.convert(convertPoint(fromView: view), from: self)
+        raidTag.show()
+    }
+
+    private func fireRaid() {
+        guard let wall = raidWall, let player = world.localPlayer, player.isAlive,
+              let slot = BombSystem.loadedSlot(of: player),
+              BombSystem.canThrow(player, from: slot) else { return }
+        queuedCommands.append(.throwToward(slot: slot, wall.center - player.position))
+        raidTappedAt = CACurrentMediaTime()
+        raidWall = nil
+        Stage3D.shared.raidMark = nil
+        raidTag.hide()
+    }
+
+    /// The enemy wall square a bomb in your bag would open from here - in
+    /// throwing range, the first solid thing on the way, and the wall of a
+    /// base that can be raided and is not already open. The nearest of them;
+    /// nil if none, or no bomb, or bombs are not allowed yet.
+    private static func raidWall(for player: Actor, in world: World) -> GridPoint? {
+        guard player.isAlive, world.bombsAllowed,
+              let slot = BombSystem.loadedSlot(of: player),
+              BombSystem.canThrow(player, from: slot) else { return nil }
+        let reach = GameConfig.Bomb.throwRange - 0.4
+        let here = GridPoint(containing: player.position)
+        let r = Int(reach.rounded(.up))
+        var best: GridPoint?
+        var shortest = Double.greatestFiniteMagnitude
+        for dr in -r...r {
+            for dc in -r...r {
+                let tile = GridPoint(col: here.col + dc, row: here.row + dr)
+                guard world.map.contains(tile),
+                      let owner = world.map[tile].blockOwner, owner != player.team,
+                      world.raidable(owner), !world.baseIsBreached(owner) else { continue }
+                let distance = (tile.center - player.position).length
+                guard distance <= reach, distance < shortest,
+                      firstSolid(from: player.position, to: tile, isWallOf: owner, in: world) else { continue }
+                shortest = distance
+                best = tile
+            }
+        }
+        return best
+    }
+
+    /// Whether a bomb thrown from here at that square would meet that team's
+    /// wall first - not a tree, a crate or somebody else's wall on the way.
+    private static func firstSolid(from start: Vec2, to tile: GridPoint, isWallOf owner: TeamID,
+                                   in world: World) -> Bool {
+        let towards = tile.center - start
+        let heading = towards.normalized()
+        guard heading.length > 0 else { return false }
+        var travelled = GameConfig.Bomb.launchOffset
+        while travelled <= towards.length + 0.5 {
+            let at = GridPoint(containing: start + heading * travelled)
+            guard world.map.contains(at) else { return false }
+            if let wallOwner = world.map[at].blockOwner { return wallOwner == owner }
+            if world.map.isOccupied(at) || world.treeTiles.contains(at) { return false }
+            travelled += 0.2
+        }
+        return false
+    }
+
     /// Whether your aim is within about twenty degrees of them.
     private static func aiming(_ player: Actor, at foe: Actor) -> Bool {
         let heading = player.aim.normalized()
@@ -4030,6 +4127,14 @@ extension GameScene {
                     queuedCommands.append(.useItem(slot: slot))
                     hotbar.acknowledge(slot)
                 }
+                continue
+            }
+
+            // The raid tag: a tap on it throws the bomb at the wall it hangs
+            // over (Dec 2026) - before the sticks, which it may sit above.
+            if raidTag.showing,
+               raidTag.calculateAccumulatedFrame().insetBy(dx: -12, dy: -12).contains(touch.location(in: hud)) {
+                fireRaid()
                 continue
             }
 
@@ -5032,6 +5137,14 @@ extension GameScene {
         // tap the chest over the player"): you stand in front of it, so your
         // figure covers part of it on screen, and that part has to open it too.
         if Stage3D.shared.isActive {
+            // The wall the raid marker is on, or the tag over it - see
+            // updateRaidMark.
+            if let wall = raidWall,
+               Stage3D.shared.covers(Box(tile: wall).expanded(by: 0.3), height: 2.6,
+                                     touched: GridGeometry.position(for: pointInWorld), slop: 30) {
+                fireRaid()
+                return
+            }
             switch touchable(at: pointInWorld) {
             case .chest(let id):
                 openOwnChest(id)

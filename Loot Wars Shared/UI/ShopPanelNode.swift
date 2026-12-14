@@ -901,7 +901,11 @@ final class ShopPanelNode: SKNode {
         // items you cant afford quickly at glance").
         let dark = SKColor(red: 0.13, green: 0.13, blue: 0.17, alpha: 1)
         dress.face.fillColor = live ? colour : mix(colour, with: dark, by: 0.82)
-        dress.face.strokeColor = live ? deep : colour
+        // The rim dark too when you can't buy it (Dec 2026: "its the border
+        // outline on these shop cards that needs to be darker when not
+        // affordable") - it was the rarity's full colour, the brightest
+        // thing on a dark card.
+        dress.face.strokeColor = live ? deep : mix(colour, with: .black, by: 0.6)
         dress.face.lineWidth = live ? 2.5 : 3
         dress.stripes.isHidden = !live
         dress.lip.fillColor = mix(colour, with: .black, by: 0.55)
@@ -1595,7 +1599,7 @@ final class ShopPanelNode: SKNode {
                 card.name.attributedText = ShopPanelNode.label(ShopPanelNode.title(of: item.type))
                 card.name.setScale(min(1, (ShopPanelNode.cardSize.width - 14) / max(1, card.name.frame.width)))
                 card.name.position = CGPoint(x: 0, y: ShopPanelNode.nameY + lift)
-                card.icon.size = ItemArt.size(of: texture, fittingInto: 64)
+                card.icon.size = ItemArt.size(of: texture, fittingInto: 70)
                 card.icon.position = CGPoint(x: 0, y: ShopPanelNode.pictureY + lift)
                 card.price.fontSize = 16
                 let tokenTexture = ItemArt.texture(for: Pickup.token(1))

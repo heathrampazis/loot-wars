@@ -304,8 +304,9 @@ enum HowToPlayScenes {
 
     // MARK: - Raid
 
-    /// A bomb into an enemy wall, the hole it leaves, and their chest shot open
-    /// from inside with the loot spilling out of it.
+    /// A bomb into an enemy wall, the hole it leaves, and their chest opened
+    /// from inside with the loot spilling out of it - walked up to and opened
+    /// like a crate, not shot (Dec 2026).
     private static func raid(_ stage: HowToPlayStage) {
         let theirs = BaseClaim(team: red, centredOn: GridPoint(col: 28, row: 20), size: 9)
         stage.build(claims: [faraway(blue), theirs], local: blue)
@@ -320,7 +321,6 @@ enum HowToPlayScenes {
         }
 
         let chest = stage.world.spawnChest(at: GridPoint(col: 29, row: 20), owner: red)
-        stage.world.chests[chest]?.health = 120
         for item in [ItemType.helmet(.legendary), .medkit, .bomb] {
             _ = stage.world.chests[chest]?.contents.add(item)
         }
@@ -340,8 +340,9 @@ enum HowToPlayScenes {
             s.send(hero, .useItem(slot: 0))
         }
         stage.at(1.8) { $0.walk(hero, to: Vec2(x: 25.7, y: 20.5)) }
-        stage.at(3.3) { $0.shoot(hero, at: Vec2(x: 29.5, y: 20.5)) }
-        stage.at(4.7) { $0.walk(hero, to: Vec2(x: 29.5, y: 20.5)) }
+        stage.at(3.1) { $0.walk(hero, to: Vec2(x: 28.55, y: 20.5)) }
+        stage.at(4.0) { $0.send(hero, .openLootbox) }
+        stage.at(4.6) { $0.walk(hero, to: Vec2(x: 29.5, y: 21.4)) }
         stage.at(5.5) { $0.walk(hero, to: Vec2(x: 28.0, y: 20.8)) }
         stage.loop(after: 6.8)
     }

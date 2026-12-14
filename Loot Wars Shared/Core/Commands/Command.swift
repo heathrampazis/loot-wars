@@ -28,6 +28,11 @@ enum Command {
     /// Use whatever is in this hotbar slot - apply it, or throw it. Which of those
     /// happens depends on the item, so input never has to know the difference.
     case useItem(slot: Int)
+    /// Turn toward this offset from where you stand and throw what is in this
+    /// slot (Dec 2026): the raid marker's tap - "an indicator to tap to raid
+    /// the base without having to press the bomb button". Aims first, so the
+    /// throw goes at the wall the marker is on and not along the last aim.
+    case throwToward(slot: Int, Vec2)
 
     /// Put a carried chest down on this tile.
     ///

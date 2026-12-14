@@ -408,7 +408,8 @@ final class World {
     }
     private(set) var groundItems: [GroundItemID: GroundItem] = [:]
 
-    /// An opened crate, waiting to come back in the same spot.
+    /// An opened crate, waiting to come back - somewhere new (Dec 2026), see
+    /// freshCrateTile. `tile` is where it was opened.
     private struct PendingLootbox {
         let tile: GridPoint
         // No rarity carried: an ordinary crate always comes back ordinary.
@@ -966,10 +967,12 @@ final class World {
                 continue
             }
 
-            // Crates are solid, so one appearing under somebody would shove them
-            // out of the way. Wait for them to move on instead.
+            // Somewhere new on the map (Dec 2026), or where it was if nowhere
+            // fits. Crates are solid, so one appearing under somebody would
+            // shove them out of the way: the new spot is never under anybody,
+            // and the old one waits for them to move on.
             let crate = Lootbox(id: LootboxID(nextLootboxID),
-                                tile: pending.tile,
+                                tile: freshCrateTile(leaving: pending.tile) ?? pending.tile,
                                 rare: false)
             if actors.values.contains(where: { $0.isAlive && $0.hitbox.intersects(crate.hitbox) }) {
                 pending.timer = 1
@@ -987,6 +990,45 @@ final class World {
         }
 
         pendingLootboxes = stillWaiting
+    }
+
+    /// Somewhere new for an opened crate to come back (Dec 2026). Heath:
+    /// "Lootboxes should spawn more randomly, it seems they have set
+    /// positions" - they came back on the very tile they were opened on.
+    /// The rules the map scatters them by (MapFactory.scatterLootboxes): open
+    /// floor outside every claim, clear of trees and of everything solid, not
+    /// pressed against a machine, spread from the other crates and the rare
+    /// crate spots - plus not under anybody, and well away from where it was.
+    /// Drawn on the world's own generator, so a seed still replays. nil if
+    /// nowhere fits.
+    private func freshCrateTile(leaving old: GridPoint) -> GridPoint? {
+        let spacing = GameConfig.Loot.lootboxSpacing
+        let size = Bodies.solid ? Bodies.lootboxSize : GameConfig.Loot.lootboxSize
+        var candidates: [GridPoint] = []
+
+        for row in 1..<(map.height - 1) {
+            for col in 1..<(map.width - 1) {
+                let tile = GridPoint(col: col, row: row)
+                guard map[tile] == .floor, !treeTiles.contains(tile), !structureOccupies(tile) else { continue }
+                if claims.values.contains(where: { $0.contains(tile) }) { continue }
+
+                let centre = tile.center
+                if (centre - old.center).length < GameConfig.Loot.respawnMoveAway { continue }
+                if lootboxes.values.contains(where: { ($0.position - centre).length < spacing }) { continue }
+                if rareSites.contains(where: { ($0.center - centre).length < spacing }) { continue }
+
+                let boxed = Box(tile: tile)
+                if arcades.values.contains(where: { $0.hitbox.expanded(by: 1).intersects(boxed) }) { continue }
+
+                let footprint = Box(centre: centre, size: size)
+                if actors.values.contains(where: { $0.isAlive && $0.hitbox.intersects(footprint) }) { continue }
+
+                candidates.append(tile)
+            }
+        }
+
+        guard !candidates.isEmpty else { return nil }
+        return candidates[Int.random(in: 0..<candidates.count, using: &rng)]
     }
 
     // MARK: - Structures
@@ -1447,12 +1489,31 @@ final class World {
         return closest
     }
 
+    /// Somebody else's chest in reach that is still worth opening - not yet
+    /// looted (Dec 2026). Opened like a crate: see ChestSystem.openRaided.
+    func reachableRaidChest(for actor: Actor) -> Chest? {
+        var closest: Chest?
+        var shortest = Double.greatestFiniteMagnitude
+        for id in chests.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let chest = chests[id], chest.owner != actor.team, !chest.looted,
+                  ChestSystem.canReach(chest, from: actor) else { continue }
+            let distance = (chest.position - actor.position).length
+            guard distance < shortest else { continue }
+            shortest = distance
+            closest = chest
+        }
+        return closest
+    }
+
     func reachableChest(for actor: Actor) -> Chest? {
         var closest: Chest?
         var shortest = Double.greatestFiniteMagnitude
 
         for chest in chests.values {
-            guard ChestSystem.canReach(chest, from: actor) else { continue }
+            // A chest a raider has opened is shut to its owner too until the
+            // base is sealed again (Dec 2026: "Chests need to not be
+            // interactable when being raided").
+            guard !chest.looted, ChestSystem.canReach(chest, from: actor) else { continue }
 
             let distance = (chest.position - actor.position).length
             guard distance < shortest else { continue }
@@ -1696,6 +1757,16 @@ final class World {
         let centre = claims[team]?.centreTile.center ?? .zero
         let ownedByABot = actors.values.contains { $0.team == team && $0.ai != nil }
         var placed = 0
+
+        // Looted chests are filled again (Dec 2026: "they just need to be
+        // replienished when the base rebuilds"): a raid opens and empties a
+        // chest rather than destroying it, and sealing the wall is what puts
+        // the loot back - a bot's chest restocked as a fresh one is, yours
+        // simply ready for you to fill.
+        for id in chests.keys.sorted(by: { $0.raw < $1.raw }) where chests[id]?.owner == team && chests[id]?.looted == true {
+            chests[id]?.looted = false
+            if ownedByABot { ChestSystem.stock(id, in: self) }
+        }
 
         // Topped UP rather than counted out, because this runs on every reseal now.
         // A base that lost one chest of two to a raid gets one back, not two.
@@ -2250,6 +2321,44 @@ final class World {
     ///
     /// Without it, two things dropped at once land on precisely the same point and
     /// only the top one is visible; the second looks like it was never dropped.
+    /// Where a raided chest's loot lands (Dec 2026: "items are not reachable
+    /// for the player to pick up when opening an enemies chest"). The chest
+    /// stays standing now, so loot scattered round it could fall behind it or
+    /// into a gap against the wall. Clear ground with room for a body, a step
+    /// out from the chest and on the opener's side first, widening if that
+    /// side is crowded; at the opener's feet if nowhere fits.
+    func reachableSpillSpot(from chest: Vec2, toward opener: Vec2) -> Vec2 {
+        let away = opener - chest
+        let facing = away.length > 0.01 ? away.angle : 0
+        let half = 0.32
+        func roomy(_ p: Vec2) -> Bool {
+            guard isClearForDrop(p) else { return false }
+            for dx in [-half, half] {
+                for dy in [-half, half] where !isClearForDrop(p + Vec2(x: dx, y: dy)) { return false }
+            }
+            return true
+        }
+        var best: Vec2?
+        var bestGap = -1.0
+        for spread in [0.9, 1.7, Double.pi] {
+            for _ in 0..<GameConfig.Drops.scatterAttempts {
+                let angle = facing + Double.random(in: -spread...spread, using: &rng)
+                let distance = Double.random(in: 0.85...1.45, using: &rng)
+                let spot = chest + Vec2.fromAngle(angle) * distance
+                guard roomy(spot) else { continue }
+                var gap = Double.greatestFiniteMagnitude
+                for item in groundItems.values { gap = min(gap, (item.position - spot).length) }
+                if gap >= World.dropSpacing { return spot }
+                if gap > bestGap {
+                    bestGap = gap
+                    best = spot
+                }
+            }
+            if let best { return best }
+        }
+        return opener
+    }
+
     func scatteredSpot(near position: Vec2) -> Vec2 {
         // Bounds hoisted out rather than written inline: a range operator wrapped
         // onto a new line parses as the PREFIX form (...x) instead of the infix
@@ -2545,7 +2654,7 @@ final class World {
                     if abs(input.x) > 0.01 {
                         actor.facesLeft = input.x < 0
                     }
-                case .placeBlock, .removeBlock, .shoot, .openLootbox, .useItem,
+                case .placeBlock, .removeBlock, .shoot, .openLootbox, .useItem, .throwToward,
                      .placeChest, .placeArcade, .placeTurret, .storeItem, .takeItem,
                      .dropItem, .buyItem, .sellItem, .upgradeBase, .placeSpikes, .placeSticky, .moveDefense:
                     break   // other systems' business, not movement's

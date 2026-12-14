@@ -49,7 +49,7 @@ final class FeatureDetailContent: MenuSheetContent {
 
         // The rarity glow, as on the roadmap card and in the hotbar - in its
         // colour whether unlocked or not (Dec 2026), softer until it is.
-        let rarity = feature.item.rarity
+        let rarity = RoadmapSheetContent.cardRarity(of: feature)
         let glow = SKSpriteNode(texture: GlowArt.pool)
         glow.size = CGSize(width: artSide * 0.95, height: artSide * 0.95)
         glow.colorBlendFactor = 1

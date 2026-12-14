@@ -80,8 +80,37 @@ enum ItemArt {
         for (pickup, boost) in artBoost where cache[pickup] === texture {
             return boost
         }
+        for (pickup, boost) in pictureBoost where ToonIcons.isPicture(texture, of: pickup) {
+            return boost
+        }
         return 1
     }
+
+    /// The 3D pictures are cropped to the model, so they need no padding made
+    /// up - but the disco ball is the best thing in the game and should look
+    /// it (Dec 2026: "disco balls need to ... look more grand / bigger";
+    /// then "they looks smaller than the candy power ups"). The ball is about
+    /// 84% of its picture, sparkles round it, so 1.25 draws the ball a touch
+    /// bigger than a power-up's, with the picture still inside the card.
+    /// The kiosk, popper and turret pictures are spindly or spread out - a
+    /// canopy and flying tickets, a leaning bottle and its string, a barrel -
+    /// so fitted to the box they read smaller than the solid things beside
+    /// them (Dec 2026: "kiosk, poppers and turrets should look bigger /
+    /// proportionate to other items on the item card").
+    private static let pictureBoost: [Pickup: CGFloat] = [
+        .item(.perk(.overdrive)): 1.25,
+        .item(.perk(.ultimate)): 1.25,
+        .item(.arcade(.mini)): 1.22,
+        .item(.popper): 1.18,
+        .item(.turret): 1.18,
+        // The bomb's fuse makes its picture taller than its ball, so fitted
+        // to the box the ball came out smaller than a power-up's (Dec 2026:
+        // "bomb item cards need to be increased in size to match power up
+        // sizing"); the cans are tall and narrow for the same reason.
+        .item(.bomb): 1.22,
+        .item(.stink): 1.1,
+        .item(.foam): 1.1
+    ]
 
     /// What to call it on screen.
     ///
