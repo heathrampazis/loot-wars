@@ -55,7 +55,7 @@ final class HowToPlayContent: MenuSheetContent {
                  body: "Arcades pay out tokens. Collect them and spend them in the shop.",
                  scene: .earn),
             Page(title: "Raid other bases",
-                 body: "Bomb a hole in an enemy wall and stand at their flag for a second to take it. Stand at yours to stop a steal.",
+                 body: "Bomb a hole in an enemy wall, stand at their flag to take it, then walk up to their chest to loot it. It fills again when they rebuild.",
                  scene: .raid),
             Page(title: "Turrets and supply drops",
                  body: "Take out turrets before you raid. Golden supply drops land late with the best gear.",

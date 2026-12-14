@@ -489,14 +489,110 @@ enum ToonModels {
     /// The sign on a can's label, laid on as a picture: the foam's derpy
     /// question mark (Heath's pick, the second) or the stink's smoke skull
     /// (the first), in white.
+    /// Comes with the can's brushed-aluminium sleeve (canMetal), so the four
+    /// places a can is drawn - ground, hand, card picture - all get both.
     static func canDecal(_ material: SCNMaterial) -> SCNNode {
+        let holder = SCNNode()
         let plane = SCNPlane(width: 0.21, height: 0.21)
         plane.materials = [material]
         let node = SCNNode(geometry: plane)
         node.position = SCNVector3(0.135, 0.33, 0.258)
         node.eulerAngles = SCNVector3(0, 0, -25 * Float.pi / 180)
         node.castsShadow = false
-        return node
+        holder.addChildNode(node)
+        holder.addChildNode(canMetal())
+        return holder
+    }
+
+    /// The can's bare metal as real brushed aluminium (Dec 2026: "should look
+    /// like actual alluminum not just a picture, it should be more a texture
+    /// ... not be shiny, it should be soft"; then "needs to be improved more,
+    /// it should be detailed"): two open sleeves, above and below the label,
+    /// wearing aluminiumPicture on a toon material lit like everything else.
+    /// Stood and tilted as canItem stands its can.
+    static func canMetal() -> SCNNode {
+        let can = SCNNode()
+        can.position = SCNVector3(0, 0.04, 0)
+        can.eulerAngles = SCNVector3(0, 0, -25 * Float.pi / 180)
+        for (y0, y1) in [(Float(0.09), Float(0.198)), (Float(0.442), Float(0.562))] {
+            let band = SCNNode(geometry: sleeve(radius: 0.2468, from: y0, to: y1))
+            band.geometry?.materials = [aluminium]
+            band.castsShadow = false
+            can.addChildNode(band)
+        }
+        return can
+    }
+
+    static let aluminium: SCNMaterial = ToonMaterials.pictured("aluminium") { aluminiumPicture() }
+
+    /// An open cylinder round the y axis, its picture wrapped twice round.
+    /// v runs down the picture by the band's height on a 0.6-tall can, so
+    /// the two bands read as one sheet of metal behind the label.
+    private static func sleeve(radius r: Float, from y0: Float, to y1: Float) -> SCNGeometry {
+        let seg = 48
+        var points: [SCNVector3] = [], normals: [SCNVector3] = [], uvs: [CGPoint] = []
+        var index: [UInt16] = []
+        for i in 0...seg {
+            let a = Float(i) / Float(seg) * 2 * Float.pi
+            let d = SCNVector3(cos(a), 0, sin(a))
+            for y in [y0, y1] {
+                points.append(SCNVector3(d.x * r, y, d.z * r))
+                normals.append(d)
+                uvs.append(CGPoint(x: Double(i) / Double(seg) * 2, y: Double(1 - y / 0.6)))
+            }
+        }
+        for i in 0..<seg {
+            let k = UInt16(i * 2)
+            index += [k, k + 1, k + 2, k + 1, k + 3, k + 2]
+        }
+        return SCNGeometry(sources: [SCNGeometrySource(vertices: points),
+                                     SCNGeometrySource(normals: normals),
+                                     SCNGeometrySource(textureCoordinates: uvs)],
+                           elements: [SCNGeometryElement(indices: index, primitiveType: .triangles)])
+    }
+
+    /// Brushed aluminium, soft: a cool silver grained top to bottom - every
+    /// column of pixels its own shade, a few long faint bands of lighter and
+    /// darker running round, broken streaks where the brush caught, and a
+    /// fine speckle. Contrast kept low, so it reads as metal, never as shine.
+    /// A fixed seed, so every can is the same can.
+    private static func aluminiumPicture() -> UIImage {
+        let w = 512, h = 128
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { context in
+            let c = context.cgContext
+            var seed: UInt32 = 0x5EED_A1
+            func roll() -> CGFloat {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                return CGFloat((seed >> 8) & 0xFFFF) / 65_535
+            }
+            let base = (r: CGFloat(0.80), g: CGFloat(0.835), b: CGFloat(0.875))
+            func fill(_ k: CGFloat, _ alpha: CGFloat, _ rect: CGRect) {
+                c.setFillColor(red: min(1, base.r * k), green: min(1, base.g * k), blue: min(1, base.b * k), alpha: alpha)
+                c.fill(rect)
+            }
+            // The grain: one shade per column, over slow bands that wrap
+            // seamlessly round the can (whole numbers of waves).
+            for x in 0..<w {
+                let t = CGFloat(x) / CGFloat(w) * 2 * .pi
+                let broad = 0.028 * sin(t * 3 + 0.7) + 0.016 * sin(t * 8 + 2.1)
+                let fine = (roll() - 0.5) * 0.06
+                fill(1 + broad + fine, 1, CGRect(x: x, y: 0, width: 1, height: h))
+            }
+            // Brush streaks: short broken lines, a shade either way.
+            for _ in 0..<320 {
+                let x = CGFloat(Int(roll() * CGFloat(w)))
+                let y = roll() * CGFloat(h), length = 6 + roll() * 46
+                fill(roll() > 0.5 ? 1.07 : 0.93, 0.55, CGRect(x: x, y: y, width: 1, height: length))
+            }
+            // Speckle.
+            for _ in 0..<700 {
+                fill(roll() > 0.5 ? 1.08 : 0.92, 0.35,
+                     CGRect(x: CGFloat(Int(roll() * CGFloat(w))), y: CGFloat(Int(roll() * CGFloat(h))), width: 1, height: 1))
+            }
+        }
     }
 
     /// A spray can (Dec 2026: "more aluminium"): a silver can with a ridged
@@ -504,14 +600,22 @@ enum ToonModels {
     /// front - a skull for stink, a question mark for foam - and a cap in
     /// the darker colour. No smoke.
     private static func canItem(_ root: TG, label: Col, cap: Col, skull: Bool) {
-        let metal = Toon.h("#C9D1DB"), dark = Toon.h("#8E99A8")
+        // Aluminium, not grey (Dec 2026: "foam and gas bombs should feel more
+        // alluminium not just grey"), then "it should be more a texture ...
+        // look like alluminum but not be shiny, it should be soft": a soft,
+        // cool silver, its bare metal a brushed-aluminium picture (canMetal),
+        // lit like everything else, with no shine laid on.
+        let metal = Toon.h("#CDD4DD"), dark = Toon.h("#8E99A8")
         let g = root.sub(Toon.X(F3(0, 0.04, 0), F3(0, 0, -25), 1))
         g.add(Toon.rcyl(0.24, 0.6, 0.06, 32, 6), Toon.X(F3(0, 0.33, 0)), metal)
         // Rims round the bottom and the shoulder.
         g.add(Toon.rcyl(0.246, 0.035, 0.01, 32, 2), Toon.X(F3(0, 0.07, 0)), dark, 0)
         g.add(Toon.rcyl(0.246, 0.035, 0.01, 32, 2), Toon.X(F3(0, 0.58, 0)), dark, 0)
-        // The label, and its sign facing out.
-        g.add(Toon.rcyl(0.247, 0.3, 0.01, 32, 2), Toon.X(F3(0, 0.32, 0)), label, 0)
+        // The label - a little narrower, so more metal shows - and its sign
+        // facing out.
+        g.add(Toon.rcyl(0.247, 0.24, 0.01, 32, 2), Toon.X(F3(0, 0.32, 0)), label, 0)
+        // The bare metal's brushed aluminium is a picture on its own sleeves
+        // - see canMetal, which comes with canDecal.
         // (The sign - skull or question mark - is a picture laid on: canDecal.)
         _ = skull
         // The cap and its nozzle.
@@ -531,11 +635,15 @@ enum ToonModels {
         profile.append(contentsOf: Toon.arc(0.2, 0.06, 0.06, -90, 0, 6).dropFirst())
         profile.append(F2(0.26, 0.44))
         profile.append(contentsOf: Toon.arc(0.1, 0.44, 0.16, 0, 90, 10).dropFirst())
-        profile.append(contentsOf: [F2(0.1, 0.86), F2(0, 0.86)])
+        profile.append(contentsOf: [F2(0.1, 0.84), F2(0, 0.84)])
         g.add(Toon.lathe(profile, 40), Toon.X(), purple)
-        // The foil round the neck, and the cap.
-        g.add(Toon.rcyl(0.118, 0.1, 0.02, 32, 4), Toon.X(F3(0, 0.74, 0)), gold)
-        g.add(Toon.rcyl(0.095, 0.09, 0.03, 28, 4), Toon.X(F3(0, 0.9, 0)), cap)
+        // The foil round the neck, and the cap. No ink on the foil, and the
+        // cap pulled down over the neck's top edge (Dec 2026: "Poppers
+        // shouldnt have the black line in the middle of the model near the
+        // top") - the foil's outline and the neck's rim drew dark rings
+        // across the bottle.
+        g.add(Toon.rcyl(0.112, 0.1, 0.02, 32, 4), Toon.X(F3(0, 0.74, 0)), gold, 0)
+        g.add(Toon.rcyl(0.106, 0.12, 0.03, 28, 4), Toon.X(F3(0, 0.885, 0)), cap)
         // The pull string, curling up and away.
         fuse(g, F3(0.02, 0.95, 0), F3(0.35, 0.9, 0), 9, 0.3, 0.026)
     }
@@ -630,7 +738,7 @@ enum ToonModels {
         g.add(Toon.extrudePoly(P, 0.02), Toon.X(p), col, 3)
     }
 
-    static func discoItem(_ pal: [Col], _ cap: Col, _ grout: Col, _ root: TG) {
+    static func discoItem(_ pal: [Col], _ cap: Col, _ grout: Col, _ root: TG, picture: Bool = false) {
         let g = root.sub(Toon.X(F3(0, 0.5, 0)))
         let R: Float = 0.42
         // The grout ball unoutlined (its line only ever showed in broken bits
@@ -672,8 +780,17 @@ enum ToonModels {
         }
         g.add(Toon.rcyl(0.07, 0.1, 0.02, 20, 4), Toon.X(F3(0, R + 0.03, 0)), cap)
         g.add(Toon.torus(0.045, 0.014, .pi * 2, 20, 6), Toon.X(F3(0, R + 0.11, 0)), cap)
-        sparkle(g, F3(-0.5, 0.35, 0.15), 0.12)
-        sparkle(g, F3(0.48, 0.5, 0.05), 0.08)
+        if picture {
+            // On a card the sparkles sit opposite each other, hugging the
+            // ball - top left and bottom right - so they frame it rather
+            // than pulling the picture off centre (Dec 2026: "disco ball
+            // sparkles are making the disco ball not centered").
+            sparkle(g, F3(-0.4, 0.31, 0.2), 0.1)
+            sparkle(g, F3(0.41, -0.3, 0.2), 0.08)
+        } else {
+            sparkle(g, F3(-0.5, 0.35, 0.15), 0.12)
+            sparkle(g, F3(0.48, 0.5, 0.05), 0.08)
+        }
     }
 
     // MARK: - Ticket (a token on the ground), centred on its origin
@@ -1399,6 +1516,17 @@ enum ToonModels {
             // A ticket on the front.
             ticket(g.sub(Toon.X(F3(0, 0.55, 0.69), F3(0, 0, -6), 0.95)))
         }
+    }
+
+    /// What makes the kiosk's picture a picture (Dec 2026: "kiosk items are
+    /// looking boring in the item card"): the ticket that turns on its stick
+    /// in the world, plus a ticket flying out of the side (the golden one went:
+    /// "goldn token can be removed from kiosk item card").
+    /// `root` is what addKiosk was given.
+    static func kioskPictureFlair(_ root: TG) {
+        let g = root.sub(Toon.X(F3(0, 0, 0), F3(0, 0, 0), kioskScale))
+        ticket(g.sub(Toon.X(F3(0, 2.62, 0), F3(0, 28, -10), 0.95)))
+        ticket(g.sub(Toon.X(F3(1.0, 1.95, 0.25), F3(0, -24, -18), 0.68)))
     }
 
     static func ticketNode(golden: Bool = false) -> SCNNode {

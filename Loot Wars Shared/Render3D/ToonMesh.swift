@@ -604,6 +604,30 @@ enum ToonMaterials {
         return m
     }
 
+    /// Toon materials that take their colour from a picture rather than the
+    /// palette (Dec 2026: the cans' brushed aluminium, "it should be more a
+    /// texture"). Lit exactly like everything else: banded in the world, soft
+    /// in the item pictures - see smoothed.
+    private static var picturedMade: [String: (world: SCNMaterial, smooth: SCNMaterial)] = [:]
+
+    static func pictured(_ name: String, _ image: () -> UIImage) -> SCNMaterial {
+        if let made = picturedMade[name] { return made.world }
+        let picture = image()
+        func dress(_ m: SCNMaterial) -> SCNMaterial {
+            m.diffuse.contents = picture
+            m.diffuse.magnificationFilter = .linear
+            m.diffuse.minificationFilter = .linear
+            m.diffuse.mipFilter = .linear
+            m.diffuse.wrapS = .repeat
+            m.diffuse.wrapT = .clamp
+            m.name = "toon-picture-\(name)"
+            return m
+        }
+        let pair = (world: dress(make(0)), smooth: dress(make(0, smooth: true)))
+        picturedMade[name] = pair
+        return pair.world
+    }
+
     static func shared(_ mode: Int) -> SCNMaterial {
         if let made = modes[mode] { return made }
         let m = make(mode)
@@ -642,6 +666,7 @@ enum ToonMaterials {
     /// pictures on cards (shop, hotbar, chest), after Brawl Stars' renders
     /// (Dec 2026: "more smooth shading ... still happy for the black outline").
     static func smoothed(_ material: SCNMaterial) -> SCNMaterial {
+        if let pair = picturedMade.values.first(where: { $0.world === material }) { return pair.smooth }
         guard let mode = modes.first(where: { $0.value === material })?.key else { return material }
         if let made = smoothModes[mode] { return made }
         let m = make(mode, smooth: true)
@@ -660,6 +685,7 @@ enum ToonMaterials {
         for group in [modes, darkModes, healModes, sickModes] {
             for (_, m) in group { m.setValue(v, forKey: "dayTint") }
         }
+        for (_, pair) in picturedMade { pair.world.setValue(v, forKey: "dayTint") }
     }
 
     static func usePalette(_ image: UIImage) {

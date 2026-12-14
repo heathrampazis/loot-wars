@@ -30,8 +30,14 @@ enum ChestSystem {
                     store(from: slot, by: id, into: chest, in: world)
                 case .takeItem(let chest, let slot):
                     take(from: slot, of: chest, by: id, in: world)
+                case .openLootbox:
+                    // The same "open what I'm at" a crate answers - somebody
+                    // else's chest opens like one (Dec 2026).
+                    if let chest = world.reachableRaidChest(for: actor) {
+                        openRaided(chest.id, by: id, in: world)
+                    }
                 case .move, .placeBlock, .removeBlock, .shoot,
-                     .openLootbox, .useItem, .dropItem, .buyItem, .sellItem, .upgradeBase, .placeSpikes, .placeSticky, .moveDefense,
+                     .useItem, .throwToward, .dropItem, .buyItem, .sellItem, .upgradeBase, .placeSpikes, .placeSticky, .moveDefense,
                      .placeArcade, .placeTurret:
                     break
                 }
@@ -117,6 +123,10 @@ enum ChestSystem {
     private static func restock(_ world: World, dt: Double) {
         for id in world.chests.keys.sorted(by: { $0.raw < $1.raw }) {
             guard var chest = world.chests[id], chest.selfStocking else { continue }
+
+            // A looted chest waits for its base to be sealed again, which fills
+            // it in one go (Dec 2026) - see World.furnish.
+            guard !chest.looted else { continue }
 
             // Nothing comes back while there is a hole in the wall.
             //
@@ -276,6 +286,22 @@ enum ChestSystem {
                     by id: ActorID,
                     of team: TeamID,
                     in world: World) -> Bool {
+        // Chests are not shot open any more (Dec 2026: "enemy chests shouldnt be
+        // shot, they should be opened and looted like regular items"). A shot
+        // or a blast still stops at one, and does nothing to it - see
+        // openRaided for how one is taken now.
+        guard world.chests[chestID] != nil else { return false }
+        _ = (amount, id, team)
+        return true
+    }
+
+    /// The old way in, kept for reference: damage, then crack. Unused.
+    @discardableResult
+    private static func damage(_ chestID: ChestID,
+                               for amount: Int,
+                               by id: ActorID,
+                               of team: TeamID,
+                               in world: World) -> Bool {
         guard var chest = world.chests[chestID] else { return false }
         guard chest.owner != team else { return true }
 
@@ -353,6 +379,58 @@ enum ChestSystem {
     /// last of the health off. It re-checks the owner anyway, because a function
     /// that destroys somebody's property and pays somebody else for it should not
     /// depend on its one caller staying its one caller.
+    /// Somebody else's chest, opened (Dec 2026) - walked up to and opened like
+    /// a crate, by the player (AssistSystem opens it as you reach it, as it
+    /// does a crate) and by bots alike. The best of what is inside spills on
+    /// the grass, as a cracked chest's did; the rest goes with the raid. The
+    /// chest stays, standing open and empty, until its owner seals the base
+    /// again - see World.furnish.
+    static func openRaided(_ chestID: ChestID, by id: ActorID, in world: World) {
+        guard let actor = world.actors[id], actor.isAlive,
+              var chest = world.chests[chestID],
+              chest.owner != actor.team, !chest.looted,
+              canReach(chest, from: actor) else { return }
+
+        let spill = best(of: chest, at: world.matchProgress)
+        // Onto ground the opener can walk onto - see reachableSpillSpot -
+        // flying out of the open chest.
+        for stack in spill {
+            world.spawnGroundItem(.item(stack.type),
+                                  at: world.reachableSpillSpot(from: chest.position, toward: actor.position),
+                                  from: chest.position)
+        }
+
+        chest.contents = Inventory()
+        chest.looted = true
+        world.chests[chestID] = chest
+
+        world.recordRaid(of: chest.owner)
+        if !spill.isEmpty {
+            world.tally(id) { $0.chestsRaided += 1 }
+            world.award(GameConfig.Score.chestRaided, to: actor.team)
+            world.awardTokens(GameConfig.Tokens.perChestRaided, to: id)
+        }
+        // The same event the old crack sent, so the burst, the sound, the
+        // tutorial and How to Play all hear it.
+        world.record(.chestCracked(at: chest.position, items: spill.count))
+    }
+
+    /// What a raided chest gives up: the best of it, bombs last - see crack.
+    private static func best(of chest: Chest, at progress: Double) -> [ItemStack] {
+        let held = chest.contents.slots.enumerated().compactMap { slot, stack in
+            stack.map { (slot: slot, stack: $0) }
+        }
+        func rank(_ type: ItemType) -> Int {
+            type == .bomb ? -1 : type.rarity.rawValue
+        }
+        let ranked = held.sorted { left, right in
+            let a = rank(left.stack.type)
+            let b = rank(right.stack.type)
+            return a == b ? left.slot < right.slot : a > b
+        }
+        return ranked.prefix(GameConfig.Chest.raidSpill(at: progress)).map { $0.stack }
+    }
+
     private static func crack(_ chestID: ChestID, by id: ActorID, in world: World) {
         guard let actor = world.actors[id],
               let chest = world.chests[chestID],
@@ -500,7 +578,7 @@ enum ChestSystem {
                               into chestID: ChestID, in world: World) {
         guard var actor = world.actors[id],
               var chest = world.chests[chestID],
-              chest.owner == actor.team,
+              chest.owner == actor.team, !chest.looted,
               canReach(chest, from: actor),
               let stack = actor.inventory.stack(at: slot) else { return }
 
@@ -527,7 +605,7 @@ enum ChestSystem {
         // not an achievement.
         guard var actor = world.actors[id],
               var chest = world.chests[chestID],
-              chest.owner == actor.team,
+              chest.owner == actor.team, !chest.looted,
               canReach(chest, from: actor),
               let stack = chest.contents.stack(at: slot) else { return }
 

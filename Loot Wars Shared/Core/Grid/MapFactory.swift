@@ -130,7 +130,7 @@ enum MapFactory {
                     let clear = positions.allSatisfy {
                         (Vec2(x: Double($0.col), y: Double($0.row))
                             - Vec2(x: Double(tile.col), y: Double(tile.row))).length >= spacing
-                    }
+                    } && MapFactory.leavesGap(tile, from: positions)
 
                     if clear {
                         placed = tile
@@ -145,10 +145,8 @@ enum MapFactory {
                     // and move on. A map that is tight in one corner is a worse map;
                     // a generator that never returns is not a map at all.
                     if spacing < GameConfig.Map.claimSpacingFloor {
-                        let angle = (Double(index) + 0.5) * sector
-                        let radius = GameConfig.Map.claimRadius.upperBound
-                        placed = MapFactory.clamped(centre + Vec2.fromAngle(angle) * radius,
-                                                    in: map)
+                        placed = MapFactory.fallbackSpot(sector: index, of: sector, around: centre,
+                                                         clearOf: positions, in: map)
                     }
                 }
             }
@@ -170,6 +168,40 @@ enum MapFactory {
         let localTeam = TeamID(Int.random(in: 0..<TeamID.count, using: &rng))
 
         return (claims, localTeam)
+    }
+
+    /// Whether a claim centred here leaves at least GameConfig.Map.claimGap
+    /// tiles of open ground between it and every claim already placed (Dec
+    /// 2026: "Bases should have at least 1 block buffer between them"). The
+    /// distance between centres alone let two claims sit edge to edge, or
+    /// even share a row of tiles, when they were offset on both axes.
+    private static func leavesGap(_ tile: GridPoint, from placed: [GridPoint]) -> Bool {
+        let apart = GameConfig.Map.claimSize + GameConfig.Map.claimGap
+        return placed.allSatisfy {
+            max(abs($0.col - tile.col), abs($0.row - tile.row)) >= apart
+        }
+    }
+
+    /// Where a sector's claim goes when no random spot fits even at the
+    /// spacing floor: the first spot, walking out from the sector's middle
+    /// (angle, then radius, in a fixed order so no random number is spent),
+    /// that still leaves the gap. The sector's middle at the outer radius if
+    /// even that fails, as before.
+    private static func fallbackSpot(sector index: Int, of sector: Double, around centre: Vec2,
+                                     clearOf placed: [GridPoint], in map: TileMap) -> GridPoint {
+        let radii = GameConfig.Map.claimRadius
+        for step in 0...20 {
+            let offset = 0.5 + Double((step + 1) / 2) * 0.025 * (step % 2 == 0 ? 1 : -1)
+            let angle = (Double(index) + offset) * sector
+            var radius = radii.upperBound
+            while radius >= radii.lowerBound {
+                let tile = MapFactory.clamped(centre + Vec2.fromAngle(angle) * radius, in: map)
+                if leavesGap(tile, from: placed) { return tile }
+                radius -= 0.5
+            }
+        }
+        let angle = (Double(index) + 0.5) * sector
+        return MapFactory.clamped(centre + Vec2.fromAngle(angle) * radii.upperBound, in: map)
     }
 
     /// How many spots a sector tries before the spacing is relaxed.

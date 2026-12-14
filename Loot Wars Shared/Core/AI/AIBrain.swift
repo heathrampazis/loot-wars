@@ -258,9 +258,14 @@ enum AIBrain {
         // Open whatever is within reach, whatever the bot was busy doing. Walking
         // past an open-able crate and ignoring it is the sort of thing that gives
         // a bot away.
-        // Nothing here about breaking a chest open any more: a chest is SHOT open,
-        // so a bot raiding one does it through shotToTake, the same way it takes a
-        // machine apart. See GameConfig.Chest.health.
+        // Somebody else's chest in reach is opened like a crate (Dec 2026: "enemy
+        // chests shouldnt be shot, they should be opened and looted like regular
+        // items") - ChestSystem.openRaided answers the same .openLootbox.
+        if world.reachableRaidChest(for: actor) != nil {
+            commands.append(.openLootbox)
+            state.decisionTimer = 0
+            actor.ai = state
+        }
 
         // Standing at its OWN chest under-equipped: take the gear back out.
         //
@@ -1892,8 +1897,10 @@ enum AIBrain {
     private static func chestToBreak(at victim: TeamID,
                                      for actor: Actor,
                                      in world: World) -> Chest? {
+        // Never one already opened (Dec 2026) - it is empty until the owner
+        // seals the base again, and going back for it is a bot stuck in a loop.
         let theirs = world.chests(notOwnedBy: actor.team)
-            .filter { $0.owner == victim }
+            .filter { $0.owner == victim && !$0.looted }
             .sorted { $0.id.raw < $1.id.raw }
 
         func nearest(_ chests: [Chest]) -> Chest? {
@@ -2036,7 +2043,7 @@ enum AIBrain {
         var best: Chest?
         var bestScore = 0.0
 
-        for chest in world.chests(notOwnedBy: actor.team) {
+        for chest in world.chests(notOwnedBy: actor.team) where !chest.looted {
             guard world.raidable(chest.owner),
                   world.baseIsBreached(chest.owner)
                     || bombs >= bombsToBreach(team: chest.owner, in: world)
@@ -2628,7 +2635,9 @@ enum AIBrain {
             // bomb to open, with the contents lying on the grass around it, and
             // wandering off for three seconds first is how a raid ended up half
             // done.
-            guard let chest = world.chests[id] else {
+            // Opened now counts as done (Dec 2026): a looted chest stands
+            // empty until its owner seals the base.
+            guard let chest = world.chests[id], !chest.looted else {
                 state.goal = .wander
                 state.goalAge = 0
                 state.decisionTimer = 0
@@ -4252,14 +4261,8 @@ enum AIBrain {
                                from: actor, in: world)
         }
 
-        // A chest is shot open, so robbing one is the same act as wrecking a
-        // machine and goes through the same door. Its half-span is small - a chest
-        // is under a tile across - so the aim is at very nearly its centre.
-        if defender == nil, case .robChest(let id) = state.goal, let chest = world.chests[id],
-           chest.owner != actor.team {
-            return aimAtTarget(chest.position, halfSpan: AIBrain.chestFaceInset,
-                               from: actor, in: world)
-        }
+        // Chests are opened, not shot (Dec 2026) - see ChestSystem.openRaided.
+        // A bot robbing one walks up to it; there is nothing here to aim at.
 
         let targetID: ActorID?
         switch state.goal {

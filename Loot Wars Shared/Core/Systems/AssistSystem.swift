@@ -66,7 +66,9 @@ enum AssistSystem {
 
             // Crates: in reach is enough. LootSystem picks the box and opens one
             // per tick, exactly as if the button had been pressed.
-            if actor.autoChores, world.reachableLootbox(for: actor) != nil {
+            // Somebody else's chest, too (Dec 2026): opened like a crate.
+            if actor.autoChores,
+               world.reachableLootbox(for: actor) != nil || world.reachableRaidChest(for: actor) != nil {
                 added.append(.openLootbox)
             }
 
@@ -290,6 +292,7 @@ enum AssistSystem {
 
     private static func isItemUse(_ command: Command) -> Bool {
         if case .useItem = command { return true }
+        if case .throwToward = command { return true }
         return false
     }
 

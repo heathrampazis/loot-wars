@@ -20,7 +20,7 @@ enum BuildSystem {
                 // Listed rather than defaulted: a new Command should fail to
                 // compile here until somebody has decided whether building cares
                 // about it.
-                case .move, .shoot, .openLootbox, .useItem,
+                case .move, .shoot, .openLootbox, .useItem, .throwToward,
                      .placeChest, .placeArcade, .placeTurret, .storeItem, .takeItem,
                      .dropItem, .buyItem, .sellItem, .upgradeBase, .placeSpikes, .placeSticky, .moveDefense:
                     break

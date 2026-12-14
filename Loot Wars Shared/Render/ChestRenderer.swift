@@ -78,6 +78,9 @@ final class ChestRenderer {
         for (id, sprite) in nodesByChest {
             if let chest = world.chests[id] {
                 setHealth(of: chest, on: sprite, in: world)
+                // A raided chest stands empty until its base is sealed again
+                // (Dec 2026) - shown faded, so it reads as taken.
+                sprite.alpha = chest.looted ? 0.5 : 1
             }
         }
 
