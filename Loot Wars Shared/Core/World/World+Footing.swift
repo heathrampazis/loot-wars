@@ -48,9 +48,10 @@ extension World {
         // The old spot, whenever it is still a good one. An actor standing on the
         // centre tile's middle reaches into the tile above and the one below, so
         // all three have to be clear, and there has to be somewhere to go.
-        let column = [GridPoint(col: centre.col, row: centre.row - 1),
-                      centre,
-                      GridPoint(col: centre.col, row: centre.row + 1)]
+        let column = oneTileBodies ? [centre]
+            : [GridPoint(col: centre.col, row: centre.row - 1),
+               centre,
+               GridPoint(col: centre.col, row: centre.row + 1)]
         if column.allSatisfy({ isPassable($0, for: team) }),
            reachableBerths(from: spawnAnchors(of: centre), for: team,
                            within: nil, besides: [], limit: need).count >= need {
@@ -105,9 +106,13 @@ extension World {
         guard let claim = claims[team] else { return true }
         let centre = claim.centreTile
 
-        let pad: Set<GridPoint> = [GridPoint(col: centre.col, row: centre.row - 1),
-                                   centre,
-                                   GridPoint(col: centre.col, row: centre.row + 1)]
+        // In 3D a figure stands on one tile, so only the flag's own tile is
+        // the spawn pad (Dec 2026: "it should be better at placing items,
+        // around the flags as well") - see oneTileBodies.
+        let pad: Set<GridPoint> = oneTileBodies ? [centre]
+            : [GridPoint(col: centre.col, row: centre.row - 1),
+               centre,
+               GridPoint(col: centre.col, row: centre.row + 1)]
         guard !tiles.contains(where: { pad.contains($0) }) else { return false }
 
         let bounds = footprint(of: claim, grownBy: World.openCheckMargin)
@@ -121,7 +126,8 @@ extension World {
         // thing must still be reachable. `after` can only ever be a subset of
         // those, so equal counts means nothing was cut off.
         let survivors = before.filter { slot in
-            !blocked.contains(slot) && !blocked.contains(GridPoint(col: slot.col, row: slot.row + 1))
+            !blocked.contains(slot)
+                && (oneTileBodies || !blocked.contains(GridPoint(col: slot.col, row: slot.row + 1)))
         }
         return after.count == survivors.count
     }
@@ -147,20 +153,28 @@ extension World {
         return !structureOccupies(tile)
     }
 
+    /// Whether a figure stands on a single tile - the 3D world (Dec 2026).
+    /// The two-tall berth is the 2D figure's: a 3D one is round and under a
+    /// tile across, so a one-tile gap beside a wall or a machine is a real way
+    /// through. Asking for two tiles there turned placements red that plainly
+    /// fitted ("sometimes they dont fit within the actual expected floor
+    /// space").
+    var oneTileBodies: Bool { Bodies.solid }
+
     private func isBerth(_ slot: GridPoint, for team: TeamID, besides blocked: Set<GridPoint>) -> Bool {
         isPassable(slot, for: team, besides: blocked)
-            && isPassable(GridPoint(col: slot.col, row: slot.row + 1), for: team, besides: blocked)
+            && (oneTileBodies || isPassable(GridPoint(col: slot.col, row: slot.row + 1), for: team, besides: blocked))
     }
 
     /// Where an actor stands in a berth: centred across its tile, and vertically
     /// in the middle of the two, so its whole hitbox is inside them.
     private func berthCentre(_ slot: GridPoint) -> Vec2 {
-        Vec2(x: Double(slot.col) + 0.5, y: Double(slot.row) + 1.0)
+        oneTileBodies ? slot.center : Vec2(x: Double(slot.col) + 0.5, y: Double(slot.row) + 1.0)
     }
 
     /// The two berths that contain the centre tile - below-and-on, and on-and-above.
     private func spawnAnchors(of centre: GridPoint) -> [GridPoint] {
-        [GridPoint(col: centre.col, row: centre.row - 1), centre]
+        oneTileBodies ? [centre] : [GridPoint(col: centre.col, row: centre.row - 1), centre]
     }
 
     /// How far past the claim keepsBaseOpen looks for a way round.
@@ -196,7 +210,7 @@ extension World {
         func admits(_ slot: GridPoint) -> Bool {
             if let bounds {
                 guard bounds.contains(slot),
-                      bounds.contains(GridPoint(col: slot.col, row: slot.row + 1)) else { return false }
+                      oneTileBodies || bounds.contains(GridPoint(col: slot.col, row: slot.row + 1)) else { return false }
             }
             return isBerth(slot, for: team, besides: blocked)
         }

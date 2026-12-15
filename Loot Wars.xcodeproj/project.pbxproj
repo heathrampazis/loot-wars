@@ -155,7 +155,7 @@
 				DEVELOPMENT_TEAM = JYYF7659TK;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Loot Wars iOS/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Loot Wars";
+				INFOPLIST_KEY_CFBundleDisplayName = Skirmish;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UIMainStoryboardFile = Main;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
@@ -191,7 +191,7 @@
 				DEVELOPMENT_TEAM = JYYF7659TK;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Loot Wars iOS/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Loot Wars";
+				INFOPLIST_KEY_CFBundleDisplayName = Skirmish;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UIMainStoryboardFile = Main;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;

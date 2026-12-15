@@ -61,7 +61,7 @@ final class SettingsSheetContent: MenuSheetContent {
     var onAbout: (() -> Void)?
 
     private enum Row: Int, CaseIterable {
-        case sound, vibration, leftHanded, difficulty, tips, render3D, timeOfDay, devMode, about
+        case sound, vibration, leftHanded, difficulty, tips, timeOfDay, devMode, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -147,15 +147,8 @@ final class SettingsSheetContent: MenuSheetContent {
                 node.addChild(toggle)
                 tipsToggle = toggle
 
-            case .render3D:
-                addLabels("3D world", detail: "Beta - from your next match", y: centreY)
-                let toggle = MenuToggleNode(isOn: Prefs.render3D)
-                toggle.position = CGPoint(x: width / 2 - MenuToggleNode.trackSize.width / 2 - 4, y: centreY)
-                node.addChild(toggle)
-                render3DToggle = toggle
-
             case .timeOfDay:
-                addLabels("Time of day", detail: "The 3D world's light", y: centreY)
+                addLabels("Time of day", detail: "The world's light", y: centreY)
                 let size = SettingsSheetContent.segment
                 timeControl.position = CGPoint(x: width / 2 - 4 - size.width * 1.5, y: centreY)
                 drawTimeControl()
@@ -213,11 +206,6 @@ final class SettingsSheetContent: MenuSheetContent {
         case .tips:
             Prefs.tipsOn.toggle()
             tipsToggle?.set(Prefs.tipsOn)
-            SoundPlayer.shared.play(.select)
-
-        case .render3D:
-            Prefs.render3D.toggle()
-            render3DToggle?.set(Prefs.render3D)
             SoundPlayer.shared.play(.select)
 
         case .timeOfDay:
@@ -376,7 +364,7 @@ final class AboutSheetContent: MenuSheetContent {
         node.removeAllChildren()
 
         let name = SKLabelNode()
-        name.attributedText = Sheet.text("Loot Wars", size: 18, weight: .bold,
+        name.attributedText = Sheet.text("Skirmish", size: 18, weight: .bold,
                                          colour: RenderPalette.menuInk)
         name.verticalAlignmentMode = .center
         name.position = CGPoint(x: 0, y: -16)

@@ -467,7 +467,7 @@ final class MenuScene: SKScene {
         wordmark.setScale(1)
         addChild(wordmark)
 
-        let logo = LogoArt.make("loot wars", size: fontSize)
+        let logo = LogoArt.make("skirmish", size: fontSize)
 
         // Everything that makes it a logo rather than a title rides on `badge`,
         // so the float below can keep moving the wordmark itself.

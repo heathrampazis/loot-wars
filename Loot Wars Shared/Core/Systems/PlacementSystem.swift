@@ -109,6 +109,9 @@ enum PlacementSystem {
     /// a trap's tile), as the item it was - 3D carrying, Dec 2026.
     static func defence(at from: GridPoint, of team: TeamID, in world: World) -> ItemType? {
         if TurretSystem.turretID(at: from, of: team, in: world) != nil { return .turret }
+        if let id = ArcadeSystem.arcadeID(at: from, of: team, in: world), let machine = world.arcades[id] {
+            return .arcade(machine.kind)
+        }
         if let trap = world.spikes[from], trap.owner == team { return trap.sticky ? .sticky : .spikes }
         return nil
     }
@@ -118,6 +121,9 @@ enum PlacementSystem {
     static func canMove(from: GridPoint, to: GridPoint, by actor: Actor, in world: World) -> Bool {
         if let id = TurretSystem.turretID(at: from, of: actor.team, in: world) {
             return TurretSystem.canMove(id, to: to, by: actor, in: world)
+        }
+        if let id = ArcadeSystem.arcadeID(at: from, of: actor.team, in: world) {
+            return ArcadeSystem.canMove(id, to: to, by: actor, in: world)
         }
         return SpikeSystem.canMove(from: from, to: to, by: actor, in: world)
     }
@@ -209,9 +215,13 @@ enum PlacementSystem {
                               y: Double(spot.row) + Double(size.height) / 2)
             return (centre - point).length
         }
+        // Two tiles out rather than one (Dec 2026: "it should be better at
+        // placing items"): a two-by-two or two-by-three footprint can be two
+        // squares from fitting where the finger is, most often by a wall or
+        // the flag, and the nearest spot that fits is what was meant.
         var around: [GridPoint] = []
-        for dCol in -1...1 {
-            for dRow in -1...1 where dCol != 0 || dRow != 0 {
+        for dCol in -2...2 {
+            for dRow in -2...2 where dCol != 0 || dRow != 0 {
                 around.append(GridPoint(col: exact.col + dCol, row: exact.row + dRow))
             }
         }

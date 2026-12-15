@@ -213,9 +213,66 @@ enum ArcadeSystem {
         world.record(.machineDestroyed(id, at: machine.centre))
     }
 
+    // MARK: - Moving your own (Dec 2026)
+
+    /// Your own machine at this origin, if any - the kiosk you can carry to a
+    /// new spot in your base like a turret (Dec 2026: "Base kiosks should be
+    /// moveable"). See PlacementSystem.defence.
+    static func arcadeID(at origin: GridPoint, of team: TeamID, in world: World) -> ArcadeID? {
+        world.arcades.values.first { $0.owner == team && $0.origin == origin }?.id
+    }
+
+    /// Whether your machine could stand at `origin` instead - the same rules
+    /// as putting one down, asked with it lifted out of the way.
+    static func canMove(_ id: ArcadeID, to origin: GridPoint, by actor: Actor, in world: World) -> Bool {
+        guard Bodies.solid,
+              let machine = world.arcades[id],
+              machine.owner == actor.team,
+              machine.origin != origin,
+              world.baseBuilt(actor.team),
+              let claim = world.claim(for: actor.team),
+              claim.contains(GridPoint(containing: actor.feet)) else { return false }
+
+        world.arcades[id] = nil
+        world.furnitureMoved()
+        defer {
+            world.arcades[id] = machine
+            world.furnitureMoved()
+        }
+
+        let moved = Arcade(id: id, kind: machine.kind, origin: origin, owner: actor.team, emitTimer: 0)
+        let ground = world.baseGround(of: actor.team)
+        for tile in moved.tiles {
+            guard ground.contains(tile),
+                  tile != claim.centreTile,
+                  world.map[tile] == .floor,
+                  !world.furnitureOccupies(tile),
+                  !world.treeTiles.contains(tile) else { return false }
+        }
+        guard world.keepsBaseOpen(placing: moved.tiles, for: actor.team) else { return false }
+        return !world.actors.values.contains { $0.isAlive && $0.hitbox.intersects(moved.hitbox) }
+    }
+
+    /// Stands your machine somewhere else: taken up and put down again - a
+    /// fresh one of the same kind, so its pay clock starts over.
+    @discardableResult
+    static func move(_ id: ArcadeID, to origin: GridPoint, by actor: Actor, in world: World) -> Bool {
+        guard canMove(id, to: origin, by: actor, in: world), let machine = world.arcades[id] else { return false }
+        world.removeArcade(id)
+        world.spawnArcade(at: origin, kind: machine.kind, owner: actor.team)
+        world.furnitureMoved()
+        return true
+    }
+
     private static func place(_ world: World, commands: [ActorID: [Command]]) {
         for (id, list) in commands {
             for command in list {
+                if case .moveDefense(let from, let to) = command {
+                    guard let actor = world.actors[id], actor.isAlive,
+                          let moving = arcadeID(at: from, of: actor.team, in: world) else { continue }
+                    move(moving, to: to, by: actor, in: world)
+                    continue
+                }
                 guard case .placeArcade(let origin, let kind) = command else { continue }
                 guard let actor = world.actors[id], actor.isAlive else { break }
                 place(at: origin, kind: kind, by: actor, in: world)

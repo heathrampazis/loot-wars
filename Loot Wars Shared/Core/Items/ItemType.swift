@@ -92,27 +92,31 @@ enum ItemType: Hashable {
     case perk(Perk)
 
     /// How many fit in one inventory slot.
+    /// Smaller stacks (Dec 2026: "I want to reduce item stacks to promote
+    /// using chests again, spikes, bandages etc"): a bag fills sooner, so a
+    /// chest at home is where the spares go. Was bandage 4, medkit 3, bomb 3,
+    /// popper 6, spikes and sticky 4, chest 2.
     var maxStack: Int {
         switch self {
-        case .bandage: return 4
+        case .bandage: return 2
         // Three, up from two. A slot of bandages was two full health bars and a
         // slot of medkits was also two, so the expensive one bought you nothing
         // per pocket - and pockets, not tokens, are what you actually run out of
         // mid-raid. Three makes the medkit the thing you carry when you have one
         // slot left to give.
-        case .medkit:  return 3
-        case .bomb:    return 3
+        case .medkit:  return 2
+        case .bomb:    return 2
         // Two: they come out of a crate as a pair (see Loot.stinkBombsPerCrate),
         // so one crate fills one slot exactly.
         case .stink:   return 2
         case .foam:    return 2
-        case .popper:  return 6
-        case .spikes, .sticky: return 4
+        case .popper:  return 3
+        case .spikes, .sticky: return 2
         case .fireworks: return 2
         // One apiece. You can only have one running, so a second in the same slot
         // would be a queue - and a queue of power-ups is a different game.
         case .perk:    return 1
-        case .chest:   return 2
+        case .chest:   return 1
         // One apiece. Two tiers of the same gear are different item types anyway,
         // so a stack of them could never have meant anything.
         case .helmet, .blaster: return 1

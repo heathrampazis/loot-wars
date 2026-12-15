@@ -174,9 +174,12 @@ enum Prefs {
         set { store.set(newValue, forKey: Key.tutorialDone) }
     }
 
+    /// Always 3D now (Dec 2026: "Remove the 2D mode from being an option of
+    /// the game, it should all be in 3D"). The Settings row is gone, and an
+    /// old stored "off" is ignored. The 2D renderers stay in the code.
     static var render3D: Bool {
-        get { store.object(forKey: Key.render3D) as? Bool ?? false }
-        set { store.set(newValue, forKey: Key.render3D) }
+        get { true }
+        set { _ = newValue }
     }
 
     /// Vibration on or off - every buzz goes through Haptics, which asks this.
