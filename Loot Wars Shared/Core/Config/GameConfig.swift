@@ -3579,16 +3579,18 @@ enum GameConfig {
 
         /// Foam bombs for everybody whatever their level, while they are being
         /// tried out (Nov 2026). Set false to put them behind level 25.
-        static let testingFoam = true
+        // Off (Dec 2026: "items that havent been unlocked shouldnt spawn in
+        // the game before they are unlocked ever").
+        static let testingFoam = false
 
         /// Spikes for everybody whatever their level, while they are being
         /// tried out (Nov 2026). Set false to put them behind level 3.
-        static let testingSpikes = true
+        static let testingSpikes = false
 
         /// Fireworks for everybody whatever their level, while they are being
         /// tried out (Nov 2026). Set false to put them behind level 49. Where
         /// they come from is not changed: raid chests and supply drops only.
-        static let testingFireworks = true
+        static let testingFireworks = false
 
         /// While testing, fireworks also turn up in ordinary crates at this
         /// weight, and raid chests and supply drops get it added on (Nov 2026):
@@ -4319,7 +4321,11 @@ enum GameConfig {
         /// on a ring of radius eighteen meant there was usually one within a few
         /// seconds of wherever you were standing, and a machine you stumble over is
         /// not a place worth fighting over.
-        static let count = 4
+        ///
+        /// Six (Dec 2026: "I want there to be some more shops around the map"):
+        /// in the 3D world these are the shop kiosks, and four left whole
+        /// stretches of the map a long walk from one.
+        static let count = 6
 
         /// Footprint in tiles. The art measures 496 x 808 opaque pixels - a ratio
         /// of 0.61 against the 0.67 of a 2 x 3 block, close enough to sit on the

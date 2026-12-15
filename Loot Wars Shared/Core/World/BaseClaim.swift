@@ -32,3 +32,15 @@ struct BaseClaim {
                                 row: centre.row - size / 2)
     }
 }
+
+extension BaseClaim {
+    /// Whether a tile is inside this claim or within `gap` tiles of it.
+    func isNear(_ tile: GridPoint, within gap: Int) -> Bool {
+        tile.col >= origin.col - gap && tile.col < origin.col + size + gap
+            && tile.row >= origin.row - gap && tile.row < origin.row + size + gap
+    }
+
+    /// Tiles kept between a base and a crate (Dec 2026: "lootboxes shouldnt
+    /// spawn too close to ... bases").
+    static let crateGap = 2
+}

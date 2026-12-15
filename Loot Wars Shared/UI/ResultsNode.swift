@@ -99,6 +99,10 @@ final class ResultsNode: SKNode {
     private let stageCount = SKLabelNode()
     private let nextUnlock = SKNode()
     private let nextPlate = SKShapeNode()
+    /// The square behind the next unlock's picture: its rarity's card.
+    private let nextSlot = SKShapeNode()
+    /// The next unlock's rarity colour, nil for a skin.
+    private var nextColour: SKColor?
     private let nextContent = SKNode()
     private let nextArt = SKNode()
     private let nextHeading = SKLabelNode()
@@ -782,8 +786,9 @@ final class ResultsNode: SKNode {
         nextUnlock.zPosition = 2
         stagePanel.addChild(nextUnlock)
 
-        let slot = SKShapeNode(path: CGPath(roundedRect: CGRect(x: -32, y: -32, width: 64, height: 64),
-                                            cornerWidth: 14, cornerHeight: 14, transform: nil))
+        let slot = nextSlot
+        slot.path = CGPath(roundedRect: CGRect(x: -32, y: -32, width: 64, height: 64),
+                           cornerWidth: 14, cornerHeight: 14, transform: nil)
         slot.fillColor = SKColor(white: 1, alpha: 0.08)
         slot.strokeColor = .clear
         slot.position = CGPoint(x: -width / 2 + 44, y: 0)
@@ -1039,7 +1044,7 @@ final class ResultsNode: SKNode {
                                                          colour: ResultsNode.gold)
         nextLeft.attributedText = nil
         setMeter(1)
-        nextPlate.strokeColor = ResultsNode.gold
+        nextPlate.strokeColor = nextColour ?? ResultsNode.gold
         nextPlate.lineWidth = 2.5
         Motion.punch(nextArt, by: 0.45)
         Motion.punch(nextUnlock, by: 0.06)
@@ -1054,7 +1059,6 @@ final class ResultsNode: SKNode {
             .fadeOut(withDuration: 0.15),
             .run { [weak self] in
                 guard let self else { return }
-                self.nextPlate.strokeColor = SKColor(white: 1, alpha: 0.12)
                 self.nextPlate.lineWidth = 1.5
                 self.pickTarget(after: level)
                 self.setStageXP(self.stageXP)
@@ -1082,9 +1086,28 @@ final class ResultsNode: SKNode {
         }
         nextArt.setScale(1)
 
+        // In the unlock's own rarity (Dec 2026: "next unlocks should utilise
+        // the item rarity"): its picture on that rarity's card, as in the shop
+        // and on the roadmap, the edge of the panel and the meter in its
+        // colour, and the heading too. A skin has no rarity and keeps the
+        // plain look.
+        let rarity = shown?.feature.map { RoadmapSheetContent.cardRarity(of: $0) }
+        nextColour = rarity.map { RenderPalette.colour(of: $0) }
+        if let colour = nextColour {
+            nextSlot.fillColor = colour
+            nextSlot.strokeColor = ColourMix.mix(colour, .black, 0.45)
+            nextSlot.lineWidth = 2.5
+            nextPlate.strokeColor = colour.withAlphaComponent(0.55)
+            meterFill.fillColor = colour
+        } else {
+            nextSlot.fillColor = SKColor(white: 1, alpha: 0.08)
+            nextSlot.strokeColor = .clear
+            nextPlate.strokeColor = SKColor(white: 1, alpha: 0.12)
+            meterFill.fillColor = ResultsNode.gold
+        }
         nextHeading.attributedText = MenuButtonNode.text(target == nil ? "ALL UNLOCKED" : "NEXT UNLOCK",
                                                          size: 10, weight: .heavy,
-                                                         colour: RenderPalette.menuPlay.face)
+                                                         colour: nextColour ?? RenderPalette.menuPlay.face)
         nextName.setScale(1)
         nextName.attributedText = ResultsNode.ink(shown?.title ?? "", size: 17, weight: .heavy)
         nextName.setScale(min(1, 236 / max(1, nextName.frame.width)))

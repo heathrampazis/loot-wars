@@ -76,6 +76,10 @@ final class TutorialDirector {
     private var atKiosk = false
     private var needsBandage = false
     private var dummyWeakened = false
+    /// A step's planted crate has been moved up to you once already.
+    private var nudged = false
+    /// When the bomb lesson's crate let its bombs out.
+    private var bombsOutAt: Double?
 
     private var step: Step?
     private var stepAt: Double = 0
@@ -147,7 +151,7 @@ final class TutorialDirector {
         // Each step also passes the moment you have already done what it asks,
         // so the prompts keep up with somebody running ahead of them.
         case .welcome:
-            if age > 3.6 || moved(me) > 1.5 { enter(.home, world: world, me: me) }
+            if age > 2.5 || moved(me) > 1.5 { enter(.home, world: world, me: me) }
 
         case .home:
             // The arrow is on the nearest square of wall still to go up - the
@@ -165,7 +169,12 @@ final class TutorialDirector {
                 let next = gaps.min { ($0.center - me.position).length < ($1.center - me.position).length }
                 Stage3D.shared.guide = next?.center ?? world.claim(for: me.team)?.centreTile.center
             }
-            if age > 60 { done(.crate, world: world, me: me) }
+            // Taking too long: the rest of the wall goes up by itself, so the
+            // lessons after it (which need a base) still work.
+            if age > 40 {
+                finishBase(me.team, world: world)
+                done(.crate, world: world, me: me)
+            }
 
         case .ownChest:
             if let id = myChest, world.reachableChest(for: me)?.id == id {
@@ -175,7 +184,17 @@ final class TutorialDirector {
             if age > 10 { done(.free, world: world, me: me) }
 
         case .crate:
-            if opened(world) { done(.loot, world: world, me: me) }
+            if opened(world) {
+                done(.loot, world: world, me: me)
+            } else if age > 30 {
+                // Never reached it: its gear comes to you instead.
+                handOver(world: world, me: me)
+                done(.loot, world: world, me: me)
+            } else if age > 15, !nudged {
+                // Not found yet: a fresh one right in front of you.
+                nudged = true
+                replant(world: world, me: me)
+            }
 
         case .loot:
             let left = cratePlace.map { spot in
@@ -192,31 +211,58 @@ final class TutorialDirector {
                     needsBandage = false
                     Stage3D.shared.guide = nil
                     focus = .heal
-                    prompt.show("Now heal up", detail: "Tap the heal button, or the bandage on your bar")
+                    prompt.show("Now heal up", detail: "Tap the glowing heal button")
                 }
             }
-            if me.health > healthBefore || age > 45 { done(.shoot, world: world, me: me) }
+            if me.health > healthBefore { done(.shoot, world: world, me: me) }
+            if age > 25 {
+                // Patched up for you, and on to the next thing.
+                var player = me
+                player.health = max(player.health, player.maxHealth)
+                world.actors[me.id] = player
+                done(.shoot, world: world, me: me)
+            }
 
         case .shoot:
             if let dummy, var foe = world.actors[dummy], foe.isAlive {
                 Stage3D.shared.guide = foe.position
                 // Still missing after a while: one more hit will do it.
-                if age > 20, !dummyWeakened {
+                if age > 12, !dummyWeakened {
                     dummyWeakened = true
                     foe.health = 1
                     world.actors[dummy] = foe
                 }
+                // Still not: on without it, rather than stuck here.
+                if age > 30 { done(.bombCrate, world: world, me: me) }
             } else {
-                slow?(1.2)
+                slow?(0.8)
                 done(.bombCrate, world: world, me: me)
             }
 
         case .bombCrate:
-            if opened(world) {
-                Stage3D.shared.guide = cratePlace
-                prompt.show("Pick up the bombs", detail: "Bombs blow holes in walls")
+            // Nothing to raid on this map: straight on to the kiosk.
+            guard raidTeam != nil else {
+                done(.tickets, world: world, me: me)
+                return
             }
-            if me.inventory.count(of: .bomb) > 0 { done(.blast, world: world, me: me) }
+            if opened(world) {
+                bombsOutAt = clock
+                Stage3D.shared.guide = cratePlace
+                prompt.show("Pick up the bombs", detail: "Walk over them")
+            }
+            if me.inventory.count(of: .bomb) > 0 {
+                done(.blast, world: world, me: me)
+            } else if let out = bombsOutAt, clock - out > 8 {
+                // Out but not picked up (a full bag, or walked past): put in
+                // your bag for you.
+                giveBombs(world: world, me: me)
+            } else if crate != nil, age > 30 {
+                handOver(world: world, me: me)
+                bombsOutAt = clock
+            } else if crate != nil, age > 15, !nudged {
+                nudged = true
+                replant(world: world, me: me)
+            }
 
         case .blast:
             keepOwnersAway(world)
@@ -225,11 +271,20 @@ final class TutorialDirector {
                 // Aimed at the wall: the bomb button has come up, and the game
                 // all but stops while you find it.
                 bombLit = true
-                prompt.show("Tap the bomb button!", detail: "It lit up - you're aiming right at their wall")
+                prompt.show("Tap the bomb button!", detail: "It's glowing - tap it now")
             }
-            if broken {
-                slow?(1.0)
+            if raidWalls.isEmpty {
+                done(.tickets, world: world, me: me)
+            } else if broken {
+                slow?(0.8)
                 done(.flag, world: world, me: me)
+            } else if age > 60, world.bombs.isEmpty {
+                // A long while and still standing: the nearest piece of their
+                // wall comes down for you.
+                if let wall = raidWalls.min(by: { ($0.center - me.position).length < ($1.center - me.position).length }) {
+                    world.setTile(.floor, at: wall)
+                    world.record(.blast(at: wall.center))
+                }
             } else if me.inventory.count(of: .bomb) == 0, crate == nil, world.bombs.isEmpty, age > 2 {
                 // Missed, and out of bombs: another crate with one in it.
                 plantCrate(near: me.position, toward: raidCentre(world) ?? me.position, giving: [.item(.bomb)],
@@ -247,8 +302,11 @@ final class TutorialDirector {
                     return
                 }
             }
-            if let team = raidTeam, !world.hasFlag(team) { done(.raidChest, world: world, me: me) }
-            if age > 40 { done(.raidChest, world: world, me: me) }
+            if let team = raidTeam {
+                if !world.hasFlag(team) { done(.raidChest, world: world, me: me) }
+                Stage3D.shared.guide = world.flagPosition(of: team)
+            }
+            if age > 30 { done(.raidChest, world: world, me: me) }
 
         case .raidChest:
             keepOwnersAway(world)
@@ -265,8 +323,9 @@ final class TutorialDirector {
                 gone = chest.looted || chest.contents.slots.allSatisfy { stack in stack == nil }
             }
             if gone, crackedAt == nil { crackedAt = clock }
-            if let at = crackedAt, clock - at > 4 { done(.tickets, world: world, me: me) }
-            if age > 45 { done(.tickets, world: world, me: me) }
+            if raidChest == nil { done(.tickets, world: world, me: me) }
+            if let at = crackedAt, clock - at > 3 { done(.tickets, world: world, me: me) }
+            if age > 30 { done(.tickets, world: world, me: me) }
 
         case .tickets:
             // Three handfuls out of the kiosk, just enough for a bandage, rather
@@ -276,7 +335,16 @@ final class TutorialDirector {
                 payoutAt = clock
                 world.spawnGroundItem(.token(ticketsOwed.removeFirst()), at: spot, from: machine.centre)
             }
-            if (ticketsOwed.isEmpty && me.tokens >= ticketTarget) || age > 25 {
+            if kiosk == nil {
+                // No kiosk to be had: past the shop lessons.
+                done(.ownChest, world: world, me: me)
+            } else if (ticketsOwed.isEmpty && me.tokens >= ticketTarget) || age > 20 {
+                // Enough to buy with, collected or not.
+                if me.tokens < ticketTarget {
+                    var player = me
+                    player.tokens = ticketTarget
+                    world.actors[me.id] = player
+                }
                 done(.shop, world: world, me: me)
             }
 
@@ -291,7 +359,7 @@ final class TutorialDirector {
                 atKiosk = true
                 prompt.show("Tap the kiosk", detail: "Pick something you can afford")
             }
-            if age > 45 { done(.ownChest, world: world, me: me) }
+            if kiosk == nil || age > 35 { done(.ownChest, world: world, me: me) }
 
         case .free:
             if age > 5 { prompt.dismiss() }
@@ -309,6 +377,8 @@ final class TutorialDirector {
     private func enter(_ next: Step, world: World, me: Actor) {
         step = next
         stepAt = clock
+        nudged = false
+        bombsOutAt = nil
         focus = nil
         Stage3D.shared.guide = nil
         if let number = TutorialDirector.lessons.firstIndex(of: next) {
@@ -325,7 +395,7 @@ final class TutorialDirector {
 
         case .home:
             focus = .moveStick
-            prompt.show("Build your base", detail: "Drag the left stick to walk the outline - walls go up as you go")
+            prompt.show("Build your base", detail: "Walk along the glowing tiles - walls pop up as you go")
 
         case .ownChest:
             // A chest of your own, in your base.
@@ -345,26 +415,25 @@ final class TutorialDirector {
             plantCrate(near: me.position, toward: centre,
                        giving: [.item(.helmet(helmet)), .item(.blaster(blaster)), .item(.bandage)], world: world)
             Stage3D.shared.guide = cratePlace
-            prompt.show("Open the crate", detail: "Walk up to it - it opens by itself")
+            prompt.show("Open the crate", detail: "Follow the arrow and walk into it")
 
         case .loot:
             Stage3D.shared.guide = cratePlace
-            prompt.show("Grab your loot", detail: "Walk over it - better gear goes straight on")
+            prompt.show("Grab your loot", detail: "Walk over it to pick it up")
 
         case .heal:
             var player = me
             player.health = max(1, player.maxHealth * 2 / 5)
             world.actors[me.id] = player
             healthBefore = player.health
-            slow?(0.8)
             if ConsumableSystem.bestHeal(for: me) == nil {
                 needsBandage = true
                 plantCrate(near: me.position, toward: centre, giving: [.item(.bandage)], world: world)
                 Stage3D.shared.guide = cratePlace
-                prompt.show("Ouch - you're hurt!", detail: "Open that crate - there's a bandage in it")
+                prompt.show("You're hurt!", detail: "Walk into the crate for a bandage")
             } else {
                 focus = .heal
-                prompt.show("Ouch - you're hurt!", detail: "Tap the heal button, or the bandage on your bar")
+                prompt.show("You're hurt!", detail: "Tap the glowing heal button")
             }
 
         case .shoot:
@@ -381,7 +450,7 @@ final class TutorialDirector {
                 Stage3D.shared.guide = placed.position
             }
             focus = .aimStick
-            prompt.show("Shoot the enemy!", detail: "Drag the right stick toward them - you fire as you aim")
+            prompt.show("Shoot the enemy!", detail: "Push the right stick toward them")
 
         case .bombCrate:
             world.bombGraceWaived = true
@@ -389,7 +458,7 @@ final class TutorialDirector {
             plantCrate(near: me.position, toward: raidCentre(world) ?? centre,
                        giving: [.item(.bomb), .item(.bomb)], world: world)
             Stage3D.shared.guide = cratePlace
-            prompt.show("Time to raid!", detail: "Open the crate - inside is how you get into the \(raidName) base")
+            prompt.show("Get some bombs", detail: "Walk into the crate")
 
         case .blast:
             crate = nil
@@ -398,37 +467,35 @@ final class TutorialDirector {
             Stage3D.shared.guide = nearest?.center
             bombLit = false
             focus = .bomb
-            slow?(0.8)
-            prompt.show("Aim at the \(raidName) wall", detail: "Point the right stick at the arrow - a bomb button pops up")
+            prompt.show("Blow up the \(raidName) wall", detail: "Push the right stick at the arrow")
 
         case .flag:
             Stage3D.shared.guide = raidTeam.flatMap { world.flagPosition(of: $0) }
-            prompt.show("Take the \(raidName) flag", detail: "Stand by it until it's yours")
+            prompt.show("Steal their flag", detail: "Stand next to it")
 
         case .raidChest:
             crackedAt = nil
             Stage3D.shared.guide = raidChest.flatMap { world.chests[$0]?.position }
             // Opened, not shot (Dec 2026: "enemy chests shouldnt be shot, they
             // should be opened and looted like regular items").
-            prompt.show("Now raid their chest", detail: "Walk up to it to open it, then grab the loot")
+            prompt.show("Loot their chest", detail: "Walk up to it")
 
         case .tickets:
             // The kiosk pops up now, by your base where you can see it, with
             // the arrow on it and a moment's slow to look.
             kiosk = placeKiosk(world: world, me: me)
-            slow?(0.7)
             // Enough for a bandage, and never fewer than three - in three handfuls.
             let need = max(3, (ShopSystem.price(of: .bandage) ?? 9) - me.tokens)
             ticketsOwed = [need / 3, need / 3, need - 2 * (need / 3)].filter { $0 > 0 }
             ticketTarget = me.tokens + need
             payoutAt = clock + 0.4    // once it has popped up
             Stage3D.shared.guide = kiosk.flatMap { world.arcades[$0]?.centre }
-            prompt.show("Collect tickets", detail: "Kiosks pay out tickets - grab them")
+            prompt.show("Grab the tickets", detail: "Walk over them")
 
         case .shop:
             Stage3D.shared.guide = kiosk.flatMap { world.arcades[$0]?.centre }
             atKiosk = false
-            prompt.show("Buy something", detail: "Walk up to the kiosk, then tap it to shop")
+            prompt.show("Buy something", detail: "Walk to the kiosk and tap it")
 
         case .free:
             isFree = true
@@ -440,7 +507,6 @@ final class TutorialDirector {
             // the field down to one easy rival, who comes for you.
             world.duration = max(1, world.elapsed / 0.92)
             thinField(world: world, me: me)
-            slow?(1.0)
             prompt.show("Final battle!", detail: "One rival left - take them down to win")
         }
     }
@@ -448,23 +514,20 @@ final class TutorialDirector {
     // MARK: - Pace
 
     private func steerPace(step: Step, age: Double, world: World, bombReady: Bool, dt: TimeInterval) {
+        // Light now (Dec 2026: "sometimes its slowing down for way too
+        // long"): only the bomb is slowed for, and only while it matters.
         var want = 1.0
         switch step {
-        case .shoot: want = 0.6
-        case .heal: want = needsBandage ? 0.85 : 0.5
         case .blast:
             if world.bombs.contains(where: { $0.owner == world.localPlayerID }) {
-                want = 0.3
+                want = 0.55
             } else if bombReady {
-                want = 0.35
-            } else {
-                want = 0.75
+                want = 0.7
             }
-        case .free: want = 1
         default: break
         }
-        // A moment to read each new prompt.
-        if step != .free, age < 1.1 { want = min(want, 0.45) }
+        // A beat to see each new prompt.
+        if step != .free, age < 0.5 { want = min(want, 0.8) }
         pace += (want - pace) * min(1, dt * 5)
     }
 
@@ -673,6 +736,66 @@ final class TutorialDirector {
             }
             raidChest = id
         }
+    }
+
+    // MARK: - Making sure every step can finish (Dec 2026)
+    //
+    // Heath: "sometimes steps just dont work. it needs to feel seamless and
+    // super super easy to follow". Every step now has a way through that does
+    // not depend on the player finding the exact thing: a crate not found is
+    // moved up in front of you, then its gear handed over; bombs not picked
+    // up are put in your bag; a wall still standing comes down; a base not
+    // finished is finished; a heal not taken is given; a kiosk that could not
+    // be put down skips its lessons; and no lesson waits more than half a
+    // minute or so.
+
+    /// The planted crate moved up to just in front of you, same gift.
+    private func replant(world: World, me: Actor) {
+        if let id = crate { world.removeLootbox(id) }
+        let gift = crateGift
+        let ahead = me.position + Vec2.fromAngle(me.aim.angle) * 2
+        plantCrate(near: me.position, toward: ahead, giving: gift, world: world)
+        Stage3D.shared.guide = cratePlace
+    }
+
+    /// The planted crate's gift put down at your feet instead, and the crate
+    /// gone.
+    private func handOver(world: World, me: Actor) {
+        if let id = crate { world.removeLootbox(id) }
+        crate = nil
+        for gift in crateGift {
+            world.spawnGroundItem(gift, at: world.scatteredSpot(near: me.position), from: me.position)
+        }
+        crateGift = []
+        cratePlace = me.position
+        Stage3D.shared.guide = nil
+    }
+
+    /// Two bombs in your bag, making room if it is full.
+    private func giveBombs(world: World, me: Actor) {
+        var player = me
+        for _ in 0..<2 {
+            if !player.inventory.add(.bomb), let last = player.inventory.slots.indices.last {
+                // Full: the last slot's stack goes on the ground beside you.
+                while let type = player.inventory.consume(at: last) {
+                    world.spawnGroundItem(.item(type), at: world.scatteredSpot(near: me.position),
+                                          from: me.position)
+                }
+                _ = player.inventory.add(.bomb)
+            }
+        }
+        world.actors[me.id] = player
+        bombsOutAt = nil
+    }
+
+    /// The rest of a team's planned wall put up, so its base is shut.
+    private func finishBase(_ team: TeamID, world: World) {
+        guard let layout = world.baseLayouts[team] else { return }
+        for tile in layout.tiles where world.map[tile].blockOwner == nil {
+            guard !world.actors.values.contains(where: { $0.overlaps(tile) }) else { continue }
+            world.setTile(.block(owner: team), at: tile)
+        }
+        world.recordSealIfNeeded(for: team)
     }
 
     // MARK: - Helpers

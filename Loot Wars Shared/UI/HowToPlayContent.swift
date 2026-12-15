@@ -102,7 +102,9 @@ final class HowToPlayContent: MenuSheetContent {
         index = min(index, pageCount - 1)
 
         // The picture takes whatever height the text and dots leave.
-        let textBlock: CGFloat = 96
+        // Just the title now, no line under it (Dec 2026: "how to play doesnt
+        // need the sub titles just the titles").
+        let textBlock: CGFloat = 64
         pictureHeight = max(110, min(230, maxHeight - textBlock))
         total = pictureHeight + textBlock
 
@@ -150,21 +152,16 @@ final class HowToPlayContent: MenuSheetContent {
         picture.zPosition = 1
         root.addChild(picture)
 
+        // Plain, in the sheet's own ink (Dec 2026: the title's lettering
+        // "doesnt look right as the title of each how to play screen") - the
+        // heading over the sheet keeps it.
         let title = SKLabelNode()
-        title.attributedText = HowToPlayContent.text(page.title, size: 17, weight: .bold,
+        title.attributedText = HowToPlayContent.text(page.title, size: 19, weight: .heavy,
                                                      colour: RenderPalette.menuInk)
         title.verticalAlignmentMode = .center
-        title.position = CGPoint(x: 0, y: -pictureHeight - 20)
+        title.horizontalAlignmentMode = .center
+        title.position = CGPoint(x: 0, y: -pictureHeight - 24)
         root.addChild(title)
-
-        let body = SKLabelNode()
-        body.attributedText = HowToPlayContent.text(page.body, size: 13, weight: .regular,
-                                                    colour: SKColor(white: 0, alpha: 0.55))
-        body.numberOfLines = 0
-        body.preferredMaxLayoutWidth = width - 30
-        body.verticalAlignmentMode = .top
-        body.position = CGPoint(x: 0, y: -pictureHeight - 34)
-        root.addChild(body)
 
         return root
     }

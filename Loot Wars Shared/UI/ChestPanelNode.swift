@@ -52,7 +52,7 @@ final class ChestPanelNode: SKNode {
     /// panel where nothing else on this screen lives, and it was a second way of
     /// saying the thing the shop already says with a cross in its own top-right
     /// corner. Somebody who has closed the shop once knows how to close this.
-    private static let backSize = CGSize(width: 38, height: 38)
+    private static let backSize = CGSize(width: 44, height: 44)
 
     static var size: CGSize {
         let count = CGFloat(Inventory.slotCount)
@@ -78,18 +78,7 @@ final class ChestPanelNode: SKNode {
         isHidden = true
 
         let size = ChestPanelNode.size
-        let panel = SKShapeNode(rect: CGRect(x: -size.width / 2, y: -size.height / 2,
-                                             width: size.width, height: size.height),
-                                cornerRadius: 22)
-        panel.fillColor = RenderPalette.hudPanel
-        addChild(panel)
-
-        // A hairline of light along the edge, exactly as the shop wears. Small, and
-        // it does more than it sounds: the panel and the map behind it are both
-        // mid-toned, and without an edge the corners dissolve into whatever happens
-        // to be under them.
-        panel.strokeColor = SKColor(white: 1, alpha: 0.10)
-        panel.lineWidth = 1
+        buildBody(size)
 
         for index in 0..<Inventory.slotCount {
             let slot = ItemSlotNode(side: ChestPanelNode.slotSize, glass: false)
@@ -103,6 +92,53 @@ final class ChestPanelNode: SKNode {
 
     required init?(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - The look (Dec 2026)
+    //
+    // Heath: "improve the chest UI. the entire thing + the exit button". It
+    // was the shop's plain dark slab. Now it looks like what it is - the
+    // inside of your chest: dark wood with a darker edge, a sunken tray the
+    // four slots sit in, and the game's own round red close button on the
+    // corner, the one the menu's cards use. Flat colours, no shine. (A gold
+    // rim and a YOUR CHEST tab were tried and taken off.)
+
+    private static let wood = SKColor(red: 0.20, green: 0.14, blue: 0.11, alpha: 0.94)
+    private static let woodDeep = SKColor(red: 0.12, green: 0.085, blue: 0.065, alpha: 0.85)
+
+    private func buildBody(_ size: CGSize) {
+        // A soft shadow under it, so it sits over the map rather than on it.
+        let shadow = SKShapeNode(rect: CGRect(x: -size.width / 2, y: -size.height / 2 - 5,
+                                              width: size.width, height: size.height),
+                                 cornerRadius: 22)
+        shadow.fillColor = SKColor(white: 0, alpha: 0.28)
+        shadow.strokeColor = .clear
+        shadow.zPosition = -2
+        addChild(shadow)
+
+        let panel = SKShapeNode(rect: CGRect(x: -size.width / 2, y: -size.height / 2,
+                                             width: size.width, height: size.height),
+                                cornerRadius: 22)
+        panel.fillColor = ChestPanelNode.wood
+        // A quiet edge, the wood a shade darker - not gold (Dec 2026: "i
+        // dont like the golden outline").
+        panel.strokeColor = SKColor(red: 0.09, green: 0.06, blue: 0.045, alpha: 1)
+        panel.lineWidth = 2.5
+        panel.zPosition = -1
+        addChild(panel)
+
+        // The tray the slots sit in, sunk a shade deeper.
+        let inset: CGFloat = 9
+        let tray = SKShapeNode(rect: CGRect(x: -size.width / 2 + inset, y: -size.height / 2 + inset,
+                                            width: size.width - inset * 2, height: size.height - inset * 2),
+                               cornerRadius: 15)
+        tray.fillColor = ChestPanelNode.woodDeep
+        tray.strokeColor = SKColor(white: 0, alpha: 0.35)
+        tray.lineWidth = 1.5
+        tray.zPosition = -0.5
+        addChild(tray)
+
+        // No name tab (Dec 2026: "i dont like ... the \"Your chest\"").
     }
 
     private static func centreX(of index: Int) -> CGFloat {
@@ -127,28 +163,14 @@ final class ChestPanelNode: SKNode {
         // be drawn on top of the top-right slot. Straddling the corner keeps it
         // clear of the row - and clear of slotIndex, which claims everything
         // within a slot's height of the middle.
-        back.position = CGPoint(x: size.width / 2 - 6, y: size.height / 2 + 6)
+        back.position = CGPoint(x: size.width / 2 - 4, y: size.height / 2 + 2)
+        back.zPosition = 6
 
-        let disc = SKShapeNode(circleOfRadius: box.width / 2)
-        disc.fillColor = SKColor(white: 0, alpha: 0.4)
-        disc.strokeColor = SKColor(white: 1, alpha: 0.3)
-        disc.lineWidth = 1.5
-        back.addChild(disc)
-
-        // Two strokes rather than a glyph: a cross is four points, and a font
-        // would have to be chosen for it.
-        let arm = box.width * 0.24
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: -arm, y: -arm))
-        path.addLine(to: CGPoint(x: arm, y: arm))
-        path.move(to: CGPoint(x: -arm, y: arm))
-        path.addLine(to: CGPoint(x: arm, y: -arm))
-
-        let cross = SKShapeNode(path: path)
-        cross.strokeColor = .white
-        cross.lineWidth = 3
-        cross.lineCap = .round
-        back.addChild(cross)
+        // The game's own close button - round, red, a white cross - as on
+        // the menu's cards (Dec 2026), rather than a faint dark disc.
+        let button = PanelArt.closeButton(radius: box.width / 2 - 2)
+        button.zPosition = 6
+        back.addChild(button)
 
         addChild(back)
     }

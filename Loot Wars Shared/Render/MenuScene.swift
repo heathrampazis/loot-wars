@@ -197,12 +197,12 @@ final class MenuScene: SKScene {
         roadmap.onTab = { [weak self] _ in
             guard let self else { return }
             SoundPlayer.shared.play(.select)
-            self.sheet.show(title: "RANK", content: self.rankPage)
+            self.sheet.show(title: "RANK", content: self.rankPage, lettered: true)
         }
         rankPage.onTab = { [weak self] _ in
             guard let self else { return }
             SoundPlayer.shared.play(.select)
-            self.sheet.show(title: "ROADMAP", content: self.roadmap)
+            self.sheet.show(title: "ROADMAP", content: self.roadmap, lettered: true)
         }
 
         // A roadmap card to its own page, and back.
@@ -210,11 +210,11 @@ final class MenuScene: SKScene {
             guard let self else { return }
             self.featureDetail.feature = feature
             self.featureDetail.level = level
-            self.sheet.show(title: feature.title.uppercased(), content: self.featureDetail)
+            self.sheet.show(title: "ROADMAP", content: self.featureDetail, lettered: true)
         }
         featureDetail.onBack = { [weak self] in
             guard let self else { return }
-            self.sheet.show(title: "ROADMAP", content: self.roadmap)
+            self.sheet.show(title: "ROADMAP", content: self.roadmap, lettered: true)
         }
 
         // Before anything asks for a sound. See SoundPlayer.warm.
@@ -266,6 +266,8 @@ final class MenuScene: SKScene {
         if scenery3D {
             backdrop.build()
             if let made = backdrop.generated {
+                // The menu is always in daylight; matches roll their own.
+                Stage3D.timeOfDay = .day
                 Stage3D.shared.begin(map: made.map, biomes: made.biomes, claims: made.claims, trees: made.trees,
                                      by: self, menu: true)
                 backgroundColor = .clear
@@ -736,7 +738,7 @@ final class MenuScene: SKScene {
             SoundPlayer.shared.play(.select)
             badge.press { [weak self] in
                 guard let self else { return }
-                self.sheet.open(title: "ROADMAP", content: self.roadmap, on: self.uiSize)
+                self.sheet.open(title: "ROADMAP", content: self.roadmap, on: self.uiSize, lettered: true)
             }
             return
         }
@@ -802,7 +804,7 @@ final class MenuScene: SKScene {
         } else if button === infoButton {
             button.release { [weak self] in
                 guard let self else { return }
-                self.sheet.open(title: "HOW TO PLAY", content: self.howToPlay, on: self.uiSize)
+                self.sheet.open(title: "HOW TO PLAY", content: self.howToPlay, on: self.uiSize, lettered: true)
             }
         } else if button === skinsButton {
             button.release { [weak self] in

@@ -97,6 +97,9 @@ enum SpikeSystem {
         for spot in footprint.tiles {
             guard ground.contains(spot),
                   spot != claim.centreTile,
+                  // Never on the wall's own line (Dec 2026), where it would
+                  // stand in the way of the wall going back up.
+                  world.baseLayouts[actor.team]?.tiles.contains(spot) != true,
                   world.map[spot] == .floor,
                   !world.structureOccupies(spot),
                   !world.treeTiles.contains(spot),
@@ -133,6 +136,9 @@ enum SpikeSystem {
         for spot in moved.tiles {
             guard ground.contains(spot),
                   spot != claim.centreTile,
+                  // Never on the wall's own line (Dec 2026), where it would
+                  // stand in the way of the wall going back up.
+                  world.baseLayouts[actor.team]?.tiles.contains(spot) != true,
                   world.map[spot] == .floor,
                   !world.structureOccupies(spot),
                   !world.treeTiles.contains(spot),

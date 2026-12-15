@@ -78,11 +78,13 @@ final class Stage3D {
     let overlay = SKNode()
 
     private var time: Double = 0
-    private var quakeStart: Double = -10
-    private var quakeStrength: Float = 0
+    /// How hard the camera is being knocked about right now. It only ever
+    /// dies away (Dec 2026: the screen was "permanently shaking" - overlapping
+    /// blasts kept restarting a shake at full strength); see quake.
+    private var quakeTrauma: Float = 0
+    private var quakeFade: Float = 8
+    private var lastQuake: Double = -10
     private static let quakeLife: Double = 0.34
-    /// How long the shake running now lasts - a bomb's is longer (Dec 2026).
-    private var quakeLength: Double = Stage3D.quakeLife
 
     /// Shakes the camera for a blast at `at`, harder the closer it is to the
     /// middle of the screen.
@@ -90,10 +92,13 @@ final class Stage3D {
         let dx = Float(at.x) - lookX, dz = -Float(at.y) - lookZ
         let near = max(0, 1 - (dx * dx + dz * dz).squareRoot() / reach)
         guard near > 0.05 else { return }
-        let fresh = time - quakeStart >= quakeLength
-        quakeStrength = max(fresh ? 0 : quakeStrength, strength * near)
-        quakeLength = fresh ? life : max(quakeLength - (time - quakeStart), life)
-        quakeStart = time
+        // A blast hard on the heels of another only tops the shake up a
+        // little, so a run of bombs is felt but never piles up.
+        let soon = time - lastQuake < 0.6
+        lastQuake = time
+        let kick = strength * near * (soon ? 0.4 : 1)
+        quakeTrauma = min(0.3, max(quakeTrauma, kick))
+        quakeFade = 3 / Float(max(0.1, life))
     }
     private var lastDt: Double = 1.0 / 60
     private var frameParity = false
@@ -172,6 +177,12 @@ final class Stage3D {
     /// Blocks rising into place, per team, by map index, and when they began.
     /// They rise as part of the team's one wall, which is rebuilt as they do.
     private var growing: [TeamID: [Int: Double]] = [:]
+    /// Other teams' blocks on their way up, each a block of its own that
+    /// grows every frame - see syncWalls.
+    private var risers: [TeamID: [Int: SCNNode]] = [:]
+    /// Risers that have landed, kept a moment for the wall's square to be
+    /// rebuilt with them standing, then removed.
+    private var landedRisers: [(node: SCNNode, at: Double)] = []
 
     private var actors: [ActorID: ActorRig] = [:]
     private var items: [GroundItemID: ItemRig] = [:]
@@ -421,6 +432,14 @@ final class Stage3D {
             isPicture = true
             Stage3D.pictures += 1
         }
+        if picture {
+            // Its own lights to day. The toon tint is shared by every scene,
+            // so it goes back to the setting's straight away, and is only
+            // daylight for the moment each picture is taken - see drawPicture.
+            forcedTime = .day
+            applyTime()
+            ToonMaterials.setTint(Stage3D.timeOfDay.tint)
+        }
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let renderer = SCNRenderer(device: device, options: nil)
         renderer.scene = scene
@@ -438,7 +457,10 @@ final class Stage3D {
     func drawPicture(pixelsPerPoint: CGFloat = 2) {
         guard let renderer = pictureRenderer, let sprite = pictureSprite, viewSize.width > 0 else { return }
         let pixels = CGSize(width: viewSize.width * pixelsPerPoint, height: viewSize.height * pixelsPerPoint)
+        let shared = ToonMaterials.tint
+        if let forced = forcedTime, forced.tint != shared { ToonMaterials.setTint(forced.tint) }
         let image = renderer.snapshot(atTime: time, with: pixels, antialiasingMode: .multisampling2X)
+        if ToonMaterials.tint != shared { ToonMaterials.setTint(shared) }
         sprite.texture = SKTexture(image: image)
         sprite.size = viewSize
     }
@@ -508,6 +530,8 @@ final class Stage3D {
     }
 
     private func reset() {
+        quakeTrauma = 0
+        lastQuake = -10
         hideStage()
         for child in content.childNodes { child.removeFromParentNode() }
         for child in effects.childNodes { child.removeFromParentNode() }
@@ -556,6 +580,8 @@ final class Stage3D {
         falls.removeAll()
         pops.removeAll()
         growing.removeAll()
+        risers.removeAll()
+        landedRisers.removeAll()
         fade.removeAll()
         builtLevels.removeAll()
         fx.removeAll()
@@ -844,12 +870,13 @@ final class Stage3D {
         var target = F3(Float(focus.x - jolt.x), Stage3D.targetHeight, -Float(focus.y - jolt.y))
         // A blast close by knocks the camera about for a moment (the 2D shake
         // moves the world layer, which a 3D match hides).
-        let age = time - quakeStart
-        if age >= 0, age < quakeLength {
-            let fade = Float(1 - age / quakeLength)
-            let a = quakeStrength * fade * fade
-            target.x += a * Float(sin(age * 71))
-            target.z += a * 0.7 * Float(cos(age * 59))
+        if quakeTrauma > 0 {
+            let a = quakeTrauma
+            target.x += a * Float(sin(time * 71))
+            target.z += a * 0.7 * Float(cos(time * 59))
+            // Dies away on its own every frame, and is gone once it is tiny.
+            quakeTrauma *= exp(-quakeFade * Float(dt))
+            if quakeTrauma < 0.004 { quakeTrauma = 0 }
         }
         let tilesTall = Float(screenHeight * camera.yScale / GridGeometry.length(ofTiles: 1))
         let p = Stage3D.pitch
@@ -947,11 +974,24 @@ final class Stage3D {
                         // performance): out of view it is just there.
                         if inView(GridPoint(col: index % width, row: index / width).center, pad: 2) {
                             rising[index] = time
+                            // Somebody else's: a block of its own rises every
+                            // frame (Dec 2026: "when enemies build bases them
+                            // walls are really low FPS building ... it looks
+                            // ugly"), and the wall's square is rebuilt only
+                            // when it lands - smooth, and still cheap.
+                            if team != mine {
+                                risers[team, default: [:]][index]?.removeFromParentNode()
+                                let riser = block(team, at: index, width: width)
+                                riser.scale = SCNVector3(1, 0.01, 1)
+                                risers[team, default: [:]][index] = riser
+                            }
                         }
                         touch(team, index)
                     }
                     for index in before.subtracting(after) {
                         rising[index] = nil
+                        risers[team]?[index]?.removeFromParentNode()
+                        risers[team]?[index] = nil
                         if inView(GridPoint(col: index % width, row: index / width).center, pad: 2) {
                             vanish(block(team, at: index, width: width))
                         }
@@ -965,6 +1005,14 @@ final class Stage3D {
             }
         }
 
+        // Landed risers go once their square has had time to be rebuilt
+        // (it may wait a few frames for the build budget).
+        landedRisers.removeAll { landed in
+            guard time - landed.at > 0.25 else { return false }
+            landed.node.removeFromParentNode()
+            return true
+        }
+
         // Rising blocks: rebuilt as they rise - yours every frame, the others'
         // a dozen times a second - and once more when they land.
         var heights: [TeamID: [GridPoint: Float]] = [:]
@@ -975,14 +1023,29 @@ final class Stage3D {
                 if t >= 1 {
                     still[index] = nil
                     touch(team, index)
+                    if let riser = risers[team]?[index] {
+                        // Swapped for the wall itself on the frame the square
+                        // is rebuilt with it standing.
+                        landedRisers.append((riser, time))
+                        risers[team]?[index] = nil
+                    }
                     continue
                 }
                 let tile = GridPoint(col: index % width, row: index / width)
                 // Eased, with no overshoot (Dec 2026, "even more seamless"):
                 // a block that sprang up past its neighbours stood proud of
                 // the wall for a moment, outlined all round.
-                heights[team, default: [:]][tile] = Float(max(0.01, Stage3D.cubicOut(t)))
-                if team == mine || time - (chunkBuiltAt[key(team, index)] ?? -1) >= 0.08 { touch(team, index) }
+                let height = Float(max(0.01, Stage3D.cubicOut(t)))
+                if team == mine {
+                    heights[team, default: [:]][tile] = height
+                    touch(team, index)
+                } else if let riser = risers[team]?[index] {
+                    // Left out of its square while it rises; its own block grows.
+                    heights[team, default: [:]][tile] = 0.001
+                    riser.scale = SCNVector3(1, height, 1)
+                } else {
+                    heights[team, default: [:]][tile] = height
+                }
             }
             growing[team] = still.isEmpty ? nil : still
         }
@@ -1219,6 +1282,10 @@ final class Stage3D {
         /// resistance bubble), and the clocks its effects keep.
         var perkFX: SCNNode?
         var perkTick: Double = 0
+        /// Speed's streak: the band itself, and where the figure has been
+        /// over the last moment - see speedTrail.
+        var trail: SCNNode?
+        var trailPoints: [(at: SCNVector3, time: Double)] = []
         var perkPulse = -1
 
         var darkUntil: Double = 0
@@ -1362,6 +1429,7 @@ final class Stage3D {
         for id in actors.keys where world.actors[id] == nil {
             actors[id]?.holder.removeFromParentNode()
             actors[id]?.tag.removeFromParent()
+            actors[id]?.trail?.removeFromParentNode()
             actors[id] = nil
         }
         for (id, actor) in world.actors {
@@ -4047,9 +4115,25 @@ final class Stage3D {
         }
     }
 
-    static var timeOfDay: TimeOfDay { TimeOfDay(rawValue: Prefs.timeOfDay) ?? .day }
+    /// The light the world is in. Not a setting any more (Dec 2026: "make
+    /// the time of day random for each game rather than it be a setting"):
+    /// each match rolls its own - see rollTimeOfDay - and the menu is in day.
+    static var timeOfDay: TimeOfDay = .day
+
+    /// A match's time of day: day most often, then sunset, night least
+    /// ("day time should be a decent bit more common than sunset and night
+    /// with night being least common").
+    static func rollTimeOfDay() -> TimeOfDay {
+        let roll = Double.random(in: 0..<1)
+        if roll < 0.55 { return .day }
+        if roll < 0.85 { return .sunset }
+        return .night
+    }
 
     private var shownTime: TimeOfDay = .day
+    /// How to Play's pictures are always in daylight (Dec 2026: "it should
+    /// always be in day mode too"), whatever the setting - see attach.
+    private var forcedTime: TimeOfDay?
     private var sunBase = UIColor.white
     private var ambientBase = UIColor.white
     /// Fireflies, motes and the night's pools of light - kept apart from
@@ -4067,7 +4151,7 @@ final class Stage3D {
     /// Puts the setting's time of day on the world - from begin, and from
     /// Settings when it changes.
     func applyTime() {
-        let when = Stage3D.timeOfDay
+        let when = forcedTime ?? Stage3D.timeOfDay
         shownTime = when
         let t = when.tint
         ToonMaterials.setTint(t)
@@ -4468,7 +4552,7 @@ final class Stage3D {
             kioskLit = lit
             if let lit {
                 let rig = kiosks[lit]
-                let rim = Stage3D.whiteRim(around: ToonModels.kiosk(), centreY: 1.0)
+                let rim = Stage3D.whiteRim(around: ToonModels.kioskShape(), centreY: 1.0)
                 rig.knock.addChildNode(rim)
                 kioskRim = rim
                 // No arrow over it any more: GameScene's token tag stands
@@ -4941,11 +5025,10 @@ final class Stage3D {
         let ground = Stage3D.spot(at, 0.06)
         let radius = Float(GameConfig.Bomb.blastRadius)
         let colours = RenderPalette.confetti.map { Toon.col($0) }
-        // A real thump when it is close (Dec 2026: "more of a screen shake
-        // when there is a nearby bomb explosion"): well over twice as hard
-        // and longer, falling off faster with distance so a far one is still
-        // only a nudge.
-        quake(at: at, strength: 0.42, life: 0.5, reach: 11)
+        // A thump when it is close (Dec 2026: "more of a screen shake when
+        // there is a nearby bomb explosion", then "too aggressive"): half as
+        // hard again as the other blasts, falling off with distance.
+        quake(at: at, strength: 0.24, life: 0.4, reach: 10)
 
         // The puff: in hard, a squash as it swells, gone quickly.
         let puff = ToonModels.puff(Toon.col(RenderPalette.blast))
@@ -5694,6 +5777,7 @@ final class Stage3D {
     /// so a trail is left behind a runner - the 2D aura, in 3D.
     private func syncPerk(_ rig: ActorRig, actor: Actor, mine: Bool) {
         let perk = actor.isAlive ? actor.perk : nil
+        speedTrail(rig, active: perk == .speed && !rig.holder.isHidden && (mine || !actor.isHidden))
 
         if rig.badgePerk != perk {
             if let old = rig.badge { vanish(old) }
@@ -5811,7 +5895,102 @@ final class Stage3D {
         return bubble
     }
 
-    /// A see-through copy of the figure where it is now, fading - speed's trail.
+    /// Speed's streak (Dec 2026: "it needs more of a trail, but it just looks
+    /// a bit jittery / wrong as it moves around the player model ... it
+    /// should look really smooth and not jittery"). Not copies of the figure
+    /// any more - those carried its bob and squash and were dropped at
+    /// moments, so they stuttered - but one soft band at the waist, laid
+    /// along exactly where you have been over the last third of a second and
+    /// rebuilt every frame: full width and strongest at your back, narrowing
+    /// and fading to nothing at its tail. It follows every curve you run and
+    /// shrinks away when you stop or the power-up ends.
+    private func speedTrail(_ rig: ActorRig, active: Bool) {
+        let life = 0.34
+        let here = rig.holder.position
+        if active {
+            if let last = rig.trailPoints.last {
+                let dx = here.x - last.at.x, dz = here.z - last.at.z
+                let step = dx * dx + dz * dz
+                if step > 4 { rig.trailPoints.removeAll() }          // a jump, not a run
+                if step > 0.0016 { rig.trailPoints.append((here, time)) }
+            } else {
+                rig.trailPoints.append((here, time))
+            }
+        }
+        rig.trailPoints.removeAll { time - $0.time > life }
+        guard rig.trailPoints.count >= 2 else {
+            rig.trail?.removeFromParentNode()
+            rig.trail = nil
+            return
+        }
+
+        var points = rig.trailPoints
+        // The head is always exactly at your back, this frame.
+        if active { points[points.count - 1] = (here, time) }
+        let colour = RenderPalette.colours(for: .speed, at: 0).bright
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        colour.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let tint = (Float(r + (1 - r) * 0.3), Float(g + (1 - g) * 0.3), Float(b + (1 - b) * 0.3))
+
+        var vertices: [SCNVector3] = []
+        var normals: [SCNVector3] = []
+        var colours: [Float] = []
+        var indices: [UInt32] = []
+        for index in points.indices {
+            let at = points[index].at
+            let before = points[max(0, index - 1)].at, after = points[min(points.count - 1, index + 1)].at
+            var tx = after.x - before.x, tz = after.z - before.z
+            let length = (tx * tx + tz * tz).squareRoot()
+            if length > 0.0001 { tx /= length; tz /= length } else { tx = 1; tz = 0 }
+            // 0 at the tail, 1 at your back, eased so it swells smoothly.
+            let fresh = Float(max(0, 1 - (time - points[index].time) / life))
+            let ease = fresh * fresh * (3 - 2 * fresh)
+            let half = 0.27 * ease.squareRoot()
+            let alpha = 0.42 * ease
+            for side: Float in [1, -1] {
+                vertices.append(SCNVector3(at.x - tz * half * side, 0.55, at.z + tx * half * side))
+                normals.append(SCNVector3(0, 1, 0))
+                colours += [tint.0, tint.1, tint.2, alpha]
+            }
+            if index > 0 {
+                let base = UInt32(index * 2)
+                indices += [base - 2, base - 1, base, base - 1, base + 1, base]
+            }
+        }
+        let colourData = colours.withUnsafeBufferPointer { Data(buffer: $0) }
+        let colourSource = SCNGeometrySource(data: colourData, semantic: .color, vectorCount: colours.count / 4,
+                                             usesFloatComponents: true, componentsPerVector: 4,
+                                             bytesPerComponent: MemoryLayout<Float>.size, dataOffset: 0,
+                                             dataStride: MemoryLayout<Float>.size * 4)
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices),
+                                             SCNGeometrySource(normals: normals), colourSource],
+                                   elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+        geometry.materials = [Stage3D.trailMaterial]
+        let node: SCNNode
+        if let made = rig.trail {
+            node = made
+        } else {
+            node = SCNNode()
+            node.castsShadow = false
+            node.renderingOrder = 55
+            effects.addChildNode(node)
+            rig.trail = node
+        }
+        node.geometry = geometry
+    }
+
+    /// Unlit and see-through, coloured by the band's own vertices.
+    private static let trailMaterial: SCNMaterial = {
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = UIColor.white
+        material.blendMode = .alpha
+        material.writesToDepthBuffer = false
+        material.isDoubleSided = true
+        return material
+    }()
+
+    /// A see-through copy of the figure where it is now, fading - speed's old trail.
     private func afterimage(_ rig: ActorRig, colour: UIColor) {
         let ghost = SCNNode()
         for case let part? in [rig.body, rig.helmet] {
@@ -5824,8 +6003,14 @@ final class Stage3D {
         ghost.simdTransform = rig.figure.simdWorldTransform
         ghost.renderingOrder = 55
         effects.addChildNode(ghost)
-        animate(ghost, life: 0.3) { node, t in
-            node.opacity = CGFloat(0.5 * (1 - t))
+        // Faint and quick, settling a touch as it goes (Dec 2026: "a little
+        // more smooth and not so intense").
+        let start = ghost.scale
+        animate(ghost, life: 0.24) { node, t in
+            let e = Float(Stage3D.cubicOut(t))
+            node.opacity = CGFloat(0.26 * (1 - e))
+            let k = 1 - 0.08 * e
+            node.scale = SCNVector3(start.x * k, start.y * k, start.z * k)
         }
     }
 
@@ -5843,18 +6028,18 @@ final class Stage3D {
             break
 
         case .speed:
-            // After-images strung out behind you, and puffs kicked up at your heels.
+            // The streak behind you is speedTrail's; here, puffs kicked up
+            // at your heels.
             guard moving else { return }
-            if time - rig.perkTick >= 0.05 {
+            if time - rig.perkTick >= 0.16 {
                 rig.perkTick = time
-                afterimage(rig, colour: pair.bright.withAlphaComponent(1))
-                let puff = ToonModels.puff(Col(0.85, 0.93, 1))
-                puff.position = SCNVector3(feet.x + Float.random(in: -0.15...0.15), 0.06, feet.z + Float.random(in: -0.15...0.15))
+                let puff = ToonModels.puff(Col(0.88, 0.94, 1))
+                puff.position = SCNVector3(feet.x + Float.random(in: -0.12...0.12), 0.06, feet.z + Float.random(in: -0.12...0.12))
                 effects.addChildNode(puff)
-                animate(puff, life: 0.35) { node, t in
-                    let k = Float(0.6 + 1.4 * Stage3D.cubicOut(t))
+                animate(puff, life: 0.4) { node, t in
+                    let k = Float(0.45 + 0.8 * Stage3D.cubicOut(t))
                     node.scale = SCNVector3(k, k * 0.6, k)
-                    node.opacity = CGFloat(0.7 * (1 - t))
+                    node.opacity = CGFloat(0.4 * (1 - t))
                 }
             }
 
@@ -6718,3 +6903,4 @@ final class Stage3D {
         return 1 + c3 * u * u * u + c1 * u * u
     }
 }
+

@@ -61,10 +61,14 @@ final class SettingsSheetContent: MenuSheetContent {
     var onAbout: (() -> Void)?
 
     private enum Row: Int, CaseIterable {
-        case sound, vibration, leftHanded, difficulty, tips, timeOfDay, devMode, about
+        // No dev mode row (Dec 2026: "remove the dev mode").
+        // No time of day: each match rolls its own (Dec 2026) - see Stage3D.
+        case sound, vibration, leftHanded, difficulty, tips, about
     }
 
     private static let rowHeight: CGFloat = 56
+    /// The small line under each setting's name. Off.
+    private static let showsDetail = false
 
     /// The row height actually used: the full 56 where there is room, a little
     /// less on a short screen so every row still fits.
@@ -76,7 +80,6 @@ final class SettingsSheetContent: MenuSheetContent {
     private var handToggle: MenuToggleNode?
     private var tipsToggle: MenuToggleNode?
     private var render3DToggle: MenuToggleNode?
-    private var devToggle: MenuToggleNode?
 
     // Difficulty, back while ranks are off (Dec 2026, see Rank.enabled).
     private var difficultyButton: SKShapeNode?
@@ -147,20 +150,6 @@ final class SettingsSheetContent: MenuSheetContent {
                 node.addChild(toggle)
                 tipsToggle = toggle
 
-            case .timeOfDay:
-                addLabels("Time of day", detail: "The world's light", y: centreY)
-                let size = SettingsSheetContent.segment
-                timeControl.position = CGPoint(x: width / 2 - 4 - size.width * 1.5, y: centreY)
-                drawTimeControl()
-                node.addChild(timeControl)
-
-            case .devMode:
-                addLabels("Dev mode", detail: "Max level, Easy bots, rank untouched", y: centreY)
-                let toggle = MenuToggleNode(isOn: Prefs.devMode)
-                toggle.position = CGPoint(x: width / 2 - MenuToggleNode.trackSize.width / 2 - 4, y: centreY)
-                node.addChild(toggle)
-                devToggle = toggle
-
             case .about:
                 addLabels("About", detail: nil, y: centreY)
                 let chevron = Sheet.chevron()
@@ -206,31 +195,6 @@ final class SettingsSheetContent: MenuSheetContent {
         case .tips:
             Prefs.tipsOn.toggle()
             tipsToggle?.set(Prefs.tipsOn)
-            SoundPlayer.shared.play(.select)
-
-        case .timeOfDay:
-            // The segment tapped, or the next one round for a tap elsewhere
-            // on the row.
-            let all = Stage3D.TimeOfDay.allCases
-            let size = SettingsSheetContent.segment
-            let along = point.x - timeControl.position.x + size.width * 1.5
-            let picked: Stage3D.TimeOfDay
-            if along >= 0, along < size.width * 3 {
-                picked = all[min(all.count - 1, Int(along / size.width))]
-            } else {
-                let now = all.firstIndex(of: Stage3D.timeOfDay) ?? 0
-                picked = all[(now + 1) % all.count]
-            }
-            guard picked != Stage3D.timeOfDay else { return }
-            Prefs.timeOfDay = picked.rawValue
-            drawTimeControl()
-            SoundPlayer.shared.play(.select)
-            // The menu's 3D world behind shows it straight away.
-            if Stage3D.shared.isActive { Stage3D.shared.applyTime() }
-
-        case .devMode:
-            Prefs.devMode.toggle()
-            devToggle?.set(Prefs.devMode)
             SoundPlayer.shared.play(.select)
 
         case .about:
@@ -282,10 +246,13 @@ final class SettingsSheetContent: MenuSheetContent {
                                           colour: RenderPalette.menuInk)
         label.horizontalAlignmentMode = .left
         label.verticalAlignmentMode = .center
-        label.position = CGPoint(x: left, y: detail == nil ? y : y + 8)
+        label.position = CGPoint(x: left, y: y)
         node.addChild(label)
 
-        guard let detail else { return nil }
+        // Titles only (Dec 2026: "sub titles arent needed in the settings page
+        // either"). Set showsDetail to bring the small line back.
+        guard SettingsSheetContent.showsDetail, let detail else { return nil }
+        label.position = CGPoint(x: left, y: y + 8)
         let small = SKLabelNode()
         small.attributedText = Sheet.text(detail, size: 12, weight: .regular,
                                           colour: SKColor(white: 0, alpha: 0.45))

@@ -1573,8 +1573,9 @@ final class ShopPanelNode: SKNode {
             card.type = item.type
             card.slot = nil
             card.name.text = ItemArt.name(for: item.type)
+            Lettering.clear(card.name)
             let fancy = Stage3D.shared.isActive
-            card.icon.texture = texture
+            if !ItemSlotNode.spinDisco(card.icon, showing: item.type) { card.icon.texture = texture }
             card.dress.node.isHidden = !fancy
             card.plain.forEach { $0.isHidden = fancy }
             let soldOutHere = ShopSystem.isSoldOut(item.type, actor: player, in: world)
@@ -1596,8 +1597,9 @@ final class ShopPanelNode: SKNode {
                 // The showcase card's layout - see Dress.
                 let lift = card.dress.node.position.y
                 card.name.setScale(1)
-                card.name.attributedText = ShopPanelNode.label(ShopPanelNode.title(of: item.type))
-                card.name.setScale(min(1, (ShopPanelNode.cardSize.width - 14) / max(1, card.name.frame.width)))
+                // In the title's lettering (Dec 2026) - see Lettering.
+                Lettering.write(ShopPanelNode.title(of: item.type), on: card.name, size: 16,
+                                maxWidth: ShopPanelNode.cardSize.width - 14)
                 card.name.position = CGPoint(x: 0, y: ShopPanelNode.nameY + lift)
                 card.icon.size = ItemArt.size(of: texture, fittingInto: 70)
                 card.icon.position = CGPoint(x: 0, y: ShopPanelNode.pictureY + lift)
@@ -1676,7 +1678,8 @@ final class ShopPanelNode: SKNode {
             card.name.text = offer.stack.count > 1
                 ? "\(ItemArt.name(for: type)) x\(offer.stack.count)"
                 : ItemArt.name(for: type)
-            card.icon.texture = texture
+            Lettering.clear(card.name)
+            if !ItemSlotNode.spinDisco(card.icon, showing: type) { card.icon.texture = texture }
             card.icon.size = ItemArt.size(of: texture, fittingInto: 48)
             if Stage3D.shared.isActive { ItemSlotNode.float(card.icon, phase: Double(index) * 0.23) }
             card.glow.color = RenderPalette.colour(of: type.rarity)

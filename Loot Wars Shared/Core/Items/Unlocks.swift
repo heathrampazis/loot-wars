@@ -113,9 +113,9 @@ struct Unlocks: Equatable {
         case .turret:              return has(.turrets)
         case .stink:               return has(.stinkBombs)
         case .foam:                return has(.foamBombs) || GameConfig.Loot.testingFoam
-        // In every 3D match whatever your level (Dec 2026: "the poppers need
-        // to appear in the game") - unlocked at level 7 in 2D.
-        case .popper:              return has(.confettiPoppers) || Bodies.solid
+        // Only once unlocked, in 3D too (Dec 2026: "items that havent been
+        // unlocked shouldnt spawn in the game before they are unlocked ever").
+        case .popper:              return has(.confettiPoppers)
         case .spikes:              return has(.spikes) || GameConfig.Loot.testingSpikes
         case .sticky:              return false   // off for now (Dec 2026: "remove the sticky traps from spawning")
         // Off for now (Dec 2026: "remove fireworks for now, they arent necessary

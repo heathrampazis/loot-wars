@@ -24,8 +24,8 @@ extension Feature {
         case .resistance:    return "Resistance"
         case .invisibility:  return "Invisibility"
         case .discoBall:     return "Disco Ball"
-        case .cosmicHelmet:  return "Cosmic Helmet"
-        case .cosmicBlaster: return "Cosmic Blaster"
+        case .cosmicHelmet:  return "Helmet"
+        case .cosmicBlaster: return "Blaster"
         case .mythicalDiscoBall: return "Disco Ball"
         }
     }

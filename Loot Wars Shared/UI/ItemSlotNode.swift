@@ -535,6 +535,38 @@ final class ItemSlotNode: SKNode {
         node.run(.sequence([.wait(forDuration: phase), .group([bob, rock])]), withKey: "float")
     }
 
+    /// Turns a disco ball's picture round like a real one (Dec 2026: "disco
+    /// balls should rotate around like a real disco ball in the item card"),
+    /// or stops a picture that is no longer one. True while it is turning -
+    /// the caller then leaves the picture's texture alone. 3D only.
+    @discardableResult
+    static func spinDisco(_ sprite: SKSpriteNode, showing type: ItemType?) -> Bool {
+        if let type, Stage3D.wanted, ToonIcons.turns(type) {
+            let name = "\(type)"
+            if sprite.userData?["spin"] as? String == name, sprite.action(forKey: "spin") != nil { return true }
+            if sprite.userData == nil { sprite.userData = [:] }
+            sprite.userData?["spin"] = name
+            sprite.removeAction(forKey: "spin")
+            // Every frame, the ball as it stands now - see ToonIcons.discoFrame.
+            // Nothing is drawn for a picture nobody can see.
+            sprite.run(.repeatForever(.customAction(withDuration: 1) { node, _ in
+                guard let picture = node as? SKSpriteNode, picture.scene != nil else { return }
+                var shown: SKNode? = picture
+                while let next = shown {
+                    if next.isHidden || next.alpha <= 0.01 { return }
+                    shown = next.parent
+                }
+                if let frame = ToonIcons.discoFrame(type, at: CACurrentMediaTime()) { picture.texture = frame }
+            }), withKey: "spin")
+            return true
+        }
+        if sprite.action(forKey: "spin") != nil {
+            sprite.removeAction(forKey: "spin")
+            sprite.userData?["spin"] = nil
+        }
+        return false
+    }
+
     /// The helmet whose eyes are glancing about, if any.
     private var lookingTier: HelmetTier?
 
@@ -552,6 +584,7 @@ final class ItemSlotNode: SKNode {
 
     func show(_ stack: ItemStack?) {
         guard let stack else {
+            ItemSlotNode.spinDisco(icon, showing: nil)
             if lookingTier != nil {
                 lookingTier = nil
                 icon.removeAction(forKey: "look")
@@ -618,7 +651,7 @@ final class ItemSlotNode: SKNode {
                 lookingTier = nil
                 icon.removeAction(forKey: "look")
             }
-            icon.texture = texture
+            if !ItemSlotNode.spinDisco(icon, showing: stack.type) { icon.texture = texture }
         }
         // A little smaller on a card, and lifted off its shadow - only by the
         // room it has spare, so a picture as tall as the box (a bandage, a
