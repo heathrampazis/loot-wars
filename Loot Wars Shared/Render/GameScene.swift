@@ -1384,7 +1384,7 @@ final class GameScene: SKScene {
         if kioskShop { killFeedTop = corner.y }
         // The loadout takes the very corner in 3D, and the feed hangs under it.
         loadout.position = corner
-        loadout.isHidden = !kioskShop
+        loadout.isHidden = !kioskShop || matchDone || replayClip != nil
         if kioskShop { killFeedTop = corner.y - LoadoutNode.size.height - 10 }
         killFeed.removeAction(forKey: "spot")
         killFeed.position = CGPoint(x: killFeedLeft, y: killFeedTop)
@@ -1653,6 +1653,8 @@ final class GameScene: SKScene {
         shopPanel.update(with: world)
         hotbar.update(with: world)
         loadout.update(with: world)
+        // Not over the final replay or the game over screen (Dec 2026).
+        loadout.isHidden = !kioskShop || matchDone || replayClip != nil
         // Not once the match is over: it eases away under the results.
         if !matchDone { respawnBanner.update(with: world) }
 
@@ -2936,6 +2938,7 @@ final class GameScene: SKScene {
         guard replayClip == nil,
               let clip = replayRecorder.finalKnockout(leadIn: GameScene.replayLeadIn) else { return false }
         replayClip = clip
+        loadout.isHidden = true
         replayHead = 0
         replayShown = -1
         replayHoldLeft = GameScene.replayHold
