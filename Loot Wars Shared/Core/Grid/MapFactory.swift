@@ -450,8 +450,9 @@ extension MapFactory {
 
             guard map[tile] == .floor else { continue }
 
-            // Not inside anyone's base - the whole point is that you go out for loot.
-            if claims.values.contains(where: { $0.contains(tile) }) { continue }
+            // Not inside anyone's base - the whole point is that you go out for
+            // loot - and not hard up against one (Dec 2026).
+            if claims.values.contains(where: { $0.isNear(tile, within: BaseClaim.crateGap) }) { continue }
 
             // Not buried inside a tree clump, where you could never reach it.
             if trees.contains(where: { $0.overlaps(tile) }) { continue }

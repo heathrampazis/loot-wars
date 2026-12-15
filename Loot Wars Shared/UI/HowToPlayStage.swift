@@ -96,7 +96,6 @@ final class HowToPlayStage {
     // picture. The 2D renderers still run underneath, hidden, for their effects.
     private let stage3D = Stage3D()
     private let camera3D = SKCameraNode()
-    private var pictureFrame = false
 
     // The interface, when a scene asks for it.
     private(set) var hotbar: HotbarNode?
@@ -492,19 +491,12 @@ final class HowToPlayStage {
         // Nowhere near anybody's ears: the pictures are silent.
         let ears = Vec2(x: -10_000, y: -10_000)
 
+        // The 2D picture is never seen now the 3D one sits over it (its layer
+        // is at alpha 0), so only the figures keep up - the rest of its
+        // drawing was half of each frame (Dec 2026: 60 FPS).
         blocks.sync(with: world)
-        wallDamage.sync(with: world)
-        lootboxes.sync(with: world)
-        supply.sync(with: world)
-        chests.sync(with: world)
-        arcades.sync(with: world)
-        turrets.sync(with: world)
-        groundItems.sync(with: world)
-        bombs.sync(with: world)
-        projectiles.sync(with: world, heardFrom: ears)
         actors.sync(with: world, dt: dt)
-        gas.sync(with: world, dt: dt)
-        effects.sync(with: world)
+        _ = ears
 
         hotbar?.update(with: world)
         leaderboard?.update(with: world)
@@ -517,9 +509,10 @@ final class HowToPlayStage {
             stage3D.play(events)
             stage3D.sync(world: world, dt: dt, scene: scene, camera: camera3D, shake: .zero,
                          ghost: nil, markers: [])
-            // Thirty pictures a second is plenty for a tutorial, and half the work.
-            pictureFrame.toggle()
-            if pictureFrame || dt == 0 { stage3D.drawPicture() }
+            // Every frame (Dec 2026: "the FPS on the how to play is low, it
+            // should be 60 FPS"), at a little under two pixels a point - the
+            // read back of each picture is the cost, and it scales with them.
+            stage3D.drawPicture(pixelsPerPoint: 1.6)
         }
         dispatch(events)
     }

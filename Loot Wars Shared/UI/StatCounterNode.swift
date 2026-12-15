@@ -83,7 +83,11 @@ final class StatCounterNode: SKNode {
         iconHolder.addChild(icon)
 
         label.fontSize = 16
-        label.fontColor = .white
+        // The words themselves are drawn in the title's lettering (Dec 2026:
+        // "Ticket and kill count label should have the black outline / title
+        // font look") - see show. The label stays, in clear, for its place,
+        // its size and its pulse.
+        label.fontColor = .clear
         label.horizontalAlignmentMode = .left
         label.verticalAlignmentMode = .center
         addChild(label)
@@ -115,6 +119,7 @@ final class StatCounterNode: SKNode {
 
     private func show(_ value: Int) {
         label.text = "\(value)"
+        Lettering.stamp("\(value)", on: label, size: 18, maxWidth: 200, left: true)
     }
 
     /// Counts up (or down) to the new number over a moment rather than jumping,

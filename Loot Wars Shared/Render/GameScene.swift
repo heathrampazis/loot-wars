@@ -48,6 +48,9 @@ final class GameScene: SKScene {
     private let killBanner = KillBannerNode()
     /// The match's big moments, said big - see AnnouncementNode.
     private let announcement = AnnouncementNode()
+    /// The in-match tips - build your walls, loot their chest, hold to sell,
+    /// your flag is up. Off (Dec 2026): the tutorial has taught them.
+    static let matchTips = false
 
     /// Counts down the quiet after a raid - see RebuildTimerNode.
     private let rebuildTimer = RebuildTimerNode()
@@ -742,7 +745,9 @@ final class GameScene: SKScene {
             // TutorialDirector.
             world.difficulty = .easy
             let director = TutorialDirector()
-            director.slow = { [weak self] seconds in self?.slowMotion(for: seconds, floor: 0.35) }
+            // Short and shallow (Dec 2026: "sometimes its slowing down for way
+            // too long").
+            director.slow = { [weak self] seconds in self?.slowMotion(for: seconds * 0.6, floor: 0.65) }
             tutorial = director
         }
         Progress.openRankedMatch()
@@ -876,6 +881,9 @@ final class GameScene: SKScene {
         // the 2D map layer is hidden and the scene is see-through. Everything
         // else - the World, the touches, the HUD - is still this scene's.
         if Stage3D.wanted {
+            // This match's light, rolled fresh (Dec 2026) - always day for
+            // the tutorial, so nothing is hard to see while learning.
+            Stage3D.timeOfDay = tutorial == nil ? Stage3D.rollTimeOfDay() : .day
             Stage3D.shared.begin(map: generated.map, biomes: generated.biomes, claims: generated.claims,
                                  trees: generated.trees, by: self)
             worldLayer.isHidden = true
@@ -1069,7 +1077,9 @@ final class GameScene: SKScene {
         if world.supplyDropsSent > supplyDropsAnnounced {
             supplyDropsAnnounced = world.supplyDropsSent
             SoundPlayer.shared.play(.notification)
-            hint.show("SUPPLY DROP INCOMING", seconds: 2.4)
+            // No words (Dec 2026: "reduce a lot of the notifications ... the
+            // player knows how to play from the tutorial"): the sound, and the
+            // supply compass, which already points at it and counts it down.
         }
 
         // Where each drop is relative to the middle of the screen, in the screen
@@ -2088,6 +2098,12 @@ final class GameScene: SKScene {
         let arrivedHome = home && !wasHome
         wasHome = home
 
+        // Match tips are off (Dec 2026: "we should reduce a lot of the
+        // notifications that pop up in the game, the player knows how to play
+        // from the tutorial"). The tutorial teaches all of this; set
+        // matchTips to bring them back.
+        guard GameScene.matchTips else { return }
+
         if arrivedHome, !hasBuilt, blueprint.hasSlots, world.canBuild(player.team) {
             hint.show("WALK THE MARKED TILES TO BUILD WALLS", seconds: 2.2)
             return
@@ -2496,7 +2512,7 @@ final class GameScene: SKScene {
 
             case .flagPlaced(let team):
                 // Yours going up is worth a line; everybody else's is not news.
-                if team == world.localPlayer?.team, world.elapsed > 0.5 {
+                if GameScene.matchTips, team == world.localPlayer?.team, world.elapsed > 0.5 {
                     hint.show("YOUR FLAG IS UP: PROTECT IT", seconds: 2.4)
                 }
 
@@ -2564,8 +2580,13 @@ final class GameScene: SKScene {
                 // registers even when your eyes were on something else. The hint
                 // shares that strip of screen and gives way.
                 if killer == world.localPlayerID, victim != world.localPlayerID {
-                    hint.hide()
-                    killBanner.confirm(title: killTitle ?? "ELIMINATION")
+                    // Only the rarer ones get the banner now (Dec 2026): a plain
+                    // elimination is the sound, the buzz, your line in the feed
+                    // and the kill counter ticking up.
+                    if let special = killTitle {
+                        hint.hide()
+                        killBanner.confirm(title: special)
+                    }
                     SoundPlayer.shared.play(.elimination)
                     Haptics.shared.play(.kill)
                 } else if victim != world.localPlayerID {
@@ -4561,6 +4582,17 @@ extension GameScene {
         if let press = pending, touches.contains(press.touch) {
             let moved = press.touch.location(in: cameraController.node) - press.screenOrigin
             if hypot(moved.x, moved.y) > tapSlop {
+                // Dragging in your base while the placing assistant shows its
+                // ghost moves the ghost, straight away - no hold, and from
+                // anywhere in the base, not only on it (Dec 2026: "it wont let
+                // you move it from the position it tells you to put it ... it
+                // should always let you choose where to put it").
+                if case .map = press.target, !press.fired, Bodies.solid,
+                   pickUpDefence(press, anywhere: true) {
+                    cancelPress()
+                    aimCarry(at: mapLocation(of: press.touch))
+                    return
+                }
                 if case .map = press.target, !press.fired { beginPainting(from: press) }
                 // Moving off a hotbar slot: watched for a quick swipe up, which
                 // throws the item away (3D, Dec 2026).
@@ -4871,7 +4903,16 @@ extension GameScene {
     // defenses and moving them". Hold one of your own turrets or traps, drag,
     // let go. Green under it where it can go, red where it can't.
 
-    private func pickUpDefence(_ press: PendingPress) -> Bool {
+    /// The placing assistant's item, put with its middle on `point`.
+    private static func centred(_ type: ItemType, on point: Vec2) -> GridPoint? {
+        guard let size = PlacementSystem.footprint(of: type) else { return nil }
+        return GridPoint(col: Int(floor(point.x - Double(size.width) / 2 + 0.5)),
+                         row: Int(floor(point.y - Double(size.height) / 2 + 0.5)))
+    }
+
+    /// `anywhere`: a drag that started anywhere in your own base takes the
+    /// assistant's ghost with it, its middle under the finger.
+    private func pickUpDefence(_ press: PendingPress, anywhere: Bool = false) -> Bool {
         guard carry == nil, placingType == nil, !matchDone,
               chestPanel.openChest == nil, !shopPanel.isOpen,
               let player = world.localPlayer, player.isAlive else { return false }
@@ -4890,7 +4931,17 @@ extension GameScene {
                 SoundPlayer.shared.play(.tap)
                 return true
             }
+            if anywhere,
+               world.claim(for: player.team)?.contains(GridPoint(containing: grab)) == true,
+               defence(near: press.worldOrigin, of: player.team) == nil,
+               let origin = GameScene.centred(place.type, on: grab) {
+                carry = (type: place.type, from: origin, grab: grab, to: origin, dropped: nil)
+                carryFresh = true
+                carryTouch = press.touch
+                return true
+            }
         }
+        if anywhere { return false }
         guard let held = defence(near: press.worldOrigin, of: player.team) else { return false }
         carry = (type: held.type, from: held.from, grab: grab, to: held.from, dropped: nil)
         carryFresh = false
@@ -5537,6 +5588,23 @@ extension GameScene {
                 return
             case nil:
                 break
+            }
+            // A tap somewhere else in your base, while the assistant shows its
+            // ghost, moves the ghost there if it fits; a tap on the ghost
+            // puts it down (Dec 2026: "it should always let you choose where
+            // to put it").
+            let spot = GridGeometry.position(for: pointInWorld)
+            if let place = placeSuggestion, let player = world.localPlayer,
+               world.claim(for: player.team)?.contains(GridPoint(containing: spot)) == true,
+               (spot - player.position).length > 0.8,
+               let origin = GameScene.centred(place.type, on: spot) {
+                if PlacementSystem.canPlace(place.type, at: origin, by: player, in: world) {
+                    placeSuggestion = (place.type, origin)
+                    SoundPlayer.shared.play(.tap)
+                } else {
+                    SoundPlayer.shared.play(.error)
+                }
+                return
             }
         }
 

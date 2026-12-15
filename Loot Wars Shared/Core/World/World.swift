@@ -1010,7 +1010,8 @@ final class World {
             for col in 1..<(map.width - 1) {
                 let tile = GridPoint(col: col, row: row)
                 guard map[tile] == .floor, !treeTiles.contains(tile), !structureOccupies(tile) else { continue }
-                if claims.values.contains(where: { $0.contains(tile) }) { continue }
+                // Back from the bases too (Dec 2026).
+                if claims.values.contains(where: { $0.isNear(tile, within: BaseClaim.crateGap) }) { continue }
 
                 let centre = tile.center
                 if (centre - old.center).length < GameConfig.Loot.respawnMoveAway { continue }
@@ -1480,7 +1481,7 @@ final class World {
         for id in arcades.keys.sorted(by: { $0.raw < $1.raw }) {
             // The map's, or the one in your own base (Dec 2026) - never another
             // team's.
-            guard let machine = arcades[id], machine.owner == nil || machine.owner == actor.team else { continue }
+            guard let machine = arcades[id] else { continue }
             let distance = (machine.centre - actor.position).length
             guard distance <= GameConfig.Kiosk.radius + GameConfig.Kiosk.reach, distance < shortest else { continue }
             shortest = distance

@@ -177,6 +177,128 @@ enum ToonIcons {
         return frames
     }
 
+    // MARK: - A disco ball turning (Dec 2026)
+
+    /// "disco balls should rotate around like a real disco ball in the item
+    /// card", then "really slow and subtle and high FPS". The ball itself
+    /// turns in 3D on its own leaning axis - its cap with it - while the
+    /// sparkles stay put, drawn off screen at the still picture's exact
+    /// framing and size, so it sits where the picture did. One render per
+    /// ball per frame, however many cards are showing it.
+    private final class Turner {
+        let renderer: SCNRenderer
+        let spinner: SCNNode
+        let pixels: CGSize
+        var stamp: Double = -1
+        var texture: SKTexture?
+        init(renderer: SCNRenderer, spinner: SCNNode, pixels: CGSize) {
+            self.renderer = renderer
+            self.spinner = spinner
+            self.pixels = pixels
+        }
+    }
+    private static var turners: [Bool: Turner] = [:]
+    /// Seconds for one whole turn.
+    static let discoTurn: Double = 32
+
+    /// Whether this item's picture turns.
+    static func turns(_ type: ItemType) -> Bool {
+        switch type {
+        case .perk(.overdrive), .perk(.ultimate): return true
+        default: return false
+        }
+    }
+
+    /// The turning disco ball's picture at `time`, nil for anything else.
+    static func discoFrame(_ type: ItemType, at time: Double) -> SKTexture? {
+        let mythical: Bool
+        switch type {
+        case .perk(.overdrive): mythical = false
+        case .perk(.ultimate): mythical = true
+        default: return nil
+        }
+        guard let turner = turners[mythical] ?? makeTurner(type, mythical: mythical) else { return nil }
+        turners[mythical] = turner
+        if abs(time - turner.stamp) < 0.012, let made = turner.texture { return made }
+        turner.stamp = time
+        let angle = (time.truncatingRemainder(dividingBy: discoTurn)) / discoTurn * 2 * .pi
+        turner.spinner.eulerAngles = SCNVector3(0, Float(angle), 0)
+        let image = turner.renderer.snapshot(atTime: 0, with: turner.pixels, antialiasingMode: .multisampling4X)
+        let texture = SKTexture(image: image)
+        turner.texture = texture
+        return texture
+    }
+
+    private static func discoBuild(_ g: TG, mythical: Bool, parts: ToonModels.DiscoParts) {
+        if mythical {
+            ToonModels.discoItem(ToonModels.discoMythic, ToonModels.IC.yellow, Toon.h("#3E2C72"), g,
+                                 picture: true, parts: parts)
+        } else {
+            ToonModels.discoItem(ToonModels.discoSilver, ToonModels.IC.grey, Toon.h("#3C4252"), g,
+                                 picture: true, parts: parts)
+        }
+    }
+
+    private static func smoothedNode(_ builder: ToonBuilder) -> SCNNode {
+        let node = builder.node(castsShadow: false)
+        node.enumerateHierarchy { child, _ in
+            guard let geometry = child.geometry else { return }
+            geometry.materials = geometry.materials.map { ToonMaterials.smoothed($0) }
+        }
+        return node
+    }
+
+    private static func makeTurner(_ type: ItemType, mythical: Bool) -> Turner? {
+        // The still picture, drawn again only to learn its framing and crop.
+        guard snapshot({ root in discoBuild(posed(root, for: .item(type)), mythical: mythical, parts: .all) }) != nil,
+              let frame = lastFrame, let crop = lastCrop,
+              let device = MTLCreateSystemDefaultDevice() else { return nil }
+
+        let scene = SCNScene()
+        scene.background.contents = UIColor.clear
+
+        // The ball and its cap, turning about the ball's own axis, leant as
+        // the picture leans it.
+        let lean = SCNNode()
+        lean.simdTransform = Toon.X(F3(0, 0, 0), discoLean, 1)
+        let spinner = SCNNode()
+        let ball = ToonBuilder(scale: outlineScale)
+        discoBuild(ball.root, mythical: mythical, parts: .ball)
+        spinner.addChildNode(smoothedNode(ball))
+        lean.addChildNode(spinner)
+        scene.rootNode.addChildNode(lean)
+
+        // The sparkles, still.
+        let sparkles = ToonBuilder(scale: outlineScale)
+        discoBuild(posed(sparkles.root, for: .item(type)), mythical: mythical, parts: .sparkles)
+        scene.rootNode.addChildNode(smoothedNode(sparkles))
+
+        // The still's camera, narrowed to the part of it the crop kept.
+        let side = Float(pixels)
+        let midX = Float(crop.midX), midY = Float(crop.midY)
+        let lens = SCNCamera()
+        lens.usesOrthographicProjection = true
+        lens.zNear = 1
+        lens.zFar = 60
+        lens.orthographicScale = Double(frame.half * Float(crop.height) / side)
+        let eye = SCNNode()
+        eye.camera = lens
+        eye.position = SCNVector3(frame.cx + (midX - side / 2) / (side / 2) * frame.half,
+                                  frame.cy - (midY - side / 2) / (side / 2) * frame.half, 20)
+        scene.rootNode.addChildNode(eye)
+
+        let renderer = SCNRenderer(device: device, options: nil)
+        renderer.scene = scene
+        renderer.pointOfView = eye
+        renderer.autoenablesDefaultLighting = false
+        return Turner(renderer: renderer, spinner: spinner,
+                      pixels: CGSize(width: crop.width.rounded(), height: crop.height.rounded()))
+    }
+
+    /// The framing and crop of the last picture taken - for the turner.
+    private static var lastFrame: (cx: Float, cy: Float, half: Float)?
+    private static var lastCrop: CGRect?
+
     private static var crate: SKTexture?
 
     /// The golden supply crate, turned a little - for the supply compass.
@@ -341,6 +463,8 @@ enum ToonIcons {
         let half = max(high.x - low.x, high.y - low.y) / 2 + pad
         camera.position = SCNVector3(cx, cy, 20)
         camera.camera?.orthographicScale = Double(half)
+        lastFrame = (cx, cy, half)
+        lastCrop = nil
 
         let shot = renderer.snapshot(atTime: 0, with: CGSize(width: pixels, height: pixels),
                                      antialiasingMode: .multisampling4X)
@@ -391,6 +515,7 @@ enum ToonIcons {
             return CGRect(x: midX - halfW, y: midY - halfH, width: halfW * 2, height: halfH * 2)
         }
         guard let rect = found else { return image }
+        lastCrop = rect
         let outW = Int(rect.width.rounded(.up)), outH = Int(rect.height.rounded(.up))
         guard outW > 0, outH > 0,
               let out = CGContext(data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,

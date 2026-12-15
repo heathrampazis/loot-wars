@@ -142,21 +142,27 @@ final class MenuSheetNode: SKNode {
 
     /// A heading and a line of text.
     func open(title: String, message: String, on screen: CGSize) {
+        lettered = false
         setContents(title: title, message: message, content: nil)
         layOut(for: screen)
         present()
     }
 
     /// A heading and a page of content that takes its own taps.
-    func open(title: String, content: MenuSheetContent, on screen: CGSize) {
+    func open(title: String, content: MenuSheetContent, on screen: CGSize, lettered: Bool = false) {
+        self.lettered = lettered
         setContents(title: title, message: nil, content: content)
         layOut(for: screen)
         present()
     }
 
+    /// Roadmap pages write their title in the logo's lettering (Dec 2026).
+    private var lettered = false
+
     /// Swaps what an open sheet is showing - Settings to About and back - with a
     /// quick cross-fade rather than closing and reopening.
-    func show(title: String, content: MenuSheetContent) {
+    func show(title: String, content: MenuSheetContent, lettered: Bool = false) {
+        self.lettered = lettered
         guard isOpen else { return }
 
         let fade: TimeInterval = 0.1
@@ -178,8 +184,13 @@ final class MenuSheetNode: SKNode {
         self.message = message
         self.content = content
 
-        heading.attributedText = MenuSheetNode.text(title, size: 22, weight: .heavy,
-                                                    colour: PanelArt.title)
+        if lettered {
+            Lettering.write(title, on: heading, size: 24, maxWidth: 360)
+        } else {
+            Lettering.clear(heading)
+            heading.attributedText = MenuSheetNode.text(title, size: 22, weight: .heavy,
+                                                        colour: PanelArt.title)
+        }
         // Clean, with nothing under it (Nov 2026).
         headingShade.attributedText = nil
         // No text at all rather than an empty one: an SKLabelNode given an

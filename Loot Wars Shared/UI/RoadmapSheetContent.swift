@@ -223,7 +223,7 @@ final class RoadmapSheetContent: MenuSheetContent {
     private func makePill(level: Int, unlocked: Bool, isNext: Bool) -> SKNode {
         let label = SKLabelNode()
         let ink: SKColor = unlocked ? .white
-            : (isNext ? RenderPalette.menuPlay.edge : SKColor(white: 0, alpha: 0.45))
+            : (isNext ? SKColor(white: 0, alpha: 0.7) : SKColor(white: 0, alpha: 0.45))
         label.attributedText = MenuButtonNode.text("LV \(level)", size: 11, weight: .heavy, colour: ink)
         label.verticalAlignmentMode = .center
         label.horizontalAlignmentMode = .center
@@ -231,9 +231,9 @@ final class RoadmapSheetContent: MenuSheetContent {
         let width = max(44, label.frame.width + 18)
         let pill = SKShapeNode(rect: CGRect(x: -width / 2, y: -12, width: width, height: 24), cornerRadius: 12)
         pill.fillColor = unlocked ? RenderPalette.menuPlay.face : (isNext ? .white : SKColor(white: 0.9, alpha: 1))
-        pill.strokeColor = unlocked ? RenderPalette.menuPlay.edge
-            : (isNext ? RenderPalette.menuPlay.face : SKColor(white: 0.8, alpha: 1))
-        pill.lineWidth = isNext ? 2.5 : 1.5
+        // No green on the next one either (Dec 2026) - just a touch bolder.
+        pill.strokeColor = unlocked ? RenderPalette.menuPlay.edge : SKColor(white: 0.8, alpha: 1)
+        pill.lineWidth = 1.5
         pill.addChild(label)
         return pill
     }
@@ -274,14 +274,8 @@ final class RoadmapSheetContent: MenuSheetContent {
             lip.strokeColor = .clear
             root.addChild(lip)
         }
-        if isNext {
-            let ring = SKShapeNode(path: CGPath(roundedRect: face.insetBy(dx: -4, dy: -4),
-                                                cornerWidth: r + 4, cornerHeight: r + 4, transform: nil))
-            ring.fillColor = .clear
-            ring.strokeColor = RenderPalette.menuPlay.face
-            ring.lineWidth = 3
-            root.addChild(ring)
-        }
+        // No ring round the next one (Dec 2026: "next tier in the roadmap
+        // shouldnt have the green outline") - its level pill marks it.
 
         let plate = SKShapeNode(path: CGPath(roundedRect: face, cornerWidth: r, cornerHeight: r, transform: nil))
         plate.fillColor = unlocked ? colour : RoadmapSheetContent.mix(colour, with: dark, by: 0.8)
@@ -319,8 +313,9 @@ final class RoadmapSheetContent: MenuSheetContent {
         art.position = CGPoint(x: 0, y: pictureY)
         art.zPosition = 1
         // Drifting gently, each card on its own clock (Dec 2026) - see
-        // ItemSlotNode.hover.
+        // ItemSlotNode.hover. A disco ball turns as well.
         ItemSlotNode.hover(art)
+        ItemSlotNode.spinDisco(art, showing: feature.item)
         if !unlocked {
             art.color = .black
             art.colorBlendFactor = 0.7
@@ -328,11 +323,12 @@ final class RoadmapSheetContent: MenuSheetContent {
         }
         root.addChild(art)
 
+        // In the title's lettering (Dec 2026) - see Lettering.
         let name = SKLabelNode()
-        name.attributedText = RoadmapSheetContent.label(feature.title)
         name.verticalAlignmentMode = .center
+        name.horizontalAlignmentMode = .center
+        Lettering.write(feature.title, on: name, size: 15, maxWidth: size.width - 14)
         name.position = CGPoint(x: 0, y: face.minY + 20)
-        name.setScale(min(1, (size.width - 14) / max(1, name.frame.width)))
         name.alpha = unlocked ? 1 : 0.6
         name.zPosition = 1
         root.addChild(name)
@@ -369,7 +365,7 @@ final class RoadmapSheetContent: MenuSheetContent {
     }
 
     /// A padlock on a dark disc, as on a shop card you can't afford.
-    private static func padlock() -> SKNode {
+    static func padlock() -> SKNode {
         let lock = SKNode()
         let disc = SKShapeNode(circleOfRadius: 12)
         disc.fillColor = SKColor(red: 0.08, green: 0.08, blue: 0.11, alpha: 0.85)

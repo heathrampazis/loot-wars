@@ -738,13 +738,22 @@ enum ToonModels {
         g.add(Toon.extrudePoly(P, 0.02), Toon.X(p), col, 3)
     }
 
-    static func discoItem(_ pal: [Col], _ cap: Col, _ grout: Col, _ root: TG, picture: Bool = false) {
+    /// Which parts of a disco ball to build: the turning card picture (Dec
+    /// 2026) spins the ball on its own and keeps the sparkles still.
+    enum DiscoParts { case all, ball, sparkles }
+
+    static func discoItem(_ pal: [Col], _ cap: Col, _ grout: Col, _ root: TG, picture: Bool = false,
+                          parts: DiscoParts = .all) {
         let g = root.sub(Toon.X(F3(0, 0.5, 0)))
         let R: Float = 0.42
         // The grout ball unoutlined (its line only ever showed in broken bits
         // between the tiles), and one clean outline round the tiled surface
         // instead (Dec 2026: "the disco ball models should have better black
         // outlines").
+        if parts == .sparkles {
+            discoSparkles(g, picture: picture)
+            return
+        }
         g.add(Toon.sphere(R * 0.95, 40), Toon.X(), grout, 0)
         g.add(Toon.sphere(R * 1.01, 40), Toon.X(), grout, 5)
         let rows = 8
@@ -780,6 +789,10 @@ enum ToonModels {
         }
         g.add(Toon.rcyl(0.07, 0.1, 0.02, 20, 4), Toon.X(F3(0, R + 0.03, 0)), cap)
         g.add(Toon.torus(0.045, 0.014, .pi * 2, 20, 6), Toon.X(F3(0, R + 0.11, 0)), cap)
+        if parts == .all { discoSparkles(g, picture: picture) }
+    }
+
+    private static func discoSparkles(_ g: TG, picture: Bool) {
         if picture {
             // On a card the sparkles sit opposite each other, hugging the
             // ball - top left and bottom right - so they frame it rather
@@ -1480,7 +1493,13 @@ enum ToonModels {
 
     /// The kiosk's parts, for the map's model, a pickup and an icon - the
     /// kiosk you can put in your base (Dec 2026) is the same booth.
-    static func addKiosk(_ root: TG) {
+    /// The kiosk without the ticket on its front - only for the white rim
+    /// round the one in reach, which on the ticket looked wrong (Dec 2026).
+    static func kioskShape() -> SCNNode {
+        cached("kiosk-shape", scale: 1) { addKiosk($0, ticket: false) }
+    }
+
+    static func addKiosk(_ root: TG, ticket withTicket: Bool = true) {
         do {
             let g = root.sub(Toon.X(F3(0, 0, 0), F3(0, 0, 0), kioskScale))
             let body = Toon.h("#8B7CF5"), trim = Toon.h("#FFC462"), accent = Toon.h("#FF517B")
@@ -1511,7 +1530,7 @@ enum ToonModels {
             // No counter or goods any more (Dec 2026: "Improve the kiosk model,
             // to be just a bit more simple (dont need that store front)").
             // A ticket on the front.
-            ticket(g.sub(Toon.X(F3(0, 0.55, 0.69), F3(0, 0, -6), 0.95)))
+            if withTicket { ticket(g.sub(Toon.X(F3(0, 0.55, 0.69), F3(0, 0, -6), 0.95))) }
         }
     }
 

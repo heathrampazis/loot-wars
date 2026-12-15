@@ -42,9 +42,10 @@ enum BuildSystem {
         // The tile-sized lookups rather than a walk over every clump and every
         // crate on the map. This is asked per tile of the blueprint's outline every
         // frame, and by every bot that wants somewhere to put a wall.
-        // Nor over a spike trap (Nov 2026) - traps only go inside the base, so
-        // this never blocks the wall's own line.
-        return !world.furnitureOccupies(point)
+        // A spike trap does not stop a wall (Dec 2026: "walls dont seem to
+        // place near spikes as well, they should always be able to be
+        // placed") - the wall goes down and the trap comes back up; see place.
+        return !world.structureOccupies(point)
     }
 
     /// Whether a wall here keeps this team's walls one tile thick.
@@ -111,6 +112,13 @@ enum BuildSystem {
     @discardableResult
     static func place(at point: GridPoint, by actor: Actor, in world: World) -> Bool {
         guard canPlace(at: point, by: actor, in: world) else { return false }
+        // A trap in the way comes up, and is left at the builder's feet to
+        // be picked up and set again somewhere else.
+        for trap in world.spikes.values.sorted(by: { ($0.tile.col, $0.tile.row) < ($1.tile.col, $1.tile.row) })
+        where trap.covers(point) {
+            world.spikes[trap.tile] = nil
+            world.spawnGroundItem(.item(trap.sticky ? .sticky : .spikes), at: actor.position, from: trap.centre)
+        }
         world.setTile(.block(owner: actor.team), at: point)
         world.award(GameConfig.Score.wallPlaced, to: actor.team)
 
