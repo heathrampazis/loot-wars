@@ -68,8 +68,10 @@ final class TutorialDirector {
     }
 
     /// The lessons in order, for the "3/13" on the prompt.
+    // No chest lessons (Dec 2026: "Remove opening chests as a step from the
+    // tutorial game") - neither raiding theirs nor meeting your own.
     private static let lessons: [Step] = [.home, .crate, .loot, .heal, .shoot, .bombCrate,
-                                          .blast, .flag, .raidChest, .tickets, .shop, .ownChest]
+                                          .blast, .flag, .tickets, .shop]
 
     /// Prompts that change partway through a lesson, said once each.
     private var bombLit = false
@@ -78,6 +80,8 @@ final class TutorialDirector {
     private var dummyWeakened = false
     /// A step's planted crate has been moved up to you once already.
     private var nudged = false
+    /// When the build lesson's arrow was last moved.
+    private var guideAt: Double = -1
     /// When the bomb lesson's crate let its bombs out.
     private var bombsOutAt: Double?
 
@@ -162,7 +166,10 @@ final class TutorialDirector {
             if focus == .moveStick, moved(me) > 3 { focus = nil }
             if base.isSealed {
                 done(.crate, world: world, me: me)
-            } else {
+            } else if clock - guideAt > 0.25 {
+                // A few times a second is plenty for the arrow (Dec 2026,
+                // tutorial lag) - working out the wall plan every frame was not.
+                guideAt = clock
                 let gaps = world.recommendedWalls(for: me.team, walls: base.ownWalls,
                                                   towardsMiddle: me.autoChores,
                                                   following: me.autoChores ? me.assistFollowing : nil)
@@ -298,15 +305,15 @@ final class TutorialDirector {
             for event in events {
                 if case .flagCaptured(_, let taker) = event, taker == mine {
                     slow?(1.2)
-                    done(.raidChest, world: world, me: me)
+                    done(.tickets, world: world, me: me)
                     return
                 }
             }
             if let team = raidTeam {
-                if !world.hasFlag(team) { done(.raidChest, world: world, me: me) }
+                if !world.hasFlag(team) { done(.tickets, world: world, me: me) }
                 Stage3D.shared.guide = world.flagPosition(of: team)
             }
-            if age > 30 { done(.raidChest, world: world, me: me) }
+            if age > 30 { done(.tickets, world: world, me: me) }
 
         case .raidChest:
             keepOwnersAway(world)
@@ -337,7 +344,7 @@ final class TutorialDirector {
             }
             if kiosk == nil {
                 // No kiosk to be had: past the shop lessons.
-                done(.ownChest, world: world, me: me)
+                done(.free, world: world, me: me)
             } else if (ticketsOwed.isEmpty && me.tokens >= ticketTarget) || age > 20 {
                 // Enough to buy with, collected or not.
                 if me.tokens < ticketTarget {
@@ -351,7 +358,7 @@ final class TutorialDirector {
         case .shop:
             for event in events {
                 if case .purchase(_, let buyer) = event, buyer == mine {
-                    done(.ownChest, world: world, me: me)
+                    done(.free, world: world, me: me)
                     return
                 }
             }
@@ -359,7 +366,7 @@ final class TutorialDirector {
                 atKiosk = true
                 prompt.show("Tap the kiosk", detail: "Pick something you can afford")
             }
-            if kiosk == nil || age > 35 { done(.ownChest, world: world, me: me) }
+            if kiosk == nil || age > 35 { done(.free, world: world, me: me) }
 
         case .free:
             if age > 5 { prompt.dismiss() }
@@ -728,14 +735,8 @@ final class TutorialDirector {
             world.setTile(.block(owner: team), at: tile)
         }
         world.recordSealIfNeeded(for: team)
-        if let id = placeChest(for: team, in: world, avoiding: claim.centreTile.center) {
-            if var chest = world.chests[id] {
-                _ = chest.contents.add(.medkit)
-                _ = chest.contents.add(.bandage)
-                world.chests[id] = chest
-            }
-            raidChest = id
-        }
+        // No chest in it: the chest lesson is gone (Dec 2026).
+        _ = claim
     }
 
     // MARK: - Making sure every step can finish (Dec 2026)

@@ -969,10 +969,15 @@ final class Stage3D {
                     // start of a match just are.
                     let before = Set(old), after = Set(signature)
                     var rising = growing[team] ?? [:]
-                    for index in after.subtracting(before) {
+                    let added = after.subtracting(before)
+                    // A whole wall at once (the tutorial's raid target, a base
+                    // finished for you) just stands there: dozens of blocks
+                    // rising together was a hitch (Dec 2026, tutorial lag).
+                    let all = added.count > 3
+                    for index in added {
                         // Only rises where it can be seen (Dec 2026,
                         // performance): out of view it is just there.
-                        if inView(GridPoint(col: index % width, row: index / width).center, pad: 2) {
+                        if !all, inView(GridPoint(col: index % width, row: index / width).center, pad: 2) {
                             rising[index] = time
                             // Somebody else's: a block of its own rises every
                             // frame (Dec 2026: "when enemies build bases them
