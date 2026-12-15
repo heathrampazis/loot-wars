@@ -1,6 +1,6 @@
 //
 //  LegalText.swift
-//  Loot Wars
+//  Skirmish
 //
 //  The Privacy Policy and Terms of Use, shown in the game from Settings >
 //  About. GENERATED alongside docs/privacy.html and docs/terms.html (the
@@ -21,8 +21,8 @@ enum LegalDocument {
 
     var intro: String {
         switch self {
-        case .privacy: return "Loot Wars (“we”, “us”) is a game for iPhone. This policy explains what information the game handles. The short version: we don't collect any personal information."
-        case .terms:   return "These terms apply when you download or play Loot Wars (“the game”). By playing, you agree to them. If you don't agree, please don't use the game."
+        case .privacy: return "Skirmish (“we”, “us”) is a game for iPhone. This policy explains what information the game handles. The short version: we don't collect any personal information."
+        case .terms:   return "These terms apply when you download or play Skirmish (“the game”). By playing, you agree to them. If you don't agree, please don't use the game."
         }
     }
 
@@ -31,13 +31,13 @@ enum LegalDocument {
         case .privacy:
             return [
                 ("Information we collect",
-                 "None. Loot Wars has no accounts, sign-in, ads, analytics or tracking, and it doesn't connect to the internet while you play. We don't collect, store or share your name, email address, location, contacts, device identifiers or any other personal information."),
+                 "None. Skirmish has no accounts, sign-in, ads, analytics or tracking, and it doesn't connect to the internet while you play. We don't collect, store or share your name, email address, location, contacts, device identifiers or any other personal information."),
                 ("Information stored on your device",
                  "The game saves your settings (such as sound and control layout), your level and XP, and your best score on your device, so they're there the next time you play. This information stays on your device and is never sent to us. Deleting the game deletes it."),
                 ("Crash reports from Apple",
                  "If you've chosen to share analytics with app developers in your iPhone's settings, Apple may send us anonymous crash and performance reports. These don't identify you. You can turn this off at any time in Settings > Privacy & Security > Analytics & Improvements."),
                 ("Children",
-                 "Loot Wars doesn't collect personal information from anyone, including children."),
+                 "Skirmish doesn't collect personal information from anyone, including children."),
                 ("Third parties",
                  "We don't sell or share any information with third parties. The game contains no third-party advertising or analytics code."),
                 ("Changes to this policy",
@@ -48,7 +48,7 @@ enum LegalDocument {
         case .terms:
             return [
                 ("Using the game",
-                 "We give you a personal, non-transferable licence to play Loot Wars on Apple devices you own or control, as allowed by the App Store's rules. Apple's Standard Licensed Application End User License Agreement also applies, and these terms add to it."),
+                 "We give you a personal, non-transferable licence to play Skirmish on Apple devices you own or control, as allowed by the App Store's rules. Apple's Standard Licensed Application End User License Agreement also applies, and these terms add to it."),
                 ("What you can't do",
                  "Don't copy, modify, sell or redistribute the game, or try to reverse engineer it, except where the law allows. Don't use the game in any way that breaks the law."),
                 ("In-game items",

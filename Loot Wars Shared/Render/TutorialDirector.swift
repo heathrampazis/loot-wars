@@ -321,7 +321,7 @@ final class TutorialDirector {
 
         switch next {
         case .welcome:
-            prompt.show("Welcome to Loot Wars!", detail: "Let's learn how to play")
+            prompt.show("Welcome to Skirmish!", detail: "Let's learn how to play")
 
         case .home:
             focus = .moveStick

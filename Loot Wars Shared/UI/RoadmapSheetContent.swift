@@ -242,10 +242,11 @@ final class RoadmapSheetContent: MenuSheetContent {
     /// Heath has picked another for the roadmap (Dec 2026: "kiosks should be
     /// purple rarity on the roadmap. Poppers should be green"). The items
     /// keep their rung everywhere else. Shared with the card's detail page.
+    /// Poppers are back on their own blue ("Poppers should be blue rarity
+    /// again, not green").
     static func cardRarity(of feature: Feature) -> Rarity {
         switch feature {
         case .miniArcade:      return .mythical   // purple
-        case .confettiPoppers: return .epic       // green
         default:               return feature.item.rarity
         }
     }
@@ -317,6 +318,9 @@ final class RoadmapSheetContent: MenuSheetContent {
         let art = SKSpriteNode(texture: texture, size: ItemArt.size(of: texture, fittingInto: 65))
         art.position = CGPoint(x: 0, y: pictureY)
         art.zPosition = 1
+        // Drifting gently, each card on its own clock (Dec 2026) - see
+        // ItemSlotNode.hover.
+        ItemSlotNode.hover(art)
         if !unlocked {
             art.color = .black
             art.colorBlendFactor = 0.7

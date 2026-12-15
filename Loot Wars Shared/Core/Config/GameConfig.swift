@@ -2859,7 +2859,9 @@ enum GameConfig {
         /// can be walled up, so more of them finish.
         /// 15 -> 20 (Dec 2026, shorter matches): flags falling sooner is what
         /// brings the end of a match forward.
-        static let raidGrace: Double = 20
+        /// 20 -> 10 (Dec 2026): "Build block should be shorter" - the BUILD
+        /// BLOCKED wait after a raid before you can wall the hole again.
+        static let raidGrace: Double = 10
 
         /// Walls laid per trip while patching a breach.
         ///

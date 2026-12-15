@@ -1508,11 +1508,8 @@ enum ToonModels {
             g.add(Toon.torus(0.88, 0.05, .pi * 2, 56, 10), Toon.X(F3(0, 1.72, 0), F3(90, 0, 0)), accent)
             // The stick the ticket on top turns on.
             g.add(Toon.rcyl(0.02, 0.3, 0.008, 8, 2), Toon.X(F3(0, 2.47, 0)), dark)
-            // The counter and the goods on it.
-            g.add(Toon.rbox(0.9, 0.06, 0.3, 0.03, 4), Toon.X(F3(0, 1.07, 0.66)), cream)
-            candy(Toon.h("#FF5C8A"), g.sub(Toon.X(F3(-0.28, 1.1, 0.66), F3(0, 0, 0), 0.26)))
-            helmetItem(Toon.h("#FFBE1A"), g.sub(Toon.X(F3(0.02, 1.1, 0.7), F3(0, 0, 0), 0.2)))
-            medkitItem(g.sub(Toon.X(F3(0.31, 1.1, 0.64), F3(0, -10, 0), 0.21)))
+            // No counter or goods any more (Dec 2026: "Improve the kiosk model,
+            // to be just a bit more simple (dont need that store front)").
             // A ticket on the front.
             ticket(g.sub(Toon.X(F3(0, 0.55, 0.69), F3(0, 0, -6), 0.95)))
         }
@@ -1709,10 +1706,13 @@ enum ToonModels {
     /// `include` limits which tiles are drawn, while the sides still know about
     /// every tile - for drawing a stretch of wall apart from the rest with no
     /// seam where they meet (Stage3D's fade).
+    /// How tall a built block stands, about the figure's shoulders.
+    static let wallHeight: Float = 0.9
+
     static func walls(of team: TeamID, in map: TileMap, rising: [GridPoint: Float] = [:],
                       cols: Range<Int>? = nil, rows: Range<Int>? = nil,
                       include: ((GridPoint) -> Bool)? = nil) -> SCNNode? {
-        let h: Float = 0.9
+        let h: Float = wallHeight
         let w: Float = 0.045
         /// How tall the wall is on a tile: nothing where it is not this team's.
         func height(_ c: Int, _ r: Int) -> Float {
@@ -1981,23 +1981,38 @@ enum ToonModels {
             let trunk = Toon.h("#8A5A40")
             switch kind {
             case .tree:
-                // A big leafy tree: a sturdy trunk under a full, cloud-like crown.
-                let leaf = Toon.h("#6FB35A")
-                g.add(Toon.rcyl(0.24, 1.2, 0.09), Toon.X(F3(0, 0.6, 0)), trunk)
-                g.add(Toon.rcyl(0.09, 0.5, 0.05), Toon.X(F3(0.22, 1.05, 0), F3(0, 0, -40)), trunk)
-                g.add(Toon.sphere(0.85, 32), Toon.X(F3(0, 1.85, 0), F3(0, 0, 0), F3(1, 0.85, 1)), leaf)
-                g.add(Toon.sphere(0.58, 26), Toon.X(F3(-0.62, 1.55, 0.15)), leaf)
-                g.add(Toon.sphere(0.55, 26), Toon.X(F3(0.64, 1.6, -0.05)), leaf)
-                g.add(Toon.sphere(0.5, 24), Toon.X(F3(0.1, 1.45, 0.6)), leaf)
-                g.add(Toon.sphere(0.48, 24), Toon.X(F3(-0.1, 1.5, -0.6)), leaf)
-                g.add(Toon.sphere(0.45, 24), Toon.X(F3(0.05, 2.45, 0.05)), leaf)
+                // A big leafy tree with some character (Dec 2026: "still too
+                // simple ... it needs to have a bit of character"): a trunk
+                // that flares into three roots and leans a touch, a branch
+                // poking out with its own little tuft, a crown of eight puffs
+                // joined into one shape (one outline, no circles across it -
+                // see clump). (A lighter patch of leaves on top was tried and
+                // dropped: "i dont like the weird light green patch".)
+                let leaf = Toon.h("#62AC55")
+                let t = g.sub(Toon.X(F3(0, 0, 0), F3(0, 0, -3.5), 1))
+                t.add(Toon.lathe([F2(0, 0), F2(0.34, 0), F2(0.27, 0.08), F2(0.22, 0.3), F2(0.19, 0.8),
+                                  F2(0.18, 1.4), F2(0, 1.4)], 28), Toon.X(), trunk)
+                for (a, l) in [(Float(17), Float(0.36)), (Float(137), Float(0.32)), (Float(246), Float(0.3))] {
+                    let r = Toon.rad(a)
+                    t.add(Toon.rcyl(0.085, l, 0.07, 12, 4),
+                          Toon.X(F3(cos(r) * 0.26, 0.07, sin(r) * 0.26), F3(sin(r) * 72, 0, -cos(r) * 72)), trunk)
+                }
+                t.add(Toon.rcyl(0.07, 0.6, 0.05, 12, 4), Toon.X(F3(0.3, 1.05, 0.05), F3(0, 0, -50)), trunk)
+                g.add(clump([(F3(0, 0, 0), 0.3), (F3(0.15, 0.12, -0.12), 0.22)], seg: 32),
+                      Toon.X(F3(0.58, 1.32, 0.05)), leaf)
+                g.add(clump([
+                    (F3(0, -0.02, 0), 0.8), (F3(-0.66, -0.28, 0.15), 0.55), (F3(0.62, -0.2, -0.1), 0.56),
+                    (F3(0.15, -0.42, 0.6), 0.48), (F3(-0.15, -0.36, -0.6), 0.48), (F3(0.08, 0.62, 0.05), 0.46),
+                    (F3(-0.42, 0.36, 0.32), 0.4), (F3(0.45, 0.38, 0.3), 0.38)
+                ], seg: 64), Toon.X(F3(0, 1.95, 0)), leaf)
             case .shrub:
-                // A low round bush, three or four puffs, with a few berries.
+                // A low round bush, three or four puffs joined into one, with
+                // a few berries.
                 let leaf = Toon.h("#7CC062")
-                g.add(Toon.sphere(0.55, 26), Toon.X(F3(0, 0.42, 0), F3(0, 0, 0), F3(1, 0.85, 1)), leaf)
-                g.add(Toon.sphere(0.42, 24), Toon.X(F3(-0.5, 0.3, 0.15)), leaf)
-                g.add(Toon.sphere(0.4, 24), Toon.X(F3(0.48, 0.3, 0.05)), leaf)
-                g.add(Toon.sphere(0.36, 22), Toon.X(F3(0.05, 0.28, 0.48)), leaf)
+                g.add(clump([
+                    (F3(0, 0.08, 0), 0.5), (F3(-0.5, -0.04, 0.15), 0.42),
+                    (F3(0.48, -0.04, 0.05), 0.4), (F3(0.05, -0.06, 0.48), 0.36)
+                ]), Toon.X(F3(0, 0.34, 0)), leaf)
                 let berry = Toon.h("#FF5B6E")
                 let berries: [F3] = [F3(-0.3, 0.62, 0.38), F3(0.35, 0.55, 0.36), F3(-0.62, 0.42, 0.42)]
                 for spot in berries {
@@ -2047,19 +2062,94 @@ enum ToonModels {
                 g.add(Toon.sphere(0.12, 16), Toon.X(F3(0, 1.52, 0.05)), Toon.h("#FF7FAE"))
             case .rock, .sandRock:
                 // Dec 2026 ("more rocky and less round"): chunky faceted
-                // boulders - flat faces, lumpy, sat on a flat base.
-                let stone = kind == .rock ? Toon.h("#9AA3AE") : Toon.h("#C9A27A")
+                // boulders - flat faces, lumpy, sat on a flat base. Then "the
+                // rocks are really boring ... it needs to have a bit of
+                // character": a crack down the front, a couple of pebbles
+                // knocked off round the foot. (Moss on top was tried and taken
+                // off.)
+                let stone = kind == .rock ? Toon.h("#9AA3AE") : Toon.h("#D2AA80")
+                let crack = Toon.h("#4A4F5C")
                 let seed: Float = kind == .rock ? 1 : 7
-                g.add(boulder(0.8, seed: seed), Toon.X(F3(0, 0.3, 0), F3(0, 20, 0), F3(1, 0.75, 0.85)), stone)
-                g.add(boulder(0.42, seed: seed + 3), Toon.X(F3(0.62, 0.14, 0.38), F3(0, -30, 0), F3(1, 0.8, 0.9)), stone)
-                g.add(boulder(0.22, seed: seed + 5), Toon.X(F3(-0.55, 0.07, 0.5), F3(0, 60, 0)), stone)
+                // Sat ON the grass, not sunk into it (Dec 2026: "shouldnt sink
+                // into the ground"): the underside cut much lower, so the
+                // rounded sides and their outline come down to the ground, and
+                // the stones raised to stand on it. No pebbles round the foot.
+                g.add(boulder(0.8, seed: seed, base: 0.78), Toon.X(F3(0, 0.45, 0), F3(0, 20, 0), F3(1, 0.72, 0.85)), stone)
+                g.add(boulder(0.36, seed: seed + 3, base: 0.78), Toon.X(F3(0.75, 0.21, 0.4), F3(0, -30, 0), F3(1, 0.75, 0.9)), stone)
+                g.add(Toon.rbox(0.045, 0.34, 0.03, 0.012, 2), Toon.X(F3(0.12, 0.57, 0.6), F3(0, 20, 22)), crack, 0)
+                g.add(Toon.rbox(0.045, 0.2, 0.03, 0.012, 2), Toon.X(F3(0.2, 0.39, 0.62), F3(0, 20, -25)), crack, 0)
             }
         }
     }
 
     /// A rock: a coarse ball, each corner pushed in or out, flat on the
     /// bottom and drawn with flat faces so the light breaks across it.
-    private static func boulder(_ r: Float, seed: Float) -> Mesh {
+    /// Balls joined into one surface (Dec 2026): seen from the middle, each
+    /// direction goes out to where it leaves the balls - a soft maximum of
+    /// where it leaves each one, so the joins are gently rounded rather than
+    /// sharp. One mesh, so one outline round the outside, while the lumps
+    /// still catch the light one by one. Every ball must take in the centre's
+    /// line of sight, as a crown's or a bush's do.
+    static func clump(_ balls: [(F3, Float)], soft: Float = 0.09, seg: Int = 56) -> Mesh {
+        func point(_ u: Float, _ v: Float) -> F3 {
+            let phi = u * 2 * .pi, th = min(1, max(0, v)) * .pi
+            let d = F3(sin(th) * cos(phi), cos(th), sin(th) * sin(phi))
+            var sum: Float = 0
+            for (centre, r) in balls {
+                let oc = -centre
+                let b = -simd_dot(oc, d)
+                let disc = b * b - (simd_length_squared(oc) - r * r)
+                guard disc >= 0 else { continue }
+                let t = b + disc.squareRoot()
+                guard t > 0 else { continue }
+                sum += exp(t / soft)
+            }
+            // A direction that meets no ball (a ball off to one side of the
+            // middle) comes in to almost nothing rather than going inside out.
+            return d * (sum > 0 ? soft * log(sum) : 0.001)
+        }
+        return Toon.grid(seg, seg / 2) { u, v in
+            let p = point(u, v)
+            let e: Float = 0.002
+            var n = simd_cross(point(u, v + e) - point(u, v - e), point(u + e, v) - point(u - e, v))
+            if simd_length(n) < 1e-7 { n = p }
+            n = simd_normalize(n)
+            if simd_dot(n, p) < 0 { n = -n }
+            return (p, n)
+        }
+    }
+
+    /// A soft lumpy ball - a sphere with broad swells (or, with a negative
+    /// amount, gentle dents) toward each of `lobes` - squashed, and cut flat
+    /// at `floor` if given (Dec 2026: tree crowns, bushes and rocks as one
+    /// clean outlined shape each). `sharp` is how narrow each lump is.
+    static func cloud(_ R: Float, squash: Float = 1, floor: Float? = nil,
+                      lobes: [(F3, Float)], sharp: Float = 4, seg: Int = 44) -> Mesh {
+        let dirs = lobes.map { (simd_normalize($0.0), $0.1) }
+        func point(_ u: Float, _ v: Float) -> F3 {
+            let phi = u * 2 * .pi, th = min(1, max(0, v)) * .pi
+            let d = F3(sin(th) * cos(phi), cos(th), sin(th) * sin(phi))
+            var r: Float = 1
+            for (dir, amount) in dirs { r += amount * pow(max(0, simd_dot(d, dir)), sharp) }
+            var p = d * (R * r)
+            p.y *= squash
+            if let floor { p.y = max(p.y, floor) }
+            return p
+        }
+        return Toon.grid(seg, seg / 2) { u, v in
+            let p = point(u, v)
+            let e: Float = 0.003
+            let du = point(u + e, v) - point(u - e, v)
+            let dv = point(u, v + e) - point(u, v - e)
+            var n = simd_cross(dv, du)
+            if simd_length(n) < 1e-7 { n = p }
+            n = simd_normalize(n)
+            if simd_dot(n, p) < 0 { n = -n }
+            return (p, n)
+        }
+    }
+
+    private static func boulder(_ r: Float, seed: Float, base: Float = 0.45) -> Mesh {
         let nu = 9, nv = 6
         func lump(_ i: Int, _ j: Int) -> Float {
             let column = (j == 0 || j == nv) ? 0 : i % nu
@@ -2071,7 +2161,7 @@ enum ToonModels {
             let th = u * .pi * 2 + (j % 2 == 0 ? 0 : .pi / Float(nu)), ph = v * .pi
             let n = F3(sin(ph) * cos(th), cos(ph), sin(ph) * sin(th))
             var p = n * (r * (0.82 + 0.34 * lump(i, j)))
-            p.y = max(p.y, -0.45 * r)
+            p.y = max(p.y, -base * r)
             return (p, n)
         }
         var m = Mesh()

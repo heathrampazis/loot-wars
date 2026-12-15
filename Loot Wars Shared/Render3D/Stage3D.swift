@@ -81,15 +81,18 @@ final class Stage3D {
     private var quakeStart: Double = -10
     private var quakeStrength: Float = 0
     private static let quakeLife: Double = 0.34
+    /// How long the shake running now lasts - a bomb's is longer (Dec 2026).
+    private var quakeLength: Double = Stage3D.quakeLife
 
     /// Shakes the camera for a blast at `at`, harder the closer it is to the
     /// middle of the screen.
-    private func quake(at: Vec2, strength: Float) {
+    private func quake(at: Vec2, strength: Float, life: Double = Stage3D.quakeLife, reach: Float = 13) {
         let dx = Float(at.x) - lookX, dz = -Float(at.y) - lookZ
-        let near = max(0, 1 - (dx * dx + dz * dz).squareRoot() / 13)
+        let near = max(0, 1 - (dx * dx + dz * dz).squareRoot() / reach)
         guard near > 0.05 else { return }
-        let fresh = time - quakeStart >= Stage3D.quakeLife
+        let fresh = time - quakeStart >= quakeLength
         quakeStrength = max(fresh ? 0 : quakeStrength, strength * near)
+        quakeLength = fresh ? life : max(quakeLength - (time - quakeStart), life)
         quakeStart = time
     }
     private var lastDt: Double = 1.0 / 60
@@ -842,8 +845,8 @@ final class Stage3D {
         // A blast close by knocks the camera about for a moment (the 2D shake
         // moves the world layer, which a 3D match hides).
         let age = time - quakeStart
-        if age >= 0, age < Stage3D.quakeLife {
-            let fade = Float(1 - age / Stage3D.quakeLife)
+        if age >= 0, age < quakeLength {
+            let fade = Float(1 - age / quakeLength)
             let a = quakeStrength * fade * fade
             target.x += a * Float(sin(age * 71))
             target.z += a * 0.7 * Float(cos(age * 59))
@@ -2181,7 +2184,7 @@ final class Stage3D {
         let colour = Toon.col(RenderPalette.colour(for: rig.team))
         let p = rig.holder.position
         let ring = ToonModels.flatRing(colour)
-        ring.position = SCNVector3(p.x, 0.93, p.z)
+        ring.position = SCNVector3(p.x, ToonModels.wallHeight + 0.03, p.z)
         effects.addChildNode(ring)
         animate(ring, life: 0.4) { node, t in
             let k = Float(0.3 + 0.7 * Stage3D.cubicOut(t))
@@ -2190,7 +2193,7 @@ final class Stage3D {
         }
         for index in 0..<(entering ? 5 : 4) {
             let blob = ToonModels.puff(colour)
-            let from = SCNVector3(p.x, 0.95, p.z)
+            let from = SCNVector3(p.x, ToonModels.wallHeight + 0.05, p.z)
             blob.position = from
             effects.addChildNode(blob)
             let angle = Double(index) / 5 * 2 * .pi + Double.random(in: -0.4...0.4)
@@ -2568,15 +2571,8 @@ final class Stage3D {
                 let rim = Stage3D.whiteRim(around: ToonModels.chestNode(), centreY: 0.31)
                 holder.addChildNode(rim)
                 chestRim = rim
-                let pointer = SCNNode()
-                pointer.constraints = [SCNBillboardConstraint()]
-                let arrow = ToonModels.pointer()
-                arrow.scale = SCNVector3(0.32, 0.32, 0.32)
-                pointer.addChildNode(arrow)
-                pointer.castsShadow = false
-                holder.addChildNode(pointer)
-                chestPointer = pointer
-                appear(pointer)
+                // No arrow over it any more: GameScene's OPEN tag stands
+                // there instead (Dec 2026) - see GameScene.updateChestTag.
             }
         }
         let pulse = 0.5 + 0.5 * sin(time * 5)
@@ -3800,16 +3796,29 @@ final class Stage3D {
             model.eulerAngles = SCNVector3(0, Float(patch.initialRotation), 0)
             let holder = SCNNode()
             holder.addChildNode(model)
-            if kind == .tree {
+            if kind == .tree || kind == .pine || kind == .snowPine {
                 // Dec 2026 ("improve the shadows on big trees"): the crown is
                 // tall, so its real shadow landed well off to one side, a big
                 // blocky blob detached from the trunk. Now it casts none and
-                // sits in a soft round pool of shade under itself instead.
+                // sits in a soft pool of shade under itself instead.
+                // Then "Improve tree shadows": the pool is the crown's shape -
+                // a cluster of soft lobes rather than one disc - thrown a little
+                // away from the light, with a darker contact shadow where the
+                // trunk meets the grass. Pines get the same, narrower and
+                // thrown further (they are tall and thin), instead of their
+                // hard-edged real shadows.
                 model.enumerateHierarchy { node, _ in node.castsShadow = false }
+                let pine = kind != .tree
                 let shade = Stage3D.treeShade()
-                shade.scale = SCNVector3(s * 1.15, 1, s * 1.0)
-                shade.position = SCNVector3(s * 0.22, 0.012, -s * 0.26)
+                let w = s * (pine ? 0.78 : 1.2)
+                shade.scale = SCNVector3(w, 1, w * (pine ? 1.05 : 0.95))
+                shade.position = SCNVector3(s * (pine ? 0.3 : 0.24), 0.012, -s * (pine ? 0.38 : 0.28))
                 holder.addChildNode(shade)
+                let contact = Stage3D.contactShade()
+                let c = s * (pine ? 0.3 : 0.36)
+                contact.scale = SCNVector3(c, 1, c)
+                contact.position = SCNVector3(s * 0.04, 0.014, -s * 0.05)
+                holder.addChildNode(contact)
             }
             holder.position = Stage3D.spot(patch.centre)
             content.addChildNode(holder)
@@ -3819,20 +3828,50 @@ final class Stage3D {
     }
 
     private static var shadeNode: SCNNode?
+    private static var contactNode: SCNNode?
 
-    /// A soft round pool of shade, radius 1: the ground's own shadow tint,
-    /// multiplied in, fading out to nothing at the edge.
+    /// The crown's pool of shade, radius 1: the ground's own shadow tint,
+    /// multiplied in - a cluster of overlapping soft lobes, the shape a leafy
+    /// crown throws, fading out to nothing at its edge.
     private static func treeShade() -> SCNNode {
         if let made = shadeNode { return made.clone() }
+        let lobes: [(x: Float, y: Float, r: Float)] = [
+            (0, 0, 0.58), (0.34, 0.16, 0.4), (-0.3, 0.24, 0.38),
+            (0.14, -0.36, 0.4), (-0.26, -0.28, 0.34), (0.42, -0.18, 0.28)
+        ]
+        let node = shadePlane(size: 128) { dx, dy in
+            var k: Float = 0
+            for lobe in lobes {
+                let d = ((dx - lobe.x) * (dx - lobe.x) + (dy - lobe.y) * (dy - lobe.y)).squareRoot()
+                k = max(k, min(1, max(0, (lobe.r - d) / 0.24 + 0.5)))
+            }
+            return k * 0.92
+        }
+        shadeNode = node
+        return node.clone()
+    }
+
+    /// The darker spot where a trunk meets the grass, radius 1.
+    private static func contactShade() -> SCNNode {
+        if let made = contactNode { return made.clone() }
+        let node = shadePlane(size: 64) { dx, dy in
+            let r = (dx * dx + dy * dy).squareRoot()
+            return max(0, min(1, (1 - r) / 0.6)) * 0.55
+        }
+        contactNode = node
+        return node.clone()
+    }
+
+    /// A 2 x 2 plane of multiplied shade lying on the ground, its depth at
+    /// each point given by `depth` over -1...1 (0 none, 1 the full shadow
+    /// tint).
+    private static func shadePlane(size: Int, _ depth: (Float, Float) -> Float) -> SCNNode {
         let tint = Toon.shadowTint
-        let size = 64
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         for y in 0..<size {
             for x in 0..<size {
                 let dx = (Float(x) + 0.5) / Float(size) * 2 - 1, dy = (Float(y) + 0.5) / Float(size) * 2 - 1
-                let r = (dx * dx + dy * dy).squareRoot()
-                // Solid shade to 0.62, then a soft edge.
-                let k = max(0, min(1, (1 - r) / 0.38))
+                let k = depth(dx, dy)
                 let i = (y * size + x) * 4
                 pixels[i] = UInt8(255 * (1 - (1 - tint.x) * k))
                 pixels[i + 1] = UInt8(255 * (1 - (1 - tint.y) * k))
@@ -3863,8 +3902,7 @@ final class Stage3D {
         node.renderingOrder = 5
         let holder = SCNNode()
         holder.addChildNode(node)
-        shadeNode = holder
-        return holder.clone()
+        return holder
     }
 
     /// Far ones hidden. Never faded (Dec 2026): a tree is somewhere to hide,
@@ -4178,72 +4216,130 @@ final class Stage3D {
     /// throw arc flowing from your hand to it - the path the bomb will take.
     /// The "TAP TO RAID" tag over it is GameScene's (RaidTagNode).
     var raidMark: (tile: GridPoint, from: Vec2)?
-    private var raidNode: SCNNode?
-    private var raidTarget: SCNNode?
-    private var raidSpin: SCNNode?
-    private var raidDots: [SCNNode] = []
-    private var raidAt: F3?
+
+    /// The same kind of marker on the ground, for where a stink or foam bomb
+    /// is worth throwing (Dec 2026: "add assistance for foam and stink bombs,
+    /// similar to raids ... when feels necessary") - set by GameScene, nil
+    /// for none. Green for stink, pink for foam.
+    var throwMark: (spot: Vec2, from: Vec2, foam: Bool)?
+
+    /// One target ring and its dotted throw arc - see syncMark.
+    private final class MarkRig {
+        let holder = SCNNode()
+        let target = SCNNode()
+        let spin = SCNNode()
+        var dots: [SCNNode] = []
+        var at: F3?
+        var tint: Int = -1
+    }
+    private var raidRig: MarkRig?
+    private var throwRig: MarkRig?
 
     private static let raidDotCount = 11
 
     private func syncRaidMark() {
-        guard let mark = raidMark else {
-            if let node = raidNode { vanish(node) }
-            raidNode = nil
-            raidTarget = nil
-            raidSpin = nil
-            raidDots = []
-            raidAt = nil
+        let raid = raidMark.map { mark -> (F3, Vec2) in
+            (F3(Float(mark.tile.center.x), ToonModels.wallHeight + 0.05, -Float(mark.tile.center.y)), mark.from)
+        }
+        syncMark(&raidRig, to: raid, ring: Stage3D.raidRingMaterial, dot: Stage3D.raidDotMaterial, tint: 0)
+        let thrown = throwMark.map { mark -> (F3, Vec2) in
+            (F3(Float(mark.spot.x), 0.04, -Float(mark.spot.y)), mark.from)
+        }
+        let foam = throwMark?.foam == true
+        syncMark(&throwRig, to: thrown,
+                 ring: foam ? Stage3D.foamRingMaterial : Stage3D.stinkRingMaterial,
+                 dot: foam ? Stage3D.foamDotMaterial : Stage3D.stinkDotMaterial,
+                 tint: foam ? 2 : 1)
+    }
+
+    /// A soft target turning and breathing at `target`, and a dotted throw
+    /// arc flowing to it from the hand of whoever stands at `from`. Glides
+    /// between spots rather than jumping.
+    private func syncMark(_ rig: inout MarkRig?, to mark: (target: F3, from: Vec2)?,
+                          ring: SCNMaterial, dot: SCNMaterial, tint: Int) {
+        guard let mark else {
+            if let rig { vanish(rig.holder) }
+            rig = nil
             return
         }
-        let wallTop = F3(Float(mark.tile.center.x), 0.95, -Float(mark.tile.center.y))
-        if raidNode == nil {
-            let holder = SCNNode()
-            let target = SCNNode()
-            let spin = SCNNode()
-            spin.addChildNode(Stage3D.lightPool(Stage3D.raidRingMaterial, size: 1.45))
-            target.addChildNode(spin)
-            holder.addChildNode(target)
-            for _ in 0..<Stage3D.raidDotCount {
-                let dot = SCNNode(geometry: SCNSphere(radius: 1))
-                dot.geometry?.firstMaterial = Stage3D.raidDotMaterial
-                dot.castsShadow = false
-                dot.renderingOrder = 32
-                holder.addChildNode(dot)
-                raidDots.append(dot)
-            }
-            content.addChildNode(holder)
-            raidNode = holder
-            raidTarget = target
-            raidSpin = spin
-            appear(target)
+        if let made = rig, made.tint != tint {
+            vanish(made.holder)
+            rig = nil
         }
-        // Glides from square to square rather than jumping, as you walk along
-        // a wall and the nearest square changes.
-        var at = raidAt ?? wallTop
+        if rig == nil {
+            let made = MarkRig()
+            made.tint = tint
+            made.spin.addChildNode(Stage3D.lightPool(ring, size: 1.45))
+            made.target.addChildNode(made.spin)
+            made.holder.addChildNode(made.target)
+            for _ in 0..<Stage3D.raidDotCount {
+                let node = SCNNode(geometry: SCNSphere(radius: 1))
+                node.geometry?.firstMaterial = dot
+                node.castsShadow = false
+                node.renderingOrder = 32
+                made.holder.addChildNode(node)
+                made.dots.append(node)
+            }
+            content.addChildNode(made.holder)
+            appear(made.target)
+            rig = made
+        }
+        guard let rig else { return }
+        var at = rig.at ?? mark.target
         let ease = Float(min(1, lastDt * 14))
-        at = F3(at.x + (wallTop.x - at.x) * ease, wallTop.y, at.z + (wallTop.z - at.z) * ease)
-        raidAt = at
-        raidTarget?.position = SCNVector3(at.x, at.y, at.z)
-        raidSpin?.eulerAngles = SCNVector3(0, Float(time * 0.9), 0)
+        at = F3(at.x + (mark.target.x - at.x) * ease, mark.target.y, at.z + (mark.target.z - at.z) * ease)
+        rig.at = at
+        rig.target.position = SCNVector3(at.x, at.y, at.z)
+        rig.spin.eulerAngles = SCNVector3(0, Float(time * 0.9), 0)
         let breathe = Float(1 + 0.07 * sin(time * 4))
-        raidSpin?.scale = SCNVector3(breathe, 1, breathe)
+        rig.spin.scale = SCNVector3(breathe, 1, breathe)
 
-        // The arc: from the hand up and over to the target, its dots flowing
-        // toward the wall, smallest at either end.
         let hand = F3(Float(mark.from.x), 0.7, -Float(mark.from.y))
         let span = simd_length(F3(at.x - hand.x, 0, at.z - hand.z))
         let peak = 0.55 + 0.16 * span
         let flow = Float((time * 0.8).truncatingRemainder(dividingBy: 1))
-        for (i, dot) in raidDots.enumerated() {
+        for (i, node) in rig.dots.enumerated() {
             let t = (Float(i) + flow) / Float(Stage3D.raidDotCount)
             let p = hand + (at - hand) * t
             let lift = peak * 4 * t * (1 - t)
-            dot.position = SCNVector3(p.x, p.y + lift, p.z)
+            node.position = SCNVector3(p.x, p.y + lift, p.z)
             let r = 0.065 * Float(sqrt(max(0, sin(Double(t) * .pi))))
-            dot.scale = SCNVector3(r, r, r)
+            node.scale = SCNVector3(r, r, r)
         }
     }
+
+    private static func ringMaterial(_ name: String, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> SCNMaterial {
+        wispMaterial(name) { c in
+            c.setStrokeColor(UIColor(red: r, green: g, blue: b, alpha: 0.95).cgColor)
+            c.setLineWidth(8)
+            c.strokeEllipse(in: CGRect(x: 14, y: 14, width: 100, height: 100))
+            c.setStrokeColor(UIColor(red: r, green: g, blue: b, alpha: 0.5).cgColor)
+            c.setLineWidth(4)
+            c.strokeEllipse(in: CGRect(x: 36, y: 36, width: 56, height: 56))
+            c.setStrokeColor(UIColor(red: r, green: g, blue: b, alpha: 0.95).cgColor)
+            c.setLineWidth(7)
+            c.setLineCap(.round)
+            for (a, b) in [(CGPoint(x: 64, y: 4), CGPoint(x: 64, y: 22)), (CGPoint(x: 64, y: 106), CGPoint(x: 64, y: 124)),
+                           (CGPoint(x: 4, y: 64), CGPoint(x: 22, y: 64)), (CGPoint(x: 106, y: 64), CGPoint(x: 124, y: 64))] {
+                c.move(to: a)
+                c.addLine(to: b)
+            }
+            c.strokePath()
+        }
+    }
+    private static let stinkRingMaterial = ringMaterial("stink-ring", 0.5, 0.85, 0.42)
+    private static let foamRingMaterial = ringMaterial("foam-ring", 1, 0.55, 0.82)
+
+    private static func dotMaterial(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = UIColor(red: r, green: g, blue: b, alpha: 1)
+        m.writesToDepthBuffer = false
+        m.readsFromDepthBuffer = false
+        return m
+    }
+    private static let stinkDotMaterial = dotMaterial(0.78, 0.95, 0.66)
+    private static let foamDotMaterial = dotMaterial(1, 0.8, 0.92)
 
     private static let raidRingMaterial: SCNMaterial = wispMaterial("raid-ring") { g in
         // A target: a soft purple ring, a fainter one inside, and four ticks.
@@ -4375,15 +4471,8 @@ final class Stage3D {
                 let rim = Stage3D.whiteRim(around: ToonModels.kiosk(), centreY: 1.0)
                 rig.knock.addChildNode(rim)
                 kioskRim = rim
-                let pointer = SCNNode()
-                pointer.constraints = [SCNBillboardConstraint()]
-                let arrow = ToonModels.pointer()
-                arrow.scale = SCNVector3(0.36, 0.36, 0.36)
-                pointer.addChildNode(arrow)
-                pointer.castsShadow = false
-                rig.holder.addChildNode(pointer)
-                kioskPointer = pointer
-                appear(pointer)
+                // No arrow over it any more: GameScene's token tag stands
+                // there instead (Dec 2026) - see GameScene.updateShopTag.
             }
         }
 
@@ -4852,7 +4941,11 @@ final class Stage3D {
         let ground = Stage3D.spot(at, 0.06)
         let radius = Float(GameConfig.Bomb.blastRadius)
         let colours = RenderPalette.confetti.map { Toon.col($0) }
-        quake(at: at, strength: 0.16)
+        // A real thump when it is close (Dec 2026: "more of a screen shake
+        // when there is a nearby bomb explosion"): well over twice as hard
+        // and longer, falling off faster with distance so a far one is still
+        // only a nudge.
+        quake(at: at, strength: 0.42, life: 0.5, reach: 11)
 
         // The puff: in hard, a squash as it swells, gone quickly.
         let puff = ToonModels.puff(Toon.col(RenderPalette.blast))
@@ -5322,19 +5415,46 @@ final class Stage3D {
             }
         }
 
-        guard rarity >= .legendary else { return }
-
-        // A pool of its light under the feet; a column too for Mythical and up.
-        let pool = ToonModels.glow(rarity)
-        if pool.childNodes.count > 2 { pool.childNodes[2].isHidden = rarity < .mythical }
-        rig.holder.addChildNode(pool)
+        // The glow of the new piece's rarity, the same pool, ring and column a
+        // drop wears on the ground (Dec 2026: "a like full body glow when
+        // getting a helmet upgrade, the blaster should glow as well ... The
+        // glow should be indicative of the rarity and feel like the glow on
+        // items on the ground"). Every rung, as faint or as strong as its glow
+        // on the grass: a helmet wraps the whole figure in the column, rising
+        // up round it, holding and fading; a blaster gets the same at the
+        // feet, lower, and its own halo round the gun.
         let cosmic = rarity == .cosmic
-        animate(pool, delay: 0.1, life: 0.8) { node, t in
-            let k = Float(1 + 0.5 * Stage3D.cubicOut(t))
-            let tall: Float = cosmic ? 1.4 : 1.1
-            node.scale = SCNVector3(k, tall, k)
-            node.opacity = CGFloat(t < 0.4 ? 1 : 1 - (t - 0.4) / 0.6)
+        let helmetUp: Bool
+        if case .helmet = item { helmetUp = true } else { helmetUp = false }
+        let column = ToonModels.glow(rarity)
+        rig.holder.addChildNode(column)
+        let wide: Float = helmetUp ? 1.3 : 1.15
+        let tall: Float = helmetUp ? (cosmic ? 1.9 : 1.65) : 1.0
+        animate(column, delay: 0.05, life: 1.1) { node, t in
+            let grow = Float(Stage3D.cubicOut(min(1, t / 0.3)))
+            node.scale = SCNVector3(wide * (0.6 + 0.4 * grow), tall * grow + 0.001, wide * (0.6 + 0.4 * grow))
+            let breathe = 0.85 + 0.15 * sin(t * 18)
+            node.opacity = CGFloat((t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45) * breathe)
         }
+        if !helmetUp, let halo = column.childNodes.first?.clone() {
+            // The pool's soft light, stood up and turned to face you, round
+            // the gun.
+            let holder = SCNNode()
+            halo.eulerAngles = SCNVector3(0, 0, 0)
+            halo.position = SCNVector3(0, 0, 0)
+            holder.addChildNode(halo)
+            holder.constraints = [SCNBillboardConstraint()]
+            holder.position = SCNVector3(0.22, 0, 0)
+            holder.castsShadow = false
+            rig.gunPivot.addChildNode(holder)
+            animate(holder, delay: 0.05, life: 0.9) { node, t in
+                let k = Float(0.55 + 0.35 * Stage3D.backOut(min(1, t / 0.35)))
+                node.scale = SCNVector3(k, k, k)
+                node.opacity = CGFloat(t < 0.5 ? 1 : 1 - (t - 0.5) / 0.5)
+            }
+        }
+
+        guard rarity >= .legendary else { return }
 
         // A burst of sparkles round the new piece: the head, or the hand.
         let parent: SCNNode

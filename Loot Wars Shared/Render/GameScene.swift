@@ -193,7 +193,26 @@ final class GameScene: SKScene {
 
     /// "TAP TO RAID" over the enemy wall square a bomb in your bag would open
     /// from where you stand (Dec 2026) - see updateRaidMark.
-    private let raidTag = RaidTagNode()
+    private let raidTag = MapTagNode.raid()
+    /// A token over the kiosk in reach - tap it to shop (Dec 2026).
+    private let shopTag = MapTagNode.shop()
+    /// OPEN over your own chest in reach - tap it to open it (Dec 2026).
+    private let chestTag = MapTagNode.chest()
+    /// Where a stink or foam bomb is worth throwing, when one is (Dec 2026) -
+    /// see updateThrowMark.
+    private let stinkTag = MapTagNode.stink()
+    private let foamTag = MapTagNode.foam()
+    private var throwSpot: (spot: Vec2, slot: Int, foam: Bool)?
+    /// When the shown spot was picked - it stays put on the ground until it
+    /// stops being worth it or goes stale (Dec 2026: "foam and gas indicators
+    /// shouldnt lock to players, it should lock to ground areas").
+    private var throwSpotSince: TimeInterval = 0
+    /// The best spot in your base for a trap, turret or kiosk in your bag, and
+    /// its PLACE tag (Dec 2026) - see updatePlaceAssist.
+    private var placeSuggestion: (type: ItemType, origin: GridPoint)?
+    private var placeTag: MapTagNode?
+    private var placeTappedAt: TimeInterval = -10
+    private var throwTappedAt: TimeInterval = -10
     private var raidWall: GridPoint?
     private var raidTappedAt: TimeInterval = -10
 
@@ -349,6 +368,8 @@ final class GameScene: SKScene {
         while nextTickAt >= left { nextTickAt -= step }
     }
     private let hotbar = HotbarNode()
+    /// Your helmet and blaster, top left (Dec 2026) - see LoadoutNode.
+    private let loadout = LoadoutNode()
     private let chestPanel = ChestPanelNode()
     private let respawnBanner = RespawnBanner()
 
@@ -394,6 +415,9 @@ final class GameScene: SKScene {
     /// moves with the finger rather than jumping to sit under it. `dropped`
     /// counts frames after letting go, while the ghost waits for the move to land.
     private var carry: (type: ItemType, from: GridPoint, grab: Vec2, to: GridPoint, dropped: Int?)?
+    /// Whether what is being carried is the placing assistant's ghost rather
+    /// than something already standing in the base (Dec 2026).
+    private var carryFresh = false
 
     /// Throws whatever throwable you have picked out, tucked above the corner.
     ///
@@ -698,7 +722,7 @@ final class GameScene: SKScene {
         Bodies.solid = Stage3D.wanted
 
         let seed = GameConfig.Map.fixedSeed ?? UInt64.random(in: UInt64.min...UInt64.max)
-        print("Loot Wars map seed: \(seed)")
+        print("Skirmish map seed: \(seed)")
 
         let generated = MapFactory.generate(seed: seed)
         world = World(generated: generated)
@@ -867,6 +891,10 @@ final class GameScene: SKScene {
         for control in matchControls { control.alpha = 0 }
         hud.addChild(moveStick)
         hud.addChild(raidTag)
+        hud.addChild(shopTag)
+        hud.addChild(chestTag)
+        hud.addChild(stinkTag)
+        hud.addChild(foamTag)
         hud.addChild(aimStick)
         hud.addChild(openButton)
         openButton.isHidden = true
@@ -911,6 +939,7 @@ final class GameScene: SKScene {
         hud.addChild(pauseButton)
         hud.addChild(pauseMenu)
         hud.addChild(hotbar)
+        hud.addChild(loadout)
         hud.addChild(chestPanel)
         hud.addChild(respawnBanner)
 
@@ -1343,6 +1372,10 @@ final class GameScene: SKScene {
         // the shop), so it takes the corner itself (Dec 2026: "make the kill
         // feed in the top left").
         if kioskShop { killFeedTop = corner.y }
+        // The loadout takes the very corner in 3D, and the feed hangs under it.
+        loadout.position = corner
+        loadout.isHidden = !kioskShop
+        if kioskShop { killFeedTop = corner.y - LoadoutNode.size.height - 10 }
         killFeed.removeAction(forKey: "spot")
         killFeed.position = CGPoint(x: killFeedLeft, y: killFeedTop)
         killFeedLow = false
@@ -1609,6 +1642,7 @@ final class GameScene: SKScene {
         }
         shopPanel.update(with: world)
         hotbar.update(with: world)
+        loadout.update(with: world)
         // Not once the match is over: it eases away under the results.
         if !matchDone { respawnBanner.update(with: world) }
 
@@ -1629,6 +1663,10 @@ final class GameScene: SKScene {
         updateRightControl(with: world)
         updateQuickButton(with: world)
         updateRaidMark(with: world)
+        updateThrowMark(with: world)
+        updatePlaceAssist(with: world)
+        updateShopTag(with: world)
+        updateChestTag(with: world)
         updateNotices(with: world)
         updateBaseCompass()
         updatePlacementGhost(with: world)
@@ -1723,11 +1761,19 @@ final class GameScene: SKScene {
                     carry = held
                     ghost = (type: held.type, origin: held.to, valid: true)
                 }
+            } else if carryFresh {
+                ghost = (type: held.type, origin: held.to,
+                         valid: PlacementSystem.canPlace(held.type, at: held.to, by: player, in: world))
             } else {
                 ghost = (type: held.type, origin: held.to,
                          valid: held.to == held.from
                             || PlacementSystem.canMove(from: held.from, to: held.to, by: player, in: world))
             }
+        }
+        // The placing assistant's spot shows as the item's own ghost, green,
+        // when nothing else is being placed or carried (Dec 2026).
+        if ghost == nil, let place = placeSuggestion {
+            ghost = (type: place.type, origin: place.origin, valid: true)
         }
         Stage3D.shared.carrying = carry?.from
         Stage3D.shared.sync(world: world, dt: frameDelta, scene: self, camera: cameraController.node,
@@ -2491,6 +2537,7 @@ final class GameScene: SKScene {
 
             case .kill(let victim, let killer, let position, _, _):
                 // Every elimination goes in the feed (Nov 2026).
+                if killer == world.localPlayerID { loadout.scored() }
                 feedLine(actor: killer, victim: victim,
                          kind: knockedOutNow.contains(victim) ? .knockout : .elimination)
                 // Remembered so the camera can go and watch them - see aimCamera.
@@ -3760,6 +3807,270 @@ final class GameScene: SKScene {
         raidTag.show()
     }
 
+    /// "Add a token for the (shop) banner on kiosks when moving close to them
+    /// (similar to what appears for raids)": over the kiosk in reach, while
+    /// the shop is shut. Replaces the arrow that used to bob over it.
+    private func updateShopTag(with world: World) {
+        guard Stage3D.shared.isActive, kioskShop, !matchDone, !shopPanel.isOpen,
+              chestPanel.openChest == nil,
+              let player = world.localPlayer, player.isAlive,
+              let kiosk = world.reachableKiosk(for: player),
+              let view = Stage3D.shared.viewPoint(of: kiosk.centre, height: 2.95) else {
+            shopTag.hide()
+            return
+        }
+        shopTag.position = hud.convert(convertPoint(fromView: view), from: self)
+        shopTag.show()
+    }
+
+    // MARK: - Placing assistant (Dec 2026)
+    //
+    // Heath: "I want to add trap / defense / kiosk placement assistant when
+    // going into the base if they have it ... and havent placed enough items
+    // in the base. player can tap if they want to place the item." Inside
+    // your own built base, carrying a turret, kiosk or trap with room for
+    // another: its green ghost on the best spot (PlacementSystem.suggestion)
+    // and a PLACE tag over it. A tap on either puts it down. Not while you
+    // are already placing something from the bar, or carrying a defence.
+
+    private func updatePlaceAssist(with world: World) {
+        var pick: (type: ItemType, origin: GridPoint)?
+        let now = CACurrentMediaTime()
+        if Stage3D.shared.isActive, !matchDone, chestPanel.openChest == nil, !shopPanel.isOpen,
+           carry == nil, placingType == nil, raidWall == nil, now - placeTappedAt > 1.2,
+           let player = world.localPlayer, player.isAlive,
+           world.baseBuilt(player.team),
+           world.claim(for: player.team)?.contains(GridPoint(containing: player.feet)) == true {
+            if let held = placeSuggestion,
+               player.inventory.firstSlot(holding: held.type) != nil,
+               PlacementSystem.canPlace(held.type, at: held.origin, by: player, in: world) {
+                pick = held
+            } else {
+                for type in GameScene.placeAssistOrder(in: player)
+                where !PlacementSystem.baseIsFull(for: type, team: player.team, in: world) {
+                    if let origin = PlacementSystem.suggestion(for: type, by: player, in: world),
+                       PlacementSystem.canPlace(type, at: origin, by: player, in: world) {
+                        pick = (type, origin)
+                        break
+                    }
+                }
+            }
+        }
+        placeSuggestion = pick
+        // Just the green ghost on the spot, no tag (Dec 2026: "dont have a
+        // banner that says place. just highlight it green") - see sync3D.
+        guard GameScene.placeTagShown, let pick, let size = PlacementSystem.footprint(of: pick.type) else {
+            placeTag?.hide()
+            return
+        }
+        if placeTag == nil || placeTagType != pick.type {
+            placeTag?.removeFromParent()
+            let tag = MapTagNode.place(pick.type)
+            hud.addChild(tag)
+            placeTag = tag
+            placeTagType = pick.type
+        }
+        let centre = Vec2(x: Double(pick.origin.col) + Double(size.width) / 2,
+                          y: Double(pick.origin.row) + Double(size.height) / 2)
+        let lift: Double
+        switch pick.type {
+        case .arcade: lift = 2.7
+        case .turret: lift = 1.7
+        default: lift = 0.8
+        }
+        guard let view = Stage3D.shared.viewPoint(of: centre, height: lift), let tag = placeTag else { return }
+        tag.position = hud.convert(convertPoint(fromView: view), from: self)
+        tag.show()
+    }
+    private var placeTagType: ItemType?
+    /// Whether the PLACE tag stands over the spot. Off.
+    private static let placeTagShown = false
+
+    /// Which carried item is offered first: defences, then the kiosk, then traps.
+    private static func placeAssistOrder(in player: Actor) -> [ItemType] {
+        let carried = Set(player.inventory.slots.compactMap { $0?.type })
+        var order: [ItemType] = []
+        if carried.contains(.turret) { order.append(.turret) }
+        for type in carried.sorted(by: { "\($0)" < "\($1)" }) {
+            if case .arcade = type { order.append(type) }
+        }
+        if carried.contains(.spikes) { order.append(.spikes) }
+        if carried.contains(.sticky) { order.append(.sticky) }
+        return order
+    }
+
+    private func firePlace() {
+        guard let place = placeSuggestion,
+              let command = PlacementSystem.command(for: place.type, at: place.origin) else { return }
+        queuedCommands.append(command)
+        placeTappedAt = CACurrentMediaTime()
+        placeSuggestion = nil
+        placeTag?.hide()
+    }
+
+    // MARK: - Stink and foam suggestions (Dec 2026)
+    //
+    // Heath: "add assistance for foam and stink bombs, similar to raids. it
+    // shouldnt be a constant thing thats on, but it should occur when feels
+    // necessary (best spots to raise a foam bomb and best spots to throw a
+    // stink bomb). This would be better than automatically throwing them for
+    // the player." So no more auto-thrown stink (AssistSystem), and instead,
+    // only when it is worth it, a target on the ground with a throw arc
+    // (Stage3D.throwMark) and a STINK or FOAM tag over it. A tap throws it
+    // there (Command.throwToward, landing on the spot). Never while the raid
+    // marker is up; foam first, since it is about staying alive.
+
+    private func updateThrowMark(with world: World) {
+        var pick: (spot: Vec2, slot: Int, foam: Bool)?
+        let now = CACurrentMediaTime()
+        // Switched off (Dec 2026: "remove the stink bomb and foam bomb
+        // assistance") - GameScene.throwAssist.
+        if GameScene.throwAssist, Stage3D.shared.isActive, !matchDone, raidWall == nil,
+           chestPanel.openChest == nil, !shopPanel.isOpen,
+           now - throwTappedAt > 2.5,
+           let player = world.localPlayer, player.isAlive {
+            // The spot already shown stays where it is on the ground while it
+            // is still a good one; only a new one is worked out afresh, and
+            // it is pinned to the middle of its tile.
+            if let held = throwSpot, now - throwSpotSince < 6,
+               GameScene.stillWorth(held, for: player, in: world) {
+                pick = held
+            } else if let fresh = GameScene.foamSpot(for: player, in: world)
+                        ?? GameScene.stinkSpot(for: player, in: world) {
+                pick = (GridPoint(containing: fresh.spot).center, fresh.slot, fresh.foam)
+                throwSpotSince = now
+            }
+        }
+        throwSpot = pick
+        guard let pick, let player = world.localPlayer,
+              let view = Stage3D.shared.viewPoint(of: pick.spot, height: 1.5) else {
+            if Stage3D.shared.isActive { Stage3D.shared.throwMark = nil }
+            stinkTag.hide()
+            foamTag.hide()
+            return
+        }
+        Stage3D.shared.throwMark = (pick.spot, player.position, pick.foam)
+        let tag = pick.foam ? foamTag : stinkTag
+        (pick.foam ? stinkTag : foamTag).hide()
+        tag.position = hud.convert(convertPoint(fromView: view), from: self)
+        tag.show()
+    }
+
+    /// Whether stink and foam bombs get suggested spots. Off.
+    private static let throwAssist = false
+
+    private func fireThrow() {
+        guard let mark = throwSpot, let player = world.localPlayer, player.isAlive,
+              BombSystem.canThrow(player, from: mark.slot) else { return }
+        queuedCommands.append(.throwToward(slot: mark.slot, mark.spot - player.position))
+        throwTappedAt = CACurrentMediaTime()
+        throwSpot = nil
+        Stage3D.shared.throwMark = nil
+        stinkTag.hide()
+        foamTag.hide()
+    }
+
+    /// Whether a spot already on the ground is still worth throwing at: the
+    /// can still in the bag, the spot in reach and in sight (and, for stink,
+    /// not on top of you), and still a reason for it - somebody within the
+    /// cloud's reach of a stink spot, or the same need for foam.
+    private static func stillWorth(_ held: (spot: Vec2, slot: Int, foam: Bool), for player: Actor,
+                                   in world: World) -> Bool {
+        guard let stack = player.inventory.stack(at: held.slot),
+              stack.type == (held.foam ? ItemType.foam : .stink),
+              BombSystem.canThrow(player, from: held.slot) else { return false }
+        let distance = (held.spot - player.position).length
+        guard distance <= GameConfig.Assist.throwReach - 0.3,
+              AIBrain.hasLineOfSight(from: player.position, to: held.spot, in: world) else { return false }
+        if held.foam {
+            return !world.foamAt(player.feet) && foamSpot(for: player, in: world) != nil
+        }
+        guard distance >= GameConfig.Assist.stinkFrom, !world.gasAt(held.spot) else { return false }
+        return foesInReach(of: player, within: GameConfig.Assist.throwReach + 2, in: world).contains {
+            ($0.position - held.spot).length <= GameConfig.Stink.radius
+        }
+    }
+
+    /// Enemies you can see, and could throw at: alive, not hidden or fresh
+    /// off a respawn, in reach and in plain sight.
+    private static func foesInReach(of player: Actor, within reach: Double, in world: World) -> [Actor] {
+        world.actors.keys.sorted(by: { $0.raw < $1.raw }).compactMap { id in
+            guard let other = world.actors[id], other.isAlive, other.team != player.team,
+                  !other.isHidden, other.invulnerability <= 0,
+                  (other.position - player.position).length <= reach,
+                  AIBrain.hasLineOfSight(from: player.position, to: other.position, in: world) else { return nil }
+            return other
+        }
+    }
+
+    /// Where foam is worth raising: you are hurt and under fire, or standing
+    /// at an enemy flag with somebody watching - a cloud just ahead of you,
+    /// toward the nearest threat, so you are inside it. Nil otherwise.
+    private static func foamSpot(for player: Actor, in world: World) -> (spot: Vec2, slot: Int, foam: Bool)? {
+        guard let slot = player.inventory.firstSlot(holding: .foam),
+              BombSystem.canThrow(player, from: slot),
+              !world.foamAt(player.feet) else { return nil }
+        let foes = foesInReach(of: player, within: 10, in: world)
+        guard let nearest = foes.min(by: { ($0.position - player.position).length < ($1.position - player.position).length })
+        else { return nil }
+        let hurt = Double(player.health) < Double(player.maxHealth) * 0.5
+        let underFire = player.secondsSincePvP < 3
+        let atTheirFlag = world.claims.contains { entry in
+            entry.key != player.team && entry.value.contains(GridPoint(containing: player.feet))
+                && world.hasFlag(entry.key)
+                && (world.flagPosition(of: entry.key).map { ($0 - player.position).length < 3 } ?? false)
+        }
+        guard (hurt && underFire) || atTheirFlag else { return nil }
+        let towards = (nearest.position - player.position).normalized()
+        let spot = player.position + towards * 1.6
+        guard AIBrain.hasLineOfSight(from: player.position, to: spot, in: world) else { return nil }
+        return (spot, slot, true)
+    }
+
+    /// Where a stink bomb is worth throwing: on two or more enemies close
+    /// together, or on one when you are already fighting or they are holding
+    /// their own base - the middle of whoever it would catch, out of reach of
+    /// yourself and not on gas already there. Nil otherwise.
+    private static func stinkSpot(for player: Actor, in world: World) -> (spot: Vec2, slot: Int, foam: Bool)? {
+        guard let slot = player.inventory.firstSlot(holding: .stink),
+              BombSystem.canThrow(player, from: slot) else { return nil }
+        let foes = foesInReach(of: player, within: GameConfig.Assist.throwReach - 0.5, in: world)
+        guard !foes.isEmpty else { return nil }
+        let catchRadius = GameConfig.Stink.radius * 0.7
+        var best: (spot: Vec2, count: Int)?
+        for foe in foes {
+            let caught = foes.filter { ($0.position - foe.position).length <= catchRadius }
+            let middle = caught.reduce(Vec2(x: 0, y: 0)) { $0 + $1.position } * (1 / Double(caught.count))
+            guard (middle - player.position).length >= GameConfig.Assist.stinkFrom,
+                  !world.gasAt(middle),
+                  AIBrain.hasLineOfSight(from: player.position, to: middle, in: world) else { continue }
+            if caught.count > (best?.count ?? 0) { best = (middle, caught.count) }
+        }
+        guard let best else { return nil }
+        if best.count >= 2 { return (best.spot, slot, false) }
+        let fighting = player.secondsSincePvP < 4
+        let holdingBase = foes.contains { foe in
+            world.claim(for: foe.team)?.contains(GridPoint(containing: foe.feet)) == true
+                && (foe.position - best.spot).length <= catchRadius
+        }
+        return fighting || holdingBase ? (best.spot, slot, false) : nil
+    }
+
+    /// "chests should have a similar open banner as well": OPEN over your own
+    /// chest in reach, while no panel is open. Replaces the arrow over it.
+    private func updateChestTag(with world: World) {
+        guard Stage3D.shared.isActive, !matchDone, !shopPanel.isOpen,
+              chestPanel.openChest == nil,
+              let player = world.localPlayer, player.isAlive,
+              let chest = world.reachableChest(for: player), chest.owner == player.team,
+              let view = Stage3D.shared.viewPoint(of: chest.position, height: 1.55) else {
+            chestTag.hide()
+            return
+        }
+        chestTag.position = hud.convert(convertPoint(fromView: view), from: self)
+        chestTag.show()
+    }
+
     private func fireRaid() {
         guard let wall = raidWall, let player = world.localPlayer, player.isAlive,
               let slot = BombSystem.loadedSlot(of: player),
@@ -4135,6 +4446,28 @@ extension GameScene {
             if raidTag.showing,
                raidTag.calculateAccumulatedFrame().insetBy(dx: -12, dy: -12).contains(touch.location(in: hud)) {
                 fireRaid()
+                continue
+            }
+            if let tag = placeTag, tag.showing,
+               tag.calculateAccumulatedFrame().insetBy(dx: -12, dy: -12).contains(touch.location(in: hud)) {
+                firePlace()
+                continue
+            }
+            if (stinkTag.showing && stinkTag.calculateAccumulatedFrame().insetBy(dx: -12, dy: -12).contains(touch.location(in: hud)))
+                || (foamTag.showing && foamTag.calculateAccumulatedFrame().insetBy(dx: -12, dy: -12).contains(touch.location(in: hud))) {
+                fireThrow()
+                continue
+            }
+            if shopTag.showing,
+               shopTag.calculateAccumulatedFrame().insetBy(dx: -12, dy: -12).contains(touch.location(in: hud)) {
+                openKioskShop()
+                continue
+            }
+            if chestTag.showing,
+               chestTag.calculateAccumulatedFrame().insetBy(dx: -12, dy: -12).contains(touch.location(in: hud)),
+               let player = world.localPlayer, let chest = world.reachableChest(for: player),
+               chest.owner == player.team {
+                openOwnChest(chest.id)
                 continue
             }
 
@@ -4541,10 +4874,26 @@ extension GameScene {
     private func pickUpDefence(_ press: PendingPress) -> Bool {
         guard carry == nil, placingType == nil, !matchDone,
               chestPanel.openChest == nil, !shopPanel.isOpen,
-              let player = world.localPlayer, player.isAlive,
-              let held = defence(near: press.worldOrigin, of: player.team) else { return false }
+              let player = world.localPlayer, player.isAlive else { return false }
         let grab = GridGeometry.position(for: press.worldOrigin)
+        // The placing assistant's green ghost can be held and moved too, before
+        // it is put down (Dec 2026: "the base defence / trap assistant should
+        // let you move the trap around before placing too"). Let go and it
+        // stays where you left it; a tap puts it down.
+        if let place = placeSuggestion, let size = PlacementSystem.footprint(of: place.type) {
+            let box = Box(lower: Vec2(x: Double(place.origin.col), y: Double(place.origin.row)),
+                          upper: Vec2(x: Double(place.origin.col + size.width), y: Double(place.origin.row + size.height)))
+            if box.expanded(by: 0.4).contains(grab) || Stage3D.shared.covers(box, height: 1.6, touched: grab, slop: 20) {
+                carry = (type: place.type, from: place.origin, grab: grab, to: place.origin, dropped: nil)
+                carryFresh = true
+                carryTouch = press.touch
+                SoundPlayer.shared.play(.tap)
+                return true
+            }
+        }
+        guard let held = defence(near: press.worldOrigin, of: player.team) else { return false }
         carry = (type: held.type, from: held.from, grab: grab, to: held.from, dropped: nil)
+        carryFresh = false
         carryTouch = press.touch
         SoundPlayer.shared.play(.tap)
         return true
@@ -4564,6 +4913,12 @@ extension GameScene {
             let d = (trap.centre - touched).length
             if d < 1.3, d < (best?.d ?? .infinity) { best = (trap.sticky ? .sticky : .spikes, trap.tile, d) }
         }
+        // Your kiosk too (Dec 2026: "Base kiosks should be moveable").
+        for machine in world.arcades.values where machine.owner == team {
+            let d = (machine.centre - touched).length
+            guard d < 1.6 || Stage3D.shared.covers(machine.hitbox, height: 2.2, touched: touched) else { continue }
+            if d < (best?.d ?? .infinity) { best = (.arcade(machine.kind), machine.origin, d) }
+        }
         return best.map { (type: $0.type, from: $0.from) }
     }
 
@@ -4580,6 +4935,17 @@ extension GameScene {
     private func dropCarry(commit: Bool) {
         carryTouch = nil
         guard var held = carry else { return }
+        if carryFresh {
+            // The assistant's ghost: left where it was let go, if it fits
+            // there - put down later with a tap.
+            carryFresh = false
+            carry = nil
+            if commit, let player = world.localPlayer,
+               PlacementSystem.canPlace(held.type, at: held.to, by: player, in: world) {
+                placeSuggestion = (held.type, held.to)
+            }
+            return
+        }
         guard commit, held.to != held.from, !matchDone,
               let player = world.localPlayer,
               PlacementSystem.canMove(from: held.from, to: held.to, by: player, in: world) else {
@@ -5144,6 +5510,20 @@ extension GameScene {
                                      touched: GridGeometry.position(for: pointInWorld), slop: 30) {
                 fireRaid()
                 return
+            }
+            if let mark = throwSpot,
+               (GridGeometry.position(for: pointInWorld) - mark.spot).length < 0.9 {
+                fireThrow()
+                return
+            }
+            if let place = placeSuggestion, let size = PlacementSystem.footprint(of: place.type) {
+                let box = Box(lower: Vec2(x: Double(place.origin.col), y: Double(place.origin.row)),
+                              upper: Vec2(x: Double(place.origin.col + size.width),
+                                          y: Double(place.origin.row + size.height)))
+                if Stage3D.shared.covers(box, height: 1.6, touched: GridGeometry.position(for: pointInWorld), slop: 20) {
+                    firePlace()
+                    return
+                }
             }
             switch touchable(at: pointInWorld) {
             case .chest(let id):

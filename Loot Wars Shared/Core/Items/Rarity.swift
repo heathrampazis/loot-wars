@@ -68,7 +68,9 @@ extension ItemType {
 
         // A rung below a bomb. It takes ground away from somebody for a while, but
         // it cannot open a base, and opening a base is what the colour is about.
-        case .stink:   return .legendary
+        // Green since Dec 2026 ("stink bombs can be green tier in game and in
+        // roadmap"), was blue.
+        case .stink:   return .epic
 
         // Purple (Nov 2026): a rarer find than the stink bomb. Heath: "they
         // should be purple rarity".

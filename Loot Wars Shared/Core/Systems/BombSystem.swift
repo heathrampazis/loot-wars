@@ -28,7 +28,10 @@ enum BombSystem {
                     if heading.length > 0, var actor = world.actors[id], actor.isAlive,
                        canThrow(actor, from: slot) {
                         actor.aim = heading
-                        actor.assistThrowAim = nil
+                        // Lands at the spot rather than sailing the full
+                        // throw - a stink or foam bomb goes off where it was
+                        // meant to (see throwBomb's assisted range).
+                        actor.assistThrowAim = offset
                         if abs(heading.x) > 0.01 { actor.facesLeft = heading.x < 0 }
                         world.actors[id] = actor
                         throwBomb(by: id, from: slot, in: world)

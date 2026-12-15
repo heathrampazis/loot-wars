@@ -185,12 +185,12 @@ final class SoundPlayer {
                                subdirectory: "Sounds")
 
         guard let url else {
-            print("Loot Wars: missing sound \(file.name).\(file.kind)")
+            print("Skirmish: missing sound \(file.name).\(file.kind)")
             return nil
         }
 
         guard let audio = try? AVAudioFile(forReading: url) else {
-            print("Loot Wars: unreadable sound \(file.name).\(file.kind)")
+            print("Skirmish: unreadable sound \(file.name).\(file.kind)")
             return nil
         }
 
@@ -198,12 +198,12 @@ final class SoundPlayer {
         guard frames > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat,
                                             frameCapacity: frames) else {
-            print("Loot Wars: undecodable sound \(file.name).\(file.kind)")
+            print("Skirmish: undecodable sound \(file.name).\(file.kind)")
             return nil
         }
 
         do { try audio.read(into: buffer) } catch {
-            print("Loot Wars: unreadable sound \(file.name).\(file.kind) - \(error)")
+            print("Skirmish: unreadable sound \(file.name).\(file.kind) - \(error)")
             return nil
         }
 
@@ -222,7 +222,7 @@ final class SoundPlayer {
         if engine.isRunning { return true }
 
         do { try engine.start() } catch {
-            print("Loot Wars: audio engine would not start - \(error)")
+            print("Skirmish: audio engine would not start - \(error)")
             return false
         }
 

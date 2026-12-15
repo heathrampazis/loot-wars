@@ -49,6 +49,9 @@ final class ItemSlotNode: SKNode {
     private let glow = SKSpriteNode(texture: GlowArt.pool)
 
     private let icon = SKSpriteNode()
+    /// Holds the picture and gently floats it, as the shop's cards do (Dec
+    /// 2026) - see hover. The picture's own position stays the slot's to set.
+    private let floater = SKNode()
 
     /// An item is flying in from the map and has not landed yet, so the slot
     /// keeps its picture back until it does (Nov 2026) - otherwise the item
@@ -180,7 +183,10 @@ final class ItemSlotNode: SKNode {
 
         icon.zPosition = 1
         icon.isHidden = true
-        addChild(icon)
+        floater.zPosition = 0
+        floater.addChild(icon)
+        addChild(floater)
+        ItemSlotNode.hover(floater)
 
         enchant.zPosition = 1.5
         enchant.isHidden = true
@@ -496,6 +502,26 @@ final class ItemSlotNode: SKNode {
     /// A gentle idle float for an item's picture in a 3D match (Dec 2026:
     /// "items in hotbar should animate a bit ... dont overdo it"): a slow bob
     /// of a point and a half and a slight rock, each picture on its own beat.
+    /// A picture drifting on a card (Dec 2026: "Make hotbar items move around
+    /// a bit like they do in shop. Make this apply to the roadmap as well.
+    /// (dont make all in sync, and make it subtle)"): a slow rise of a couple
+    /// of points and the faintest sway, each card on its own clock - its own
+    /// start and slightly different speeds - so no two move together.
+    static func hover(_ node: SKNode) {
+        guard node.action(forKey: "hover") == nil else { return }
+        let rise = SKAction.moveBy(x: 0, y: 2.2, duration: Double.random(in: 1.25...1.7))
+        rise.timingMode = .easeInEaseOut
+        let lean = Double.random(in: 1.9...2.6)
+        let swayLeft = SKAction.rotate(toAngle: 0.035, duration: lean)
+        swayLeft.timingMode = .easeInEaseOut
+        let swayRight = SKAction.rotate(toAngle: -0.035, duration: lean)
+        swayRight.timingMode = .easeInEaseOut
+        node.run(.sequence([.wait(forDuration: Double.random(in: 0...1.6)), .group([
+            .repeatForever(.sequence([rise, rise.reversed()])),
+            .repeatForever(.sequence([swayLeft, swayRight]))
+        ])]), withKey: "hover")
+    }
+
     static func float(_ node: SKNode, phase: Double) {
         guard node.action(forKey: "float") == nil else { return }
         let up = SKAction.moveBy(x: 0, y: 1.6, duration: 1.15)

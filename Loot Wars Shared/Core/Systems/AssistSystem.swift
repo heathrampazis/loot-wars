@@ -208,7 +208,11 @@ enum AssistSystem {
                   BombSystem.canThrow(actor, from: slot) else { return nil }
             return slot
         }
-        let stink = ready(.stink)
+        // Not stink bombs any more (Dec 2026): "add assistance for foam and
+        // stink bombs, similar to raids ... This would be better than
+        // automatically throwing them for the player" - GameScene suggests
+        // where one is worth throwing instead (updateThrowMark).
+        let stink: Int? = nil
         let popper = ready(.popper)
         guard stink != nil || popper != nil else { return nil }
         // Who you are shooting at; or mid-fight, whoever is nearest.
