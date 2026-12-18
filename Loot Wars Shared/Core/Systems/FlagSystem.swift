@@ -32,7 +32,7 @@ enum FlagSystem {
         }
 
         // Any base not sealed by now gets its flag anyway - see Flag.placeBy.
-        if world.elapsed >= GameConfig.Flag.placeBy {
+        if GameConfig.Flag.placeWithoutBase, world.elapsed >= GameConfig.Flag.placeBy {
             for team in world.flags.keys.sorted(by: { $0.raw < $1.raw })
             where world.flags[team]?.placed == false && !world.isKnockedOut(team) {
                 world.placeFlag(for: team)

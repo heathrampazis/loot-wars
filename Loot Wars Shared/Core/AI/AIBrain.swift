@@ -216,6 +216,11 @@ enum AIBrain {
             commands.append(.useItem(slot: slot))
         }
 
+        // Bolted on whenever it is stood by its own wall.
+        if let slot = ReinforceSystem.slotToUse(by: actor, in: world) {
+            commands.append(.useItem(slot: slot))
+        }
+
         if let slot = healToUse(&state, actor: actor) {
             commands.append(.useItem(slot: slot))
             actor.ai = state
@@ -1245,6 +1250,8 @@ enum AIBrain {
             case .bandage:           return healingShort ? 5 : 2
             case .popper, .foam, .stink, .spikes, .sticky: return 4
             case .turret, .chest, .arcade: return 3
+            case .reinforce:         return 6
+            case .wall:              return actor.inventory.count(of: .wall) < 5 ? 7 : 2
             }
         }
     }
@@ -3112,7 +3119,7 @@ enum AIBrain {
     /// it. worthBuying does the "has it actually run out" half, so both kinds of
     /// purchase are decided in the same place.
     private static func healingToBuy(actor: Actor, in world: World) -> ItemType? {
-        ShopSystem.everythingOffered(to: actor, unlocks: world.unlocks)
+        ShopSystem.everythingOffered(to: actor, in: world)
             .filter { offer in
                 switch offer.type {
                 case .bandage, .medkit: return true
@@ -3177,7 +3184,9 @@ enum AIBrain {
         case .bandage, .medkit:
             return actor.inventory.totalHealing(of: actor.maxHealth)
                  < GameConfig.AI.buysHealingBelow
-        case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .perk:
+        case .wall:
+            return world.wallsCostItems && actor.inventory.count(of: .wall) < 3
+        case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .reinforce, .perk:
             return false
         }
     }
@@ -3396,6 +3405,15 @@ enum AIBrain {
         guard case .build = state.goal else { return nil }
         guard state.placeTimer <= 0, state.blocksLeftToLay > 0 else { return nil }
 
+        // Out of wall blocks (Dec 2026): off to find some - see AISystem's
+        // drip and the crates - and back when the urge comes round again.
+        if world.wallsCostItems, !BuildSystem.hasBlock(actor) {
+            state.buildUrgeTimer = Double.random(in: GameConfig.Build.urgeInterval, using: &world.rng)
+            state.goal = .wander
+            state.goalAge = 0
+            return nil
+        }
+
         // Take whatever is next NOW - the tile picked when the trip started may
         // already have been laid, by this bot or by a teammate later on.
         guard let tile = world.nextBuildTile(for: actor.team) else {
@@ -3456,7 +3474,7 @@ enum AIBrain {
 
     private static func bombsToBreach(_ tile: GridPoint, in world: World) -> Int {
         guard let owner = world.map[tile].blockOwner else { return 1 }
-        let left = world.wallHealth(of: owner) - (world.wallCracks[tile]?.taken ?? 0)
+        let left = world.wallHealth(at: tile, of: owner) - (world.wallCracks[tile]?.taken ?? 0)
         return max(1, Int((Double(left) / AIBrain.bombHitOnWall).rounded(.up)))
     }
 
@@ -3735,10 +3753,15 @@ enum AIBrain {
               let slot = actor.inventory.firstSlot(holding: .popper),
               BombSystem.canThrow(actor, from: slot) else { return nil }
 
+        // Not through or beside its own wall (Dec 2026) - see nearOwnWall.
         let towards = enemy.position - actor.position
         guard towards.length <= GameConfig.Bomb.throwRange,
               abs(shortestAngle(from: actor.aim.angle, to: towards.angle))
-                <= GameConfig.AI.throwTolerance else { return nil }
+                <= GameConfig.AI.throwTolerance,
+              hasLineOfSight(from: actor.position, to: enemy.position, in: world),
+              !nearOwnWall(enemy.position, team: actor.team, in: world,
+                           radius: max(GameConfig.Popper.blastRadius, GameConfig.Popper.wallRadius) + 0.6)
+        else { return nil }
 
         state.fightBombTimer = GameConfig.AI.popperInterval
         return slot
@@ -3783,8 +3806,13 @@ enum AIBrain {
     }
 
     /// Whether a blast here would take one of this team's own walls with it.
-    private static func nearOwnWall(_ point: Vec2, team: TeamID, in world: World) -> Bool {
-        let radius = GameConfig.Bomb.blastRadius + 0.5
+    /// Whether a blast here would reach this team's own wall. Measured to the
+    /// wall reach, not just the blast's (Dec 2026: it used blastRadius, 1.4,
+    /// while walls go at wallRadius, 2.0 - so a bot defending its base blew
+    /// its own wall open).
+    private static func nearOwnWall(_ point: Vec2, team: TeamID, in world: World,
+                                    radius: Double = max(GameConfig.Bomb.blastRadius,
+                                                         GameConfig.Bomb.wallRadius) + 0.6) -> Bool {
         let reach = Int(radius.rounded(.up))
         let centre = GridPoint(containing: point)
 
@@ -4056,6 +4084,8 @@ enum AIBrain {
     /// CombatSystem.damage rather than refused here - see AI.botTruce.)
     private static func canTarget(_ enemy: Actor, by actor: Actor, in world: World) -> Bool {
         if world.sparesLocal, enemy.id == world.localPlayerID { return false }
+        // No fighting while the build phase lasts (Dec 2026).
+        if world.inGrace { return false }
         return enemy.invulnerability <= 0 && (!enemy.isHidden || nearEnoughToSpot(enemy, by: actor))
     }
 

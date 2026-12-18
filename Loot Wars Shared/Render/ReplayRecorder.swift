@@ -29,6 +29,14 @@ final class ReplayRecorder {
     struct Frame {
         let actors: [ActorID: Actor]
         let projectiles: [Projectile]
+        /// Bombs in the air, and the walls as they stood (Dec 2026: "Replays
+        /// need to show walls how they were and throwing bombs"). The map is
+        /// a value: kept frames share it until a tile changes, so this costs
+        /// little.
+        var bombs: [Bomb] = []
+        var map: TileMap? = nil
+        var reinforced: Set<GridPoint> = []
+        var mapRevision = 0
         var events: [WorldEvent] = []
     }
 
@@ -48,7 +56,9 @@ final class ReplayRecorder {
 
     /// After every world step.
     func record(_ world: World) {
-        frames.append(Frame(actors: world.actors, projectiles: world.projectiles))
+        frames.append(Frame(actors: world.actors, projectiles: world.projectiles,
+                            bombs: world.bombs, map: world.map, reinforced: world.reinforced,
+                            mapRevision: world.mapRevision))
         // Trimmed in one go once it reaches twice the keep, not by one every
         // tick (Dec 2026, performance): dropping the first frame shifted all
         // three hundred others, sixty times a second.

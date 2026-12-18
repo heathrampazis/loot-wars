@@ -45,7 +45,7 @@ final class WallDamageRenderer {
         }
         for (tile, crack) in world.wallCracks {
             guard let owner = world.map[tile].blockOwner else { continue }
-            let share = 1 - Double(crack.taken) / Double(world.wallHealth(of: owner))
+            let share = 1 - Double(crack.taken) / Double(world.wallHealth(at: tile, of: owner))
             left[tile] = min(left[tile] ?? 1, share)
         }
 

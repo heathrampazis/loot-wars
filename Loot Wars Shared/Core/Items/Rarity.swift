@@ -79,6 +79,12 @@ extension ItemType {
         // Blue (Nov 2026): a weaker, commoner bomb.
         case .popper:  return .legendary
 
+        // Green (Dec 2026): Heath, "it should be green tier actually" - was blue.
+        case .reinforce: return .epic
+
+        // Grey (Dec 2026: "regular walls should be grey tier still").
+        case .wall: return .common
+
         // Green (Nov 2026): a cheap thing to make a raid hurt.
         case .spikes, .sticky: return .epic
 

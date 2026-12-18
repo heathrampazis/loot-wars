@@ -16,6 +16,7 @@ extension Feature {
         case .turrets:       return "Turrets"
         case .regeneration:  return "Regeneration"
         case .stinkBombs:    return "Stink Bombs"
+        case .reinforcedWalls: return "Walls"
         case .foamBombs:     return "Foam Bombs"
         case .confettiPoppers: return "Poppers"
         case .spikes:        return "Spikes"
@@ -38,6 +39,7 @@ extension Feature {
         case .turrets:       return "Bases fight back"
         case .regeneration:  return "Heal over time"
         case .stinkBombs:    return "Gas them out"
+        case .reinforcedWalls: return "Tougher walls"
         case .foamBombs:     return "Hide in the foam"
         case .confettiPoppers: return "Small bombs for fights"
         case .spikes:        return "A hidden trap"
@@ -66,6 +68,8 @@ extension Feature {
             return "Run faster for a few seconds. Good for reaching a supply drop first."
         case .stinkBombs:
             return "Throw it to leave a cloud of gas. Anyone inside takes damage."
+        case .reinforcedWalls:
+            return "Stand by your wall and use it to bolt on armour. Each reinforced block takes one more bomb to break."
         case .foamBombs:
             return "Throw it to leave a cloud of pink foam. Anyone inside can't be seen."
         case .confettiPoppers:

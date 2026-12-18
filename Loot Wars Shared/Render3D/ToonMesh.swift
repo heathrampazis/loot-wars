@@ -142,6 +142,22 @@ enum Toon {
         X(t, r, F3(s, s, s))
     }
 
+    /// A mesh moved by a transform, for building one mesh out of many copies.
+    static func transformed(_ m: Mesh, _ M: float4x4) -> Mesh {
+        let m3 = simd_float3x3(F3(M.columns.0.x, M.columns.0.y, M.columns.0.z),
+                               F3(M.columns.1.x, M.columns.1.y, M.columns.1.z),
+                               F3(M.columns.2.x, M.columns.2.y, M.columns.2.z))
+        let nm = m3.inverse.transpose
+        var out = Mesh()
+        out.P = m.P.map { p in
+            let q = M * SIMD4<Float>(p.x, p.y, p.z, 1)
+            return F3(q.x, q.y, q.z)
+        }
+        out.N = m.N.map { norm(nm * $0) }
+        out.I = m.I
+        return out
+    }
+
     // MARK: - Primitives
 
     static func dense(_ t: Float) -> Float { 0.5 - 0.5 * cos(Float.pi * t) }

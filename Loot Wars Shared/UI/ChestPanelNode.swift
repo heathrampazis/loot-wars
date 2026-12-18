@@ -103,8 +103,12 @@ final class ChestPanelNode: SKNode {
     // corner, the one the menu's cards use. Flat colours, no shine. (A gold
     // rim and a YOUR CHEST tab were tried and taken off.)
 
-    private static let wood = SKColor(red: 0.20, green: 0.14, blue: 0.11, alpha: 0.94)
-    private static let woodDeep = SKColor(red: 0.12, green: 0.085, blue: 0.065, alpha: 0.85)
+    // Black again (Dec 2026: "chests shouldnt have that brown UI, it should
+    // still be black"), with the tray sunk a shade deeper.
+    // Lighter (Dec 2026: "chests are too dark in the day too like the UI"):
+    // the HUD's own see-through dark rather than near-solid black.
+    private static let wood = SKColor(white: 0, alpha: 0.58)
+    private static let woodDeep = SKColor(white: 0, alpha: 0.22)
 
     private func buildBody(_ size: CGSize) {
         // A soft shadow under it, so it sits over the map rather than on it.
@@ -122,7 +126,7 @@ final class ChestPanelNode: SKNode {
         panel.fillColor = ChestPanelNode.wood
         // A quiet edge, the wood a shade darker - not gold (Dec 2026: "i
         // dont like the golden outline").
-        panel.strokeColor = SKColor(red: 0.09, green: 0.06, blue: 0.045, alpha: 1)
+        panel.strokeColor = SKColor(white: 0, alpha: 0.35)
         panel.lineWidth = 2.5
         panel.zPosition = -1
         addChild(panel)
@@ -133,7 +137,7 @@ final class ChestPanelNode: SKNode {
                                             width: size.width - inset * 2, height: size.height - inset * 2),
                                cornerRadius: 15)
         tray.fillColor = ChestPanelNode.woodDeep
-        tray.strokeColor = SKColor(white: 0, alpha: 0.35)
+        tray.strokeColor = SKColor(white: 1, alpha: 0.06)
         tray.lineWidth = 1.5
         tray.zPosition = -0.5
         addChild(tray)

@@ -162,6 +162,24 @@ enum RenderPalette {
         rgb(0x3A, 0xB8, 0xD2)    // 7 cyan - was a slate blue-grey that read as "nobody's"
     ]
 
+    /// Reinforced wall blocks (Dec 2026): each team's colour deepened into a
+    /// richer jewel tone rather than just darkened - darkened yellow went
+    /// olive ("yellow looks gross"), so yellow becomes amber gold.
+    private static let reinforcedTeams: [SKColor] = [
+        rgb(0x1F, 0x86, 0x6C),   // 0 teal -> deep emerald teal
+        rgb(0xBE, 0x2F, 0x4E),   // 1 red -> crimson
+        rgb(0x2F, 0x6D, 0xC4),   // 2 blue -> royal blue
+        rgb(0x5A, 0x3C, 0xBC),   // 3 purple -> violet
+        rgb(0xDE, 0x6A, 0x24),   // 4 orange -> burnt orange
+        rgb(0xE8, 0xA2, 0x1C),   // 5 yellow -> amber gold
+        rgb(0xC9, 0x45, 0x92),   // 6 pink -> magenta
+        rgb(0x1C, 0x92, 0xB4)    // 7 cyan -> deep cyan
+    ]
+
+    static func reinforcedColour(for team: TeamID) -> SKColor {
+        reinforcedTeams[team.raw % reinforcedTeams.count]
+    }
+
     /// The same eight, turned up, for the scoreboards.
     ///
     /// Two sets on purpose. On the map a team colour covers whole walls, floors

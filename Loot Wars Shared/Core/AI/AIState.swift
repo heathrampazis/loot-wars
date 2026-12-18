@@ -51,6 +51,9 @@ struct AIState {
 
     /// Counts down to being handed a bomb, if it has none.
     var bombSupplyTimer: Double = 0
+    /// Wall blocks and reinforcements trickled in (Dec 2026) - see AISystem.
+    var wallSupplyTimer: Double = 0
+    var reinforceSupplyTimer: Double = 0
 
     /// Spaces out bombs thrown in a fight, so a bot does not empty its bag at
     /// one person in a second.

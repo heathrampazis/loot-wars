@@ -88,6 +88,16 @@ enum ItemType: Hashable {
     /// "does this one shoot" question into every switch that asks about machines.
     case turret
 
+    /// A plain wall block (Dec 2026): grey, and what a base is built from -
+    /// every block laid takes one. Found by the handful, and cheap in the
+    /// shop. See BuildSystem and GameConfig.Build.startingWalls.
+    case wall
+
+    /// Bolted onto one of your own walls (Dec 2026) - see ReinforceSystem.
+    /// Blue. A reinforced block takes GameConfig.Reinforce.health (two bombs)
+    /// bombing before it comes down.
+    case reinforce
+
     /// Something you switch on for a while - see Perk.
     case perk(Perk)
 
@@ -122,6 +132,10 @@ enum ItemType: Hashable {
         case .helmet, .blaster: return 1
         case .arcade: return 1
         case .turret: return 1
+        // Plenty (Dec 2026: "stack to be quite a few") - see Reinforce.perCrate.
+        case .reinforce: return 10
+        // A good part of a base in one slot.
+        case .wall: return 15   // 45 blocks
         }
     }
 
@@ -187,7 +201,7 @@ enum ItemType: Hashable {
         switch self {
         case .bandage: return 0.50
         case .medkit:  return 1.00
-        case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .helmet, .blaster, .arcade, .turret, .perk: return 0
+        case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .helmet, .blaster, .arcade, .turret, .reinforce, .wall, .perk: return 0
         }
     }
 
@@ -219,7 +233,7 @@ enum ItemType: Hashable {
 
     var use: Use {
         switch self {
-        case .bandage, .medkit, .helmet, .blaster, .perk: return .instant
+        case .bandage, .medkit, .helmet, .blaster, .perk, .reinforce, .wall: return .instant
         case .bomb, .stink, .foam, .popper, .fireworks: return .thrown
         // Both want you to say WHERE.
         case .chest, .arcade, .turret, .spikes, .sticky: return .mapTap
@@ -230,7 +244,7 @@ enum ItemType: Hashable {
     var isGear: Bool {
         switch self {
         case .helmet, .blaster: return true
-        case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .perk: return false
+        case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .reinforce, .wall, .perk: return false
         }
     }
 

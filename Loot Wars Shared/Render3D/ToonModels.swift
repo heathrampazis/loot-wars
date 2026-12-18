@@ -1000,9 +1000,9 @@ enum ToonModels {
     static func chest(_ g: TG, scale s: Float) {
         let L = Toon.line / s
         let W: Float = 0.86, H: Float = 0.42, D: Float = 0.6, AH: Float = 0.21, BEV: Float = 0.075
-        addSplit(g, chestShape(W, H, D, AH, 0.08, BEV), Toon.X(), H, Toon.h("#A97962"), Toon.h("#B4836A"))
+        addSplit(g, chestShape(W, H, D, AH, 0.08, BEV), Toon.X(), H, Toon.h("#C8946F"), Toon.h("#D3A17C"))   // lighter (Dec 2026)
         for bx: Float in [-0.25, 0.25] {
-            g.add(chestShape(0.085, H, D, AH, 0.08, 0, 0.006), Toon.X(F3(bx, 0, 0)), Toon.h("#4A4F5C"), 0)
+            g.add(chestShape(0.085, H, D, AH, 0.08, 0, 0.006), Toon.X(F3(bx, 0, 0)), Toon.h("#6B7282"), 0)
         }
         g.add(ringBand(octagon(W, D, BEV), H, L, 0.012), Toon.X(), IC.ink, 0)
         platePainted(g, 0.15, 0.17, 0, H, D / 2 + 0.01, 0.045, Toon.h("#C4DBFF"), L)
@@ -1430,6 +1430,10 @@ enum ToonModels {
             return (node, 0.42)
         case .sticky:
             return (stickyGoo(), 0.42)
+        case .reinforce:
+            return (cached("item-reinforce", scale: 0.8) { reinforceItem($0, TeamID.all[0]) }, 0.8)
+        case .wall:
+            return (cached("item-wall", scale: 0.8) { wallItem($0) }, 0.8)
         case .arcade(.mini):
             // A kiosk for your base (Dec 2026). Built full size and shown at
             // the scale returned - it was scaled twice before, which made it
@@ -1730,7 +1734,12 @@ enum ToonModels {
 
     static func walls(of team: TeamID, in map: TileMap, rising: [GridPoint: Float] = [:],
                       cols: Range<Int>? = nil, rows: Range<Int>? = nil,
-                      include: ((GridPoint) -> Bool)? = nil) -> SCNNode? {
+                      include: ((GridPoint) -> Bool)? = nil,
+                      reinforced: Set<GridPoint> = []) -> SCNNode? {
+        if roundWalls {
+            return roundedWalls(of: team, in: map, rising: rising, cols: cols, rows: rows,
+                                include: include, reinforced: reinforced)
+        }
         let h: Float = wallHeight
         let w: Float = 0.045
         /// How tall the wall is on a tile: nothing where it is not this team's.
@@ -1747,8 +1756,19 @@ enum ToonModels {
         // even more seamless").
         var joins = Mesh()
         var ink = Mesh()
+        // Reinforced blocks (Dec 2026): a darker cube with a bolt in each
+        // corner of every face that shows - see ReinforceSystem.
+        var armour = Mesh()
+        var bolts = Mesh()
+        var armoured = false
         func side(_ joined: Bool, _ a: F3, _ b: F3, _ c: F3, _ d: F3, _ n: F3) {
-            if joined { joins.quad(a, b, c, d, n) } else { body.quad(a, b, c, d, n) }
+            if joined { joins.quad(a, b, c, d, n) } else if armoured { armour.quad(a, b, c, d, n) } else { body.quad(a, b, c, d, n) }
+        }
+        /// Four bolts on a face: just a darker dot each.
+        func boltFace(_ M: (Float, Float) -> float4x4) {
+            for (u, v) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] as [(Float, Float)] {
+                bolts.append(Toon.transformed(boltDot, M(u, v)))
+            }
         }
         func inkBox(_ cx: Float, _ cy: Float, _ cz: Float, _ sx: Float, _ sy: Float, _ sz: Float) {
             guard wallInk else { return }
@@ -1775,7 +1795,12 @@ enum ToonModels {
                 // Tile (col, row) covers x col...col+1 and z -(row+1)...-row.
                 let x0 = Float(col), x1 = Float(col + 1)
                 let zN = -Float(row + 1), zS = -Float(row)
-                body.quad(F3(x0, top, zS), F3(x1, top, zS), F3(x1, top, zN), F3(x0, top, zN), F3(0, 1, 0))
+                armoured = reinforced.contains(GridPoint(col: col, row: row))
+                if armoured {
+                    armour.quad(F3(x0, top, zS), F3(x1, top, zS), F3(x1, top, zN), F3(x0, top, zN), F3(0, 1, 0))
+                } else {
+                    body.quad(F3(x0, top, zS), F3(x1, top, zS), F3(x1, top, zN), F3(x0, top, zN), F3(0, 1, 0))
+                }
 
                 // A side wherever this tile stands taller than its neighbour -
                 // all of it against open ground, only the part above a lower
@@ -1817,13 +1842,275 @@ enum ToonModels {
                         inkBox(x, top / 2, z, w, top, w)
                     }
                 }
+                if armoured, top > h * 0.98 {
+                    // Seams round the top, and up the corners of every face
+                    // that shows, so it reads as a cube of its own.
+                    let s: Float = 0.032, cx = (x0 + x1) / 2, cz = (zN + zS) / 2
+                    inkBox(cx, top - 0.01, zS, 1, s, s); inkBox(cx, top - 0.01, zN, 1, s, s)
+                    inkBox(x0, top - 0.01, cz, s, s, 1); inkBox(x1, top - 0.01, cz, s, s, 1)
+                    if south { inkBox(x0, top / 2, zS, s, top, s); inkBox(x1, top / 2, zS, s, top, s) }
+                    if north { inkBox(x0, top / 2, zN, s, top, s); inkBox(x1, top / 2, zN, s, top, s) }
+                    if east { inkBox(x1, top / 2, zS, s, top, s); inkBox(x1, top / 2, zN, s, top, s) }
+                    if west { inkBox(x0, top / 2, zS, s, top, s); inkBox(x0, top / 2, zN, s, top, s) }
+
+                    let inset: Float = 0.34, low: Float = 0.17
+                    let midY = top / 2, spanY = top / 2 - low
+                    boltFace { u, v in Toon.X(F3(cx + u * inset, top, cz + v * inset)) }
+                    if south { boltFace { u, v in Toon.X(F3(cx + u * inset, midY + v * spanY, zS), F3(90, 0, 0)) } }
+                    if north { boltFace { u, v in Toon.X(F3(cx + u * inset, midY + v * spanY, zN), F3(90, 0, 0)) } }
+                    if east { boltFace { u, v in Toon.X(F3(x1, midY + v * spanY, cz + u * inset), F3(0, 0, 90)) } }
+                    if west { boltFace { u, v in Toon.X(F3(x0, midY + v * spanY, cz + u * inset), F3(0, 0, 90)) } }
+                }
             }
         }
         guard any else { return nil }
         let builder = ToonBuilder(scale: wallLineThinning)
         builder.add(body, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 1.25)
+        if !armour.P.isEmpty {
+            builder.add(armour, Toon.X(), reinforcedColour(team), 1.25)
+            builder.add(bolts, Toon.X(), boltColour(team), 0)
+        }
         if !joins.P.isEmpty { builder.add(joins, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 0) }
         if wallInk { builder.add(ink, Toon.X(), IC.ink, 3) }
+        return builder.node()
+    }
+
+    // MARK: - Rounded walls (Dec 2026)
+
+    /// Walls with soft edges (Dec 2026: "base walls are too sharp and harsh,
+    /// they should feel more rounded ... the bottom of the base doesnt need to
+    /// be rounded"). Every edge against open ground is rolled - the top edges
+    /// and the upright corners - and the foot stays square. False brings back
+    /// the sharp walls with ink lines drawn on them.
+    static let roundWalls = true
+
+    /// How far the rounding reaches in from an edge.
+    /// 0.15 -> 0.19 (Dec 2026: "more smooth rounded, similar to the block item").
+    static let wallRound: Float = 0.19
+
+    /// Steps round a rolled edge.
+    /// 8 -> 6 (Dec 2026, performance); the normals are smooth either way.
+    private static let roundSteps = 6
+
+    private static func roundedWalls(of team: TeamID, in map: TileMap, rising: [GridPoint: Float],
+                                     cols: Range<Int>?, rows: Range<Int>?,
+                                     include: ((GridPoint) -> Bool)?,
+                                     reinforced: Set<GridPoint>) -> SCNNode? {
+        let h: Float = wallHeight
+        let w: Float = 0.045
+        func height(_ c: Int, _ r: Int) -> Float {
+            let tile = GridPoint(col: c, row: r)
+            guard map[tile].blockOwner == team else { return 0 }
+            return h * (rising[tile] ?? 1)
+        }
+        var body = Mesh(), joins = Mesh(), armour = Mesh(), ink = Mesh(), bolts = Mesh()
+
+        /// A grid of points sharing its corners (Dec 2026, performance: a
+        /// quad each with four corners of its own was four times the vertices).
+        func grid(_ m: inout Mesh, _ cols: Int, _ rows: Int, _ vertex: (Int, Int) -> (F3, F3)) {
+            guard cols > 1, rows > 1 else { return }
+            let o = m.P.count
+            m.P.reserveCapacity(o + cols * rows)
+            m.N.reserveCapacity(o + cols * rows)
+            for j in 0..<rows {
+                for i in 0..<cols {
+                    let v = vertex(i, j)
+                    m.P.append(v.0)
+                    m.N.append(v.1)
+                }
+            }
+            for j in 0..<(rows - 1) {
+                for i in 0..<(cols - 1) {
+                    let a = o + j * cols + i, b = a + 1, c = a + cols + 1, d = a + cols
+                    m.I.append(a); m.I.append(b); m.I.append(c)
+                    m.I.append(a); m.I.append(c); m.I.append(d)
+                }
+            }
+        }
+        func inkBox(_ cx: Float, _ cy: Float, _ cz: Float, _ sx: Float, _ sy: Float, _ sz: Float) {
+            guard wallInk else { return }
+            let x0: Float = cx - sx / 2, x1: Float = cx + sx / 2
+            let y0: Float = cy - sy / 2, y1: Float = cy + sy / 2
+            let z0: Float = cz - sz / 2, z1: Float = cz + sz / 2
+            ink.quad(F3(x0, y1, z1), F3(x1, y1, z1), F3(x1, y1, z0), F3(x0, y1, z0), F3(0, 1, 0))
+            ink.quad(F3(x0, y0, z1), F3(x1, y0, z1), F3(x1, y1, z1), F3(x0, y1, z1), F3(0, 0, 1))
+            ink.quad(F3(x1, y0, z0), F3(x0, y0, z0), F3(x0, y1, z0), F3(x1, y1, z0), F3(0, 0, -1))
+            ink.quad(F3(x1, y0, z1), F3(x1, y0, z0), F3(x1, y1, z0), F3(x1, y1, z1), F3(1, 0, 0))
+            ink.quad(F3(x0, y0, z0), F3(x0, y0, z1), F3(x0, y1, z1), F3(x0, y1, z0), F3(-1, 0, 0))
+        }
+        /// The foot line carried on round a rolled corner, so the line round
+        /// the wall never breaks (Dec 2026: "the black outline ... seems to go
+        /// away in some places like corners").
+        func inkArc(_ cx: Float, _ cz: Float, _ radius: Float, _ from: Float) {
+            guard wallInk else { return }
+            let n = 4
+            let ro = radius + w / 2, ri = max(0, radius - w / 2)
+            let y0: Float = 0.012 - w / 2, y1: Float = 0.012 + w / 2
+            func p(_ a: Float, _ r: Float, _ y: Float) -> F3 { F3(cx + cos(a) * r, y, cz + sin(a) * r) }
+            for i in 0..<n {
+                let a0 = from + Float.pi / 2 * Float(i) / Float(n)
+                let a1 = from + Float.pi / 2 * Float(i + 1) / Float(n)
+                let mid = (a0 + a1) / 2
+                ink.quad(p(a0, ri, y1), p(a0, ro, y1), p(a1, ro, y1), p(a1, ri, y1), F3(0, 1, 0))
+                ink.quad(p(a0, ro, y0), p(a1, ro, y0), p(a1, ro, y1), p(a0, ro, y1), F3(cos(mid), 0, sin(mid)))
+            }
+        }
+        /// Breakpoints along a span, finely where an end is rolled.
+        func steps(_ a: Float, _ b: Float, _ rollA: Bool, _ rollB: Bool, _ r: Float) -> [Float] {
+            var out: [Float] = []
+            let n = roundSteps
+            out.reserveCapacity(2 * n + 3)
+            if rollA { for i in 0..<n { out.append(a + r * Float(i) / Float(n)) } } else { out.append(a) }
+            if rollB {
+                for i in 0...n { out.append(b - r + r * Float(i) / Float(n)) }
+            } else {
+                if rollA { out.append(a + r) }
+                out.append(b)
+            }
+            var clean: [Float] = []
+            clean.reserveCapacity(out.count)
+            for v in out where clean.last.map({ v > $0 + 0.0001 }) ?? true { clean.append(v) }
+            return clean
+        }
+
+        var any = false
+        let rowRange = (rows ?? 0..<map.height).clamped(to: 0..<map.height)
+        let colRange = (cols ?? 0..<map.width).clamped(to: 0..<map.width)
+        for row in rowRange {
+            for col in colRange {
+                let top = height(col, row)
+                guard top > 0.004 else { continue }
+                if let include, !include(GridPoint(col: col, row: row)) { continue }
+                any = true
+                let armoured = reinforced.contains(GridPoint(col: col, row: row))
+                let x0 = Float(col), x1 = Float(col + 1)
+                let zN = -Float(row + 1), zS = -Float(row)
+                let hS = height(col, row - 1), hN = height(col, row + 1)
+                let hE = height(col + 1, row), hW = height(col - 1, row)
+                let eS = hS == 0, eN = hN == 0, eE = hE == 0, eW = hW == 0
+                let r = min(wallRound, top * 0.5)
+                let yh = top - r
+
+                // The solid is a box swept round by a ball of radius r: its
+                // core stops r short of every open side and of the top, and
+                // runs right up to a side against more wall and to the ground.
+                let lo = F3(x0 + (eW ? r : 0), 0, zN + (eN ? r : 0))
+                let hi = F3(x1 - (eE ? r : 0), yh, zS - (eS ? r : 0))
+                func project(_ q: F3, _ face: F3) -> (F3, F3) {
+                    let inner = simd_clamp(q, lo, hi)
+                    let d = q - inner
+                    let len = simd_length(d)
+                    guard len > 0.00001 else { return (q, face) }
+                    let n = d / len
+                    return (inner + n * r, n)
+                }
+
+                // Inside a bend (two sides against more wall, the corner
+                // between them open): the two rolls beside it meet in a
+                // fillet across this block's corner instead of leaving a notch.
+                func isOpen(_ dc: Int, _ dr: Int) -> Bool { height(col + dc, row + dr) == 0 }
+                let bendSE = !eS && !eE && isOpen(1, -1)
+                let bendSW = !eS && !eW && isOpen(-1, -1)
+                let bendNE = !eN && !eE && isOpen(1, 1)
+                let bendNW = !eN && !eW && isOpen(-1, 1)
+                let anyBend = bendSE || bendSW || bendNE || bendNW
+                func bend(_ x: Float, _ z: Float, _ cx: Float, _ cz: Float, _ sx: Float, _ sz: Float) -> (F3, F3)? {
+                    let t = (cx - x) * sx, s = (cz - z) * sz
+                    guard t >= -0.0001, t <= r + 0.0001, s >= -0.0001, s <= r + 0.0001 else { return nil }
+                    let a = r - max(0, min(r, s)), b = r - max(0, min(r, t))
+                    let hA = yh + (r * r - a * a).squareRoot()
+                    let hB = yh + (r * r - b * b).squareRoot()
+                    if hA >= hB { return (F3(x, hA, z), simd_normalize(F3(0, hA - yh + 0.0001, sz * a))) }
+                    return (F3(x, hB, z), simd_normalize(F3(sx * b, hB - yh + 0.0001, 0)))
+                }
+                func topPoint(_ x: Float, _ z: Float) -> (F3, F3) {
+                    if anyBend {
+                        if bendSE, let v = bend(x, z, x1, zS, 1, 1) { return v }
+                        if bendSW, let v = bend(x, z, x0, zS, -1, 1) { return v }
+                        if bendNE, let v = bend(x, z, x1, zN, 1, -1) { return v }
+                        if bendNW, let v = bend(x, z, x0, zN, -1, -1) { return v }
+                    }
+                    return project(F3(x, top, z), F3(0, 1, 0))
+                }
+
+                // The top.
+                let xs = steps(x0, x1, eW || bendSW || bendNW, eE || bendSE || bendNE, r)
+                let zs = steps(zN, zS, eN || bendNW || bendNE, eS || bendSW || bendSE, r)
+                if armoured {
+                    grid(&armour, xs.count, zs.count) { i, j in topPoint(xs[i], zs[j]) }
+                } else {
+                    grid(&body, xs.count, zs.count) { i, j in topPoint(xs[i], zs[j]) }
+                }
+
+                // The sides: against open ground, the whole height, rolled
+                // into the top and round any open corner; above a lower
+                // (rising) neighbour, only the strip that shows, uninked.
+                let ys = steps(0, top, false, true, r)
+                func side(_ low: Float, _ face: F3, _ point: @escaping (Float, Float) -> F3, along: [Float], joined: Bool) {
+                    var heights: [Float] = [low]
+                    for y in ys where y > low + 0.0001 { heights.append(y) }
+                    guard heights.count > 1 else { return }
+                    let vertex: (Int, Int) -> (F3, F3) = { i, j in project(point(along[i], heights[j]), face) }
+                    if joined {
+                        grid(&joins, along.count, heights.count, vertex)
+                    } else if armoured {
+                        grid(&armour, along.count, heights.count, vertex)
+                    } else {
+                        grid(&body, along.count, heights.count, vertex)
+                    }
+                }
+                let xRun = steps(x0, x1, eW, eE, r)
+                let zRun = steps(zN, zS, eN, eS, r)
+                if top > hS + 0.001 { side(hS, F3(0, 0, 1), { F3($0, $1, zS) }, along: xRun, joined: hS > 0) }
+                if top > hN + 0.001 { side(hN, F3(0, 0, -1), { F3($0, $1, zN) }, along: xRun, joined: hN > 0) }
+                if top > hE + 0.001 { side(hE, F3(1, 0, 0), { F3(x1, $1, $0) }, along: zRun, joined: hE > 0) }
+                if top > hW + 0.001 { side(hW, F3(-1, 0, 0), { F3(x0, $1, $0) }, along: zRun, joined: hW > 0) }
+
+                // Ink only at the foot now - along each open side and round
+                // each rolled corner, one unbroken line. Nothing inside a bend
+                // (Dec 2026: "There shouldnt be a black line in the inside of
+                // corner blocks").
+                let fx0 = eW ? x0 + r : x0 - w / 2, fx1 = eE ? x1 - r : x1 + w / 2
+                let fz0 = eN ? zN + r : zN - w / 2, fz1 = eS ? zS - r : zS + w / 2
+                if eS { inkBox((fx0 + fx1) / 2, 0.012, zS, fx1 - fx0, w, w) }
+                if eN { inkBox((fx0 + fx1) / 2, 0.012, zN, fx1 - fx0, w, w) }
+                if eE { inkBox(x1, 0.012, (fz0 + fz1) / 2, w, w, fz1 - fz0) }
+                if eW { inkBox(x0, 0.012, (fz0 + fz1) / 2, w, w, fz1 - fz0) }
+                if eS && eE { inkArc(x1 - r, zS - r, r, 0) }
+                if eS && eW { inkArc(x0 + r, zS - r, r, Float.pi / 2) }
+                if eN && eW { inkArc(x0 + r, zN + r, r, Float.pi) }
+                if eN && eE { inkArc(x1 - r, zN + r, r, -Float.pi / 2) }
+
+                if armoured, top > h * 0.98 {
+                    // A darker dot in each corner of every face that shows.
+                    // No black seams (Dec 2026: "Remove black lining on each
+                    // reenforced wall").
+                    let cx = (x0 + x1) / 2, cz = (zN + zS) / 2
+
+                    let inset: Float = 0.3, low: Float = 0.17
+                    let midY = (yh + low) / 2, spanY = (yh - low) / 2 - 0.05
+                    func dots(_ M: (Float, Float) -> float4x4) {
+                        for u: Float in [-1, 1] {
+                            for v: Float in [-1, 1] { bolts.append(Toon.transformed(boltDot, M(u, v))) }
+                        }
+                    }
+                    dots { u, v in Toon.X(F3(cx + u * inset, top, cz + v * inset)) }
+                    if eS { dots { u, v in Toon.X(F3(cx + u * inset, midY + v * spanY, zS), F3(90, 0, 0)) } }
+                    if eN { dots { u, v in Toon.X(F3(cx + u * inset, midY + v * spanY, zN), F3(-90, 0, 0)) } }
+                    if eE { dots { u, v in Toon.X(F3(x1, midY + v * spanY, cz + u * inset), F3(0, 0, -90)) } }
+                    if eW { dots { u, v in Toon.X(F3(x0, midY + v * spanY, cz + u * inset), F3(0, 0, 90)) } }
+                }
+            }
+        }
+        guard any else { return nil }
+        let builder = ToonBuilder(scale: wallLineThinning)
+        if !body.P.isEmpty { builder.add(body, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 1.25) }
+        if !armour.P.isEmpty {
+            builder.add(armour, Toon.X(), reinforcedColour(team), 1.25)
+            builder.add(bolts, Toon.X(), boltColour(team), 0)
+        }
+        if !joins.P.isEmpty { builder.add(joins, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 0) }
+        if wallInk, !ink.P.isEmpty { builder.add(ink, Toon.X(), IC.ink, 3) }
         return builder.node()
     }
 
@@ -1838,9 +2125,85 @@ enum ToonModels {
     /// 1.6 lost it ("i still want the black outline, but just on the outer
     /// so its not so harsh"): a touch under full weight, round the outside
     /// only, with no lines drawn on the wall itself.
-    static let wallLineThinning: Float = 1
+    /// 1 -> 0.82 (Dec 2026: "make the black tooncell outline on these walls a
+    /// tad more thick") - the line is Toon.line divided by this.
+    static let wallLineThinning: Float = 0.82
 
     private static var blockCache: [TeamID: SCNNode] = [:]
+
+    // MARK: - Reinforced walls (Dec 2026)
+
+    private static var reinforcedBlockCache: [TeamID: SCNNode] = [:]
+
+    /// One reinforced block on its own, centred on its tile and standing on the
+    /// ground - for the moment one is bolted on (Stage3D.reinforcePop).
+    static func reinforcedBlock(_ team: TeamID) -> SCNNode {
+        if let made = reinforcedBlockCache[team] { return made.clone() }
+        let holder = SCNNode()
+        if let block = walls(of: team, in: TileMap(width: 1, height: 1, filledWith: .block(owner: team)),
+                             reinforced: [GridPoint(col: 0, row: 0)]) {
+            block.position = SCNVector3(-0.5, 0, 0.5)
+            holder.addChildNode(block)
+        }
+        reinforcedBlockCache[team] = holder
+        return holder.clone()
+    }
+
+    /// A touch darker than the team's own wall.
+    static func reinforcedColour(_ team: TeamID) -> Col {
+        Toon.col(RenderPalette.reinforcedColour(for: team))
+    }
+    /// A bolt: just a dot a shade darker again (Dec 2026: "more subtle, be
+    /// just like a slightly darker dot of the base colour").
+    static func boltColour(_ team: TeamID) -> Col { reinforcedColour(team) * 0.84 }
+    /// Round the Y axis, centred on the face it sits on - barely raised.
+    /// Just a flat octagon lifted a hair off the face, up the Y axis - a few
+    /// vertices rather than a rounded cylinder's hundred (Dec 2026, performance).
+    private static let boltDot: Mesh = {
+        var m = Mesh()
+        let r: Float = 0.05, y: Float = 0.005, n = 8
+        m.P.append(F3(0, y, 0)); m.N.append(F3(0, 1, 0))
+        for i in 0..<n {
+            let a = Float(i) / Float(n) * 2 * Float.pi
+            m.P.append(F3(cos(a) * r, y, sin(a) * r)); m.N.append(F3(0, 1, 0))
+        }
+        for i in 0..<n { m.I.append(contentsOf: [0, 1 + i, 1 + (i + 1) % n]) }
+        return m
+    }()
+
+    /// The item is always green, its rarity (Dec 2026: "on the item card walls
+    /// should always be green") - only on a wall does it take the team's colour.
+    /// Dark green (Dec 2026: "both should be green and dark green").
+    static let reinforceItemGreen = Toon.h("#1F7A43")
+
+    /// The plain wall block (Dec 2026): a green rounded cube on a grey-tier
+    /// card ("the block itself should be green still, just the background
+    /// should be grey").
+    static func wallItem(_ g: TG) {
+        let size: Float = 0.62
+        g.add(Toon.rbox(size, size, size, 0.07, 4), Toon.X(F3(0, size / 2, 0)), Toon.h("#4FC873"), 1)
+    }
+
+    /// The item: one reinforced block on its own, bolts and all.
+    static func reinforceItem(_ g: TG, _ team: TeamID) {
+        _ = team
+        let col = reinforceItemGreen
+        let size: Float = 0.62, half = size / 2
+        g.add(Toon.rbox(size, size, size, 0.05, 4), Toon.X(F3(0, half, 0)), col, 1)
+        let inset: Float = 0.19, out: Float = 0.004
+        var faces: [(F3) -> float4x4] = []
+        faces.append { p in Toon.X(F3(p.x, size + out, p.y)) }
+        faces.append { p in Toon.X(F3(p.x, half + p.y, half + out), F3(90, 0, 0)) }
+        faces.append { p in Toon.X(F3(half + out, half + p.y, p.x), F3(0, 0, -90)) }
+        faces.append { p in Toon.X(F3(-half - out, half + p.y, p.x), F3(0, 0, 90)) }
+        faces.append { p in Toon.X(F3(p.x, half + p.y, -half - out), F3(-90, 0, 0)) }
+        for face in faces {
+            for (u, v) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] as [(Float, Float)] {
+                let at = face(F3(u * inset, v * inset, 0))
+                g.add(boltDot, at, reinforceItemGreen * 0.84, 0)
+            }
+        }
+    }
 
     /// One block on its own, centred on its tile and standing on the ground -
     /// for a block rising into place or sinking away.

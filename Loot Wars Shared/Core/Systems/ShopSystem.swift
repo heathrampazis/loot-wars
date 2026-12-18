@@ -16,6 +16,7 @@
 enum ShopSystem {
 
     static func update(_ world: World, commands: [ActorID: [Command]]) {
+        refreshShelf(world)
         for (id, list) in commands {
             for command in list {
                 // Re-read per command inside buy and sell: two taps can land in the
@@ -35,7 +36,93 @@ enum ShopSystem {
     ///
     /// Shelf prices and upgrade prices are both looked up here, so a card cannot
     /// show one number while the till charges another.
+    // MARK: - The rotating shelf (Dec 2026)
+
+    /// What is on the shelf now at the shop this actor is standing at - see
+    /// GameConfig.Shop.rotating. Every kiosk has its own (Dec 2026: "every
+    /// shop should be different too"); away from any, a shelf of its own.
+    /// The fixed tabs' shelves when rotation is off.
+    static func shelf(in world: World, for actor: Actor) -> [GameConfig.Shop.Item] {
+        guard GameConfig.Shop.rotating else {
+            return GameConfig.Shop.tabs.flatMap { tab -> [GameConfig.Shop.Item] in
+                if case .shelf(let items) = tab.stock { return items.filter { world.unlocks.allows($0.type) } }
+                return []
+            }
+        }
+        refreshShelf(world)
+        let key = world.reachableKiosk(for: actor)?.id.raw ?? -1
+        if let drawn = world.shopShelves[key] { return drawn }
+        let drawn = drawShelf(in: world, key: key)
+        world.shopShelves[key] = drawn
+        return drawn
+    }
+
+    /// Forgets every shelf when the minute turns over, so each is drawn afresh.
+    static func refreshShelf(_ world: World) {
+        guard GameConfig.Shop.rotating else { return }
+        let minute = Int(world.elapsed / GameConfig.Shop.rotateEvery)
+        guard minute != world.shopShelfMinute else { return }
+        world.shopShelfMinute = minute
+        world.shopShelves = [:]
+    }
+
+    /// One shop's shelf for this minute, from the seed, the minute and the
+    /// shop - so a seed replays the same shops.
+    private static func drawShelf(in world: World, key: Int) -> [GameConfig.Shop.Item] {
+        let minute = UInt64(max(0, world.shopShelfMinute))
+        var rng = SeededRandom(seed: world.shopSeed
+                               &+ minute &* 0x9E37_79B9_7F4A_7C15
+                               &+ UInt64(bitPattern: Int64(key)) &* 0xD1B5_4A32_D192_ED03)
+        var left = GameConfig.Shop.pool.filter {
+            world.unlocks.allows($0.item.type) && (world.wallsCostItems || $0.item.type != .wall)
+        }
+        // Past halfway to Reinforce.lateFull, reinforcements are an essential,
+        // and likelier the later it gets (Dec 2026).
+        let late = world.reinforceLate
+        if late >= 0.25 {
+            left = left.map { pooled in
+                guard pooled.item.type == .reinforce else { return pooled }
+                return GameConfig.Shop.PoolItem(item: pooled.item,
+                                                weight: Int((Double(pooled.weight) * (1 + 2 * late)).rounded()) + 12,
+                                                essential: true)
+            }
+        }
+        var shelf: [GameConfig.Shop.Item] = []
+        // The tutorial's shop lesson always finds a bandage.
+        if world.sparesLocal, let bandage = left.first(where: { $0.item.type == .bandage }) {
+            shelf.append(bandage.item)
+            left.removeAll { $0.item.type == .bandage }
+        }
+        func draw(_ from: (GameConfig.Shop.PoolItem) -> Bool) {
+            let choices = left.filter(from)
+            let total = choices.reduce(0) { $0 + $1.weight }
+            guard total > 0 else { return }
+            var roll = Int.random(in: 0..<total, using: &rng)
+            for choice in choices {
+                roll -= choice.weight
+                if roll < 0 {
+                    shelf.append(choice.item)
+                    left.removeAll { $0.item.type == choice.item.type }
+                    return
+                }
+            }
+        }
+        while shelf.count < GameConfig.Shop.essentialsShown, left.contains(where: { $0.essential }) {
+            draw { $0.essential }
+        }
+        // The rest from the specials; essentials again only if there are not
+        // enough of those unlocked yet.
+        while shelf.count < GameConfig.Shop.shelfSize, left.contains(where: { !$0.essential }) {
+            draw { !$0.essential }
+        }
+        while shelf.count < GameConfig.Shop.shelfSize, !left.isEmpty { draw { _ in true } }
+        return shelf
+    }
+
     static func price(of type: ItemType) -> Int? {
+        if GameConfig.Shop.rotating, let pooled = GameConfig.Shop.pool.first(where: { $0.item.type == type }) {
+            return pooled.item.price
+        }
         for tab in GameConfig.Shop.tabs {
             guard case .shelf(let items) = tab.stock else { continue }
             if let item = items.first(where: { $0.type == type }) { return item.price }
@@ -44,7 +131,7 @@ enum ShopSystem {
         switch type {
         case .helmet(let tier):  return GameConfig.Shop.helmetPrices[tier]
         case .blaster(let tier): return GameConfig.Shop.blasterPrices[tier]
-        case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .perk: return nil
+        case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .reinforce, .wall, .perk: return nil
         }
     }
 
@@ -109,9 +196,11 @@ enum ShopSystem {
     /// Shorter than the full catalogue when a ladder has run out: somebody wearing
     /// the best helmet in the game is offered three things, not three things and a
     /// blank.
-    static func everythingOffered(to actor: Actor,
-                                  unlocks: Unlocks = .all) -> [GameConfig.Shop.Item] {
-        GameConfig.Shop.tabs.indices.flatMap { offers(on: $0, for: actor, unlocks: unlocks) }
+    static func everythingOffered(to actor: Actor, in world: World) -> [GameConfig.Shop.Item] {
+        guard GameConfig.Shop.rotating else {
+            return GameConfig.Shop.tabs.indices.flatMap { offers(on: $0, for: actor, unlocks: world.unlocks) }
+        }
+        return shelf(in: world, for: actor) + upgradeOffers(for: actor, unlocks: world.unlocks)
     }
 
     /// The next rung up, or nil at the top.
@@ -129,6 +218,9 @@ enum ShopSystem {
         guard actor.isAlive, world.unlocks.allows(type),
               let price = price(of: type) else { return false }
         guard actor.tokens >= price, actor.canAcquire(type) else { return false }
+        // Only what is on the shelf this minute, or the gear ladder.
+        if GameConfig.Shop.rotating, !type.isGear,
+           !shelf(in: world, for: actor).contains(where: { $0.type == type }) { return false }
         return !isSoldOut(type, actor: actor, in: world)
     }
 
@@ -222,11 +314,7 @@ enum ShopSystem {
     static func quickOffer(for actor: Actor, in world: World) -> GameConfig.Shop.Item? {
         guard actor.isAlive else { return nil }
 
-        let shelf = GameConfig.Shop.tabs
-            .flatMap { tab -> [GameConfig.Shop.Item] in
-                if case .shelf(let items) = tab.stock { return items }
-                return []
-            }
+        let shelf = ShopSystem.shelf(in: world, for: actor)
             .filter { canBuy($0.type, actor: actor, in: world) }
 
         // Hurt, and it is offering to fix that. The biggest healing item you can
@@ -241,6 +329,14 @@ enum ShopSystem {
         // can do with a minute and the quick offer is the shop's loudest voice,
         // so it says "bomb" before it says "rung". Not before bombs can be
         // thrown, when it would only be a thing to carry.
+        // Wall blocks while your base still wants them and you are short
+        // (Dec 2026).
+        if world.wallsCostItems, actor.inventory.count(of: .wall) < 3,
+           world.nextBuildTile(for: actor.team) != nil,
+           let walls = shelf.first(where: { $0.type == .wall }) {
+            return walls
+        }
+
         let bomb = shelf.first { $0.type == .bomb }
         if world.bombsAllowed, let bomb, actor.inventory.count(of: .bomb) == 0 {
             return bomb
@@ -269,7 +365,8 @@ enum ShopSystem {
         // of it. Saving towards a rung is a real choice, but it has to be a choice
         // somebody makes rather than one the interface makes for them by going
         // quiet.
-        return shelf.min(by: { $0.price < $1.price })
+        // Not wall blocks nobody needs.
+        return shelf.filter { $0.type != .wall }.min(by: { $0.price < $1.price })
     }
 
     private static func buy(_ type: ItemType, by id: ActorID, in world: World) {
@@ -279,6 +376,10 @@ enum ShopSystem {
 
         actor.tokens -= price
         _ = actor.acquire(type)
+        // Wall blocks come as a bundle (Dec 2026) - see Shop.wallBundle.
+        if type == .wall {
+            for _ in 1..<GameConfig.Shop.wallBundle { _ = actor.acquire(type) }
+        }
         world.actors[id] = actor
         world.record(.purchase(type, by: id))
     }

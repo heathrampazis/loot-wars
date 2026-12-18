@@ -36,6 +36,11 @@ final class RebuildTimerNode: SKNode {
     /// Whether it has anything to say right now, shown or stepped aside.
     private(set) var isActive = false
 
+    /// The words either side of the count - the build phase uses this too
+    /// (Dec 2026).
+    var title = "BUILD BLOCKED"
+    var doneTitle = "BUILD READY"
+
     override init() {
         super.init()
         zPosition = 1100
@@ -74,7 +79,7 @@ final class RebuildTimerNode: SKNode {
         let arriving = shownSeconds <= 0
         shownSeconds = seconds
 
-        setText("BUILD BLOCKED \(seconds)s")
+        setText("\(title) \(seconds)s")
 
         if arriving {
             isActive = true
@@ -118,7 +123,7 @@ final class RebuildTimerNode: SKNode {
 
     /// The lock is over: says so briefly, then goes.
     private func finish() {
-        setText("BUILD READY")
+        setText(doneTitle)
         removeAllActions()
         zRotation = 0
         run(.sequence([

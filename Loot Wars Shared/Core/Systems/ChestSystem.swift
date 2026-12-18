@@ -582,10 +582,17 @@ enum ChestSystem {
               canReach(chest, from: actor),
               let stack = actor.inventory.stack(at: slot) else { return }
 
-        // Room first, then move. Never the other way round.
-        guard chest.contents.canAccept(stack.type),
-              actor.inventory.consume(at: slot) != nil else { return }
-        _ = chest.contents.add(stack.type)
+        // Room first, then move. Never the other way round. The whole stack in
+        // one tap (Dec 2026: "it should attempt to add all items from the slot
+        // in the 1 tap"), for as long as the chest has room.
+        var moved = 0
+        while moved < stack.count, chest.contents.canAccept(stack.type),
+              actor.inventory.stack(at: slot)?.type == stack.type,
+              actor.inventory.consume(at: slot) != nil {
+            _ = chest.contents.add(stack.type)
+            moved += 1
+        }
+        guard moved > 0 else { return }
 
         world.actors[id] = actor
         world.chests[chestID] = chest

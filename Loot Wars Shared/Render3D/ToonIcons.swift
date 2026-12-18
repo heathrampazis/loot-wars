@@ -108,6 +108,10 @@ enum ToonIcons {
                 let view = g.sub(Toon.X(F3(0, 0, 0), F3(18, -28, 0), 1))
                 ToonModels.addTurretBase(view, team)
                 ToonModels.addTurretHead(view.sub(Toon.X(F3(0, 0.82, 0), F3(0, 30, 0), 1)), team)
+            case .reinforce:
+                ToonModels.reinforceItem(g.sub(Toon.X(F3(0, -0.3, 0), F3(24, -32, 0), 1.25)), ItemArt.viewer ?? TeamID.all[0])
+            case .wall:
+                ToonModels.wallItem(g.sub(Toon.X(F3(0, -0.3, 0), F3(24, -32, 0), 1.25)))
             case .sticky:
                 ToonModels.addStickyGoo(g.sub(Toon.X(F3(0, 0, 0), F3(38, -20, 0), 1)))
             case .spikes:
@@ -410,7 +414,7 @@ enum ToonIcons {
         case .arcade(.mini):
             // Turned further and tipped so the striped canopy shows.
             return root.sub(Toon.X(F3(0, 0, 0), kioskTurn, 1))
-        case .chest, .turret, .sticky, .spikes, .arcade,
+        case .chest, .turret, .sticky, .spikes, .arcade, .reinforce, .wall,
              .bomb, .stink, .foam, .bandage, .medkit:
             return root
         case .perk(.overdrive), .perk(.ultimate):
