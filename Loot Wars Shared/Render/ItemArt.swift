@@ -142,6 +142,9 @@ enum ItemArt {
             // A kiosk in 3D (Dec 2026): one to a base, a shop that earns tickets.
             return kind == .mini ? (Stage3D.wanted ? "Kiosk" : "Mini Arcade") : "Arcade"
         case .turret: return "Turret"
+        // Both just "Walls" (Dec 2026); the colour tells them apart.
+        case .reinforce: return "Walls"
+        case .wall: return "Walls"
         case .perk(let which):
             switch which {
             // "Power-Up" rather than "Overdrive", which is what the code calls
@@ -180,6 +183,7 @@ enum ItemArt {
         case .item(.arcade(.full)): return "Arcade"
         case .item(.arcade(.mini)): return "Mini Arcade"
         case .item(.turret):        return "Turret"
+        case .item(.reinforce), .item(.wall): return "Chest"   // 2D has no art; 3D draws its own
         case .item(.perk(.overdrive)):     return "Perk"
         // The purple disco ball (Dec 2026) - see Perk.ultimate.
         case .item(.perk(.ultimate)):      return "MythicalPerk"

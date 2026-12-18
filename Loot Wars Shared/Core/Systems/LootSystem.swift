@@ -76,6 +76,7 @@ enum LootSystem {
                     : max(1, GameConfig.Loot.lateGearShare * late)
                 let gearBoost = byBot ? (balanced ? GameConfig.AI.crateGearBoost : 1) : playerShare
                 let behind = !byBot && late > 0 && world.kitBehindBots(id)
+                let boosts = LootSystem.buildBoosts(for: id, in: world)
                 let rungUp = byBot
                     ? (balanced ? GameConfig.AI.crateRungUpChance : 0)
                     : late * GameConfig.Loot.lateRungUpChance
@@ -89,6 +90,8 @@ enum LootSystem {
                                             // easier settings; bots unchanged.
                                             healBoost: byBot ? 1 : world.difficulty.crateHealBoost,
                                             gearBoost: gearBoost,
+                                            wallBoost: boosts.walls,
+                                            reinforceBoost: boosts.reinforce,
                                             rungUpChance: rungUp,
                                             capRungUp: !byBot,
                                             using: &world.rng)
@@ -104,6 +107,8 @@ enum LootSystem {
                                             unlocks: world.unlocks,
                                             healBoost: world.difficulty.crateHealBoost,
                                             gearBoost: 0,
+                                            wallBoost: boosts.walls,
+                                            reinforceBoost: boosts.reinforce,
                                             using: &world.rng)
                 }
                 world.spawnGroundItem(pickup, at: box.position)
@@ -114,6 +119,22 @@ enum LootSystem {
                 // Poppers come two or three at a time (Nov 2026).
                 if pickup == .item(.popper) {
                     let count = Int.random(in: GameConfig.Popper.perCrate, using: &world.rng)
+                    for _ in 1..<max(1, count) {
+                        world.spawnGroundItem(pickup,
+                                              at: world.scatteredSpot(near: box.position))
+                    }
+                }
+                // Wall blocks by the handful (Dec 2026).
+                if pickup == .item(.wall) {
+                    let count = Int.random(in: GameConfig.Build.wallsPerCrate, using: &world.rng)
+                    for _ in 1..<max(1, count) {
+                        world.spawnGroundItem(pickup,
+                                              at: world.scatteredSpot(near: box.position))
+                    }
+                }
+                // Reinforcements come by the handful (Dec 2026).
+                if pickup == .item(.reinforce) {
+                    let count = Int.random(in: GameConfig.Reinforce.perCrate, using: &world.rng)
                     for _ in 1..<max(1, count) {
                         world.spawnGroundItem(pickup,
                                               at: world.scatteredSpot(near: box.position))
@@ -137,6 +158,41 @@ enum LootSystem {
                 break   // one box per tick, however many times it was asked
             }
         }
+    }
+
+    // MARK: - Crates that read your base (Dec 2026)
+
+    /// How much likelier walls and reinforcements are in a crate this actor
+    /// opens, by how their base stands (Dec 2026: "walls should be more common
+    /// while the base isnt upgraded so lootboxes should be somewhat dynamic").
+    /// No base yet: walls a lot, reinforcements less. Built with holes: walls
+    /// still up. Built and whole: walls rare, reinforcements up while there is
+    /// wall left to do, rare once it is all done.
+    static func buildBoosts(for id: ActorID, in world: World) -> (walls: Double, reinforce: Double) {
+        guard world.wallsCostItems, let actor = world.actors[id] else { return (1, 1) }
+        let team = actor.team
+        let holes = world.nextBuildTile(for: team) != nil
+        let walls: Double
+        let reinforce: Double
+        if !world.baseBuilt(team) {
+            walls = GameConfig.Loot.wallsNoBase
+            reinforce = GameConfig.Loot.reinforceNoBase
+        } else if holes {
+            walls = GameConfig.Loot.wallsHoles
+            reinforce = 1
+        } else {
+            walls = GameConfig.Loot.wallsDone
+            reinforce = ReinforceSystem.hasWork(for: team, in: world)
+                ? GameConfig.Loot.reinforceWork : GameConfig.Loot.reinforceDone
+        }
+        // Later on, reinforcements take over from plain Walls - once there is a
+        // base to put them on.
+        let late = world.baseBuilt(team) ? world.reinforceLate : 0
+        let lateWalls = walls * (1 - (1 - GameConfig.Loot.wallsLateShare) * late)
+        let lateReinforce = reinforce * (1 + GameConfig.Loot.reinforceLateBoost * late)
+        // A bag already holding plenty wants fewer.
+        let held = actor.inventory.count(of: .wall)
+        return (held >= 6 ? lateWalls * 0.5 : lateWalls, lateReinforce)
     }
 
     // MARK: - Putting something down
@@ -270,7 +326,7 @@ enum LootSystem {
             switch type {
             case .helmet(let tier):  worn = tier > actor.helmet
             case .blaster(let tier): worn = tier > actor.blaster
-            case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .perk:
+            case .bandage, .medkit, .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret, .reinforce, .wall, .perk:
                 worn = false
             }
 

@@ -110,6 +110,8 @@ final class Stage3D {
     private var lookZ: Float = 0
     private var reach: Float = 18
     private var wallsDrawnFor = -1
+    /// The reinforced blocks the walls were last built with - see ReinforceSystem.
+    private var reinforcedDrawn: Set<GridPoint> = []
     private var wallSignatures: [TeamID: [Int]] = [:]
     /// Walls are meshes per team per square of the map (Dec 2026, "lag
     /// spikes"): one mesh a team meant every block placed, broken or faded
@@ -240,6 +242,38 @@ final class Stage3D {
     /// One of your own defences being carried, by where it stands - its model
     /// hides while the ghost carries it. Set by GameScene (3D only, Dec 2026).
     var carrying: GridPoint?
+    /// The wall blocks a tap would reinforce (Dec 2026) - see GameScene's
+    /// reinforce assistant. Set before sync; drawn green.
+    var reinforceHints: [GridPoint] = []
+    /// When you last dropped something from the bar (Dec 2026) - the item
+    /// waits a beat for the picture flying out of the slot to reach you, then
+    /// leaves your hands. See GameScene.flyFromSlot.
+    private var localDropAt: Double = -9
+    func expectDrop() { localDropAt = time }
+    /// How long the item waits in your hands for the picture from the slot.
+    static let dropHandOff: Double = 0.17   // 0.26 -> 0.17 (Dec 2026, quicker)
+
+    /// Something you dropped, touching down: a squash and a small puff.
+    private func landed(_ node: SCNNode, at spot: Vec2) {
+        animate(node, life: 0.3, owned: false) { node, t in
+            let s = Float(sin(t * .pi))
+            node.scale = SCNVector3(1 + 0.18 * s, 1 - 0.25 * s, 1 + 0.18 * s)
+            if t >= 1 { node.scale = SCNVector3(1, 1, 1) }
+        }
+        let at = Stage3D.spot(spot)
+        let dust = ToonModels.puff(Col(0.9, 0.88, 0.84))
+        dust.position = SCNVector3(at.x, 0.06, at.z)
+        effects.addChildNode(dust)
+        animate(dust, life: 0.45) { node, t in
+            let k = Float(0.6 + 1.2 * Stage3D.cubicOut(t))
+            node.scale = SCNVector3(k, k * 0.5, k)
+            node.opacity = CGFloat(0.5 * (1 - t))
+        }
+    }
+    private var hintNodes: [GridPoint: SCNNode] = [:]
+    /// The gaps a tap on a Walls item would fill (Dec 2026): see-through blocks.
+    var buildHints: [GridPoint] = []
+    private var buildHintNodes: [GridPoint: SCNNode] = [:]
     private var ghostKey = ""
     private var markers: [SCNNode] = []
 
@@ -588,6 +622,9 @@ final class Stage3D {
         ghost = nil
         ghostKey = ""
         wallsDrawnFor = -1
+        reinforcedDrawn = []
+        hintNodes = [:]
+        buildHintNodes = [:]
     }
 
     /// The 2D map picture - one pixel a tile, the checker, the darker edge -
@@ -839,6 +876,8 @@ final class Stage3D {
         syncTurrets(world)
         syncSpikes(world); lap("scenery")
         syncGhost(wanted)
+        syncReinforceHints()
+        syncBuildHints()
         syncMarkers(shown)
         syncTags(world, scene: sk, dt: dt); lap("tags")
         syncAtmosphere(world)
@@ -1010,6 +1049,24 @@ final class Stage3D {
             }
         }
 
+        // Reinforced blocks (Dec 2026): a square rebuilt when one is bolted on.
+        if world.reinforced != reinforcedDrawn {
+            for tile in world.reinforced.symmetricDifference(reinforcedDrawn) {
+                if let owner = map[tile].blockOwner { touch(owner, tile.row * width + tile.col) }
+            }
+            // The moment it goes on (Dec 2026: "a bit or an animation when
+            // upgrading walls"): each new block slams on in turn.
+            let added = world.reinforced.subtracting(reinforcedDrawn)
+                .sorted { ($0.row, $0.col) < ($1.row, $1.col) }
+            if time > 0.5 {
+                for (index, tile) in added.enumerated() {
+                    guard let owner = map[tile].blockOwner, inView(tile.center, pad: 1) else { continue }
+                    reinforcePop(tile, team: owner, delay: Double(index) * 0.07)
+                }
+            }
+            reinforcedDrawn = world.reinforced
+        }
+
         // Landed risers go once their square has had time to be rebuilt
         // (it may wait a few frames for the build budget).
         landedRisers.removeAll { landed in
@@ -1101,7 +1158,8 @@ final class Stage3D {
             // so there is no seam between them (or between squares).
             let container = SCNNode()
             if let solid = ToonModels.walls(of: chunk.team, in: map, rising: rising, cols: cols, rows: rows,
-                                            include: { levels[$0.row * width + $0.col] == nil }) {
+                                            include: { levels[$0.row * width + $0.col] == nil },
+                                            reinforced: world.reinforced) {
                 container.addChildNode(solid)
             }
             var used = Set<Int>()
@@ -1112,7 +1170,8 @@ final class Stage3D {
             }
             for level in used.sorted() {
                 guard let part = ToonModels.walls(of: chunk.team, in: map, rising: rising, cols: cols, rows: rows,
-                                                  include: { levels[$0.row * width + $0.col] == level }) else { continue }
+                                                  include: { levels[$0.row * width + $0.col] == level },
+                                                  reinforced: world.reinforced) else { continue }
                 part.opacity = Stage3D.fadeOpacity[level]
                 part.castsShadow = true
                 container.addChildNode(part)
@@ -2364,6 +2423,8 @@ final class Stage3D {
         /// Thrown out of something (a machine paying out): where from, and when.
         var launchFrom: Vec2?
         var launchAt: Double = 0
+        /// Dropped by you from the bar - see expectDrop.
+        var dropped = false
 
         init(_ pickup: Pickup, phase: Double) {
             self.phase = phase
@@ -2421,23 +2482,51 @@ final class Stage3D {
                     // Dispensed (Dec 2026): it flies out of the machine.
                     rig.launchFrom = source
                     rig.launchAt = time
-                    dispense(near: source)
+                    // Yours, from the bar: a beat later, when the picture from
+                    // the slot has reached you (Dec 2026: "more obvious its
+                    // coming from the inventory").
+                    if time - localDropAt < 0.5, let me = world.localPlayer,
+                       (me.position - source).length < 1.2 {
+                        rig.launchAt = time + Stage3D.dropHandOff
+                        rig.dropped = true
+                    } else {
+                        dispense(near: source)
+                    }
                 } else {
                     appear(rig.holder)
                 }
             }
-            let flight = rig.launchFrom.map { _ in (time - rig.launchAt) / 0.5 } ?? 1
+            // Yours fly quicker than a machine's payout (Dec 2026).
+            let flight = rig.launchFrom.map { _ in (time - rig.launchAt) / (rig.dropped ? 0.34 : 0.5) } ?? 1
             if let source = rig.launchFrom, flight < 1 {
+                // Waiting in your hands for the picture from the slot.
+                guard flight >= 0 else {
+                    rig.holder.isHidden = true
+                    continue
+                }
+                rig.holder.isHidden = false
                 let from = Stage3D.spot(source, 1.1), to = Stage3D.spot(item.position)
                 let e = Float(flight)
                 rig.holder.position = SCNVector3(from.x + (to.x - from.x) * e,
                                                  from.y + (to.y - from.y) * e + Float(1.2 * sin(flight * .pi)),
                                                  from.z + (to.z - from.z) * e)
+                if rig.dropped {
+                    // Out of your hands small, growing as it goes, turning over.
+                    let k = Float(0.45 + 0.55 * Stage3D.cubicOut(flight))
+                    rig.holder.scale = SCNVector3(k, k, k)
+                    rig.holder.eulerAngles = SCNVector3(0, Float(flight * 2 * .pi), 0)
+                }
                 continue
             }
             if rig.launchFrom != nil {
                 rig.launchFrom = nil
                 rig.holder.eulerAngles = SCNVector3(0, 0, 0)
+                if rig.dropped {
+                    rig.dropped = false
+                    rig.holder.scale = SCNVector3(1, 1, 1)
+                    // A little bounce where it lands, and a puff of dust.
+                    landed(rig.holder, at: item.position)
+                }
             }
             rig.holder.position = Stage3D.spot(item.position)
             rig.holder.isHidden = !inView(item.position)
@@ -3537,12 +3626,13 @@ final class Stage3D {
             rig.holder.position = Stage3D.spot(at)
             rig.holder.isHidden = !inView(at, pad: 1)
 
-            // Being taken: the ring fills in the taker's colour.
+            // Being taken: the ring fills in the base's own colour (Dec 2026:
+            // "the flag ring colour should match the enemy's base").
             let full = team == world.localPlayer?.team ? GameConfig.Flag.playerCaptureTime
                                                         : GameConfig.Flag.captureTime
             let share = full > 0 ? min(1, max(0, (state?.progress ?? 0) / full)) : 0
             rig.capturer = state?.capturer ?? rig.capturer
-            captureRing(rig, share: share)
+            captureRing(rig, share: share, owner: team)
             rig.clock += lastDt * (1 + 2.5 * share)
 
             // Being taken reads as being pulled down (Dec 2026: "more
@@ -3572,7 +3662,7 @@ final class Stage3D {
     /// filling clockwise from the top, piece by piece, in their colour, with
     /// sparks flying off its leading end. The flag shakes harder the closer
     /// it is to going. Gone when nobody is taking it.
-    private func captureRing(_ rig: FlagRig, share: Double) {
+    private func captureRing(_ rig: FlagRig, share: Double, owner: TeamID) {
         rig.share = share
         guard share > 0.001, let taker = rig.capturer else {
             if let ring = rig.ring {
@@ -3589,7 +3679,7 @@ final class Stage3D {
         let radius = Float(GameConfig.Flag.captureRadius)
         if rig.ring == nil || rig.ringTeam != taker {
             rig.ring?.removeFromParentNode()
-            let colour = Toon.col(RenderPalette.colour(for: taker))
+            let colour = Toon.col(RenderPalette.colour(for: owner))
             let ring = SCNNode()
             ring.castsShadow = false
             let pool = ToonModels.flatDisc(colour)
@@ -3654,7 +3744,7 @@ final class Stage3D {
         rig.sparkAt = time
         let angle = 1.5 * Double.pi + share * 2 * Double.pi
         let x = Float(cos(angle)) * radius, z = Float(sin(angle)) * radius
-        let colour = Toon.col(RenderPalette.colour(for: taker))
+        let colour = Toon.col(RenderPalette.colour(for: owner))
         let spark = sparkle(Bool.random() ? colour : RaidArt.pow, size: Float.random(in: 0.06...0.09))
         spark.position = SCNVector3(x, 0.1, z)
         rig.holder.addChildNode(spark)
@@ -4708,6 +4798,134 @@ final class Stage3D {
     /// rounded pad - mint where it can go, coral and hatched where it can't -
     /// that breathes a little, and four arrows round it while carrying.
     /// Heath: "It should look interactive and easy to understand."
+    /// A block being reinforced: a copy of it, armour on, slams down from a
+    /// little bigger onto the wall and settles, with dust at its foot and a
+    /// few glints of its colour.
+    private func reinforcePop(_ tile: GridPoint, team: TeamID, delay: Double) {
+        let x = Float(tile.col) + 0.5, z = -(Float(tile.row) + 0.5)
+        let block = ToonModels.reinforcedBlock(team)
+        block.position = SCNVector3(x, 0, z)
+        block.castsShadow = false
+        effects.addChildNode(block)
+        animate(block, delay: delay, life: 0.34) { node, t in
+            let e = Float(Stage3D.cubicIn(min(1, t / 0.55)))
+            let k: Float = t < 0.55 ? 1.28 - 0.28 * e : 1 + 0.05 * Float(sin((t - 0.55) / 0.45 * .pi))
+            node.scale = SCNVector3(k, k, k)
+            node.opacity = t < 0.7 ? 1 : CGFloat(max(0, (1 - t) / 0.3))
+        }
+        let colour = ToonModels.reinforcedColour(team)
+        for (dx, dz) in [(-0.55, -0.55), (0.55, -0.55), (-0.55, 0.55), (0.55, 0.55)] as [(Float, Float)] {
+            let dust = ToonModels.puff(Col(0.9, 0.88, 0.84))
+            dust.position = SCNVector3(x + dx, 0.08, z + dz)
+            dust.isHidden = true
+            effects.addChildNode(dust)
+            animate(dust, delay: delay + 0.18, life: 0.5) { node, t in
+                let e = Float(Stage3D.cubicOut(t))
+                node.position = SCNVector3(x + dx * (1 + 0.6 * e), 0.08 + 0.12 * e, z + dz * (1 + 0.6 * e))
+                let s = 0.5 + 0.9 * e
+                node.scale = SCNVector3(s, s, s)
+                node.opacity = CGFloat(0.55 * (1 - t))
+            }
+        }
+        for i in 0..<4 {
+            let glint = sparkle(colour, size: 0.12)
+            let a = Float(i) / 4 * 2 * .pi + 0.4
+            glint.position = SCNVector3(x, ToonModels.wallHeight, z)
+            glint.isHidden = true
+            effects.addChildNode(glint)
+            animate(glint, delay: delay + 0.18, life: 0.55) { node, t in
+                let e = Float(Stage3D.cubicOut(t))
+                node.position = SCNVector3(x + cos(a) * 0.55 * e, ToonModels.wallHeight + 0.5 * e, z + sin(a) * 0.55 * e)
+                node.opacity = CGFloat(1 - t * t)
+            }
+        }
+    }
+
+    /// The build assistant (Dec 2026): a green pad and a see-through block of
+    /// your own on each gap a tap on Walls would fill, breathing slowly.
+    private func syncBuildHints() {
+        let wanted = Set(buildHints)
+        for (tile, node) in buildHintNodes where !wanted.contains(tile) {
+            node.removeFromParentNode()
+            buildHintNodes[tile] = nil
+        }
+        guard !buildHints.isEmpty else { return }
+        let breathe = 0.75 + 0.25 * sin(time * 3.2)
+        let team = ItemArt.viewer ?? TeamID.all[0]
+        for tile in buildHints {
+            let node: SCNNode
+            if let made = buildHintNodes[tile] {
+                node = made
+            } else {
+                node = SCNNode()
+                let plate = SCNNode(geometry: SCNPlane(width: 1, height: 1))
+                plate.geometry?.materials = [Stage3D.padMaterial(valid: true)]
+                plate.eulerAngles.x = -.pi / 2
+                plate.position = SCNVector3(0, 0.014, 0)
+                plate.scale = SCNVector3(1.1, 1.1, 1)
+                plate.castsShadow = false
+                plate.renderingOrder = 40
+                node.addChildNode(plate)
+                let ghost = ToonModels.wallBlock(team)
+                ghost.opacity = 0.42
+                ghost.castsShadow = false
+                node.addChildNode(ghost)
+                node.position = SCNVector3(Float(tile.col) + 0.5, 0, -(Float(tile.row) + 0.5))
+                content.addChildNode(node)
+                buildHintNodes[tile] = node
+            }
+            node.opacity = CGFloat(breathe)
+        }
+    }
+
+    /// The reinforce assistant (Dec 2026): a green pad round the foot of each
+    /// block a tap would reinforce and a green square on its top, breathing
+    /// slowly. The same green as a placement ghost.
+    private func syncReinforceHints() {
+        let wanted = Set(reinforceHints)
+        for (tile, node) in hintNodes where !wanted.contains(tile) {
+            node.removeFromParentNode()
+            hintNodes[tile] = nil
+        }
+        let breathe = 0.75 + 0.25 * sin(time * 3.2)
+        for tile in reinforceHints {
+            let node: SCNNode
+            if let made = hintNodes[tile] {
+                node = made
+            } else {
+                node = SCNNode()
+                // The pad at the foot and a square on top - back to the first
+                // version (Dec 2026: "hard to see the upgrade on the wall, what
+                // we original had was better"); the green shell hid the wall.
+                for (y, size) in [(Float(0.014), Float(1.25)), (ToonModels.wallHeight + 0.012, Float(0.62))] {
+                    let plate = SCNNode(geometry: SCNPlane(width: 1, height: 1))
+                    plate.geometry?.materials = [Stage3D.padMaterial(valid: true)]
+                    plate.eulerAngles.x = -.pi / 2
+                    plate.position = SCNVector3(0, y, 0)
+                    plate.scale = SCNVector3(size, size, 1)
+                    plate.castsShadow = false
+                    plate.renderingOrder = 40
+                    node.addChildNode(plate)
+                }
+                node.position = SCNVector3(Float(tile.col) + 0.5, 0, -(Float(tile.row) + 0.5))
+                content.addChildNode(node)
+                hintNodes[tile] = node
+            }
+            node.opacity = CGFloat(breathe)
+        }
+    }
+
+    /// See-through green, unlit, drawn over the wall without hiding it.
+    private static let hintShellMaterial: SCNMaterial = {
+        let m = SCNMaterial()
+        m.diffuse.contents = UIColor(red: 0.36, green: 0.92, blue: 0.56, alpha: 0.42)
+        m.lightingModel = .constant
+        m.blendMode = .alpha
+        m.writesToDepthBuffer = false
+        m.isDoubleSided = false
+        return m
+    }()
+
     private func syncGhost(_ wanted: (type: ItemType, origin: GridPoint, valid: Bool)?) {
         guard let wanted, let size = PlacementSystem.footprint(of: wanted.type) else {
             ghost?.removeFromParentNode()
@@ -6377,6 +6595,7 @@ final class Stage3D {
         case arcade(ArcadeID)
         case chest(ChestID)
         case turret(TurretID)
+        case wall(GridPoint)
     }
 
     private final class PropBar {
@@ -6435,6 +6654,17 @@ final class Stage3D {
             wants.append(BarWant(key: .turret(id), share: share, centre: turret.centre,
                                  top: 1.45, width: 1.0,
                                  colour: RenderPalette.colour(for: turret.owner), holder: rig.holder))
+        }
+        // Walls a bomb or a popper has cracked without bringing down (Dec 2026:
+        // "walls need health bars for when bombing") - shown while the crack
+        // lasts, over the block, in its owner's colour.
+        for (spot, crack) in world.wallCracks where crack.taken > 0 {
+            guard let owner = world.map[spot].blockOwner, inView(spot.center, pad: 1) else { continue }
+            let share = 1 - Double(crack.taken) / Double(max(1, world.wallHealth(at: spot, of: owner)))
+            guard share < 1 else { continue }
+            wants.append(BarWant(key: .wall(spot), share: max(0, share), centre: spot.center,
+                                 top: ToonModels.wallHeight + 0.35, width: 0.85,
+                                 colour: RenderPalette.colour(for: owner), holder: content))
         }
 
         let tile = GridGeometry.length(ofTiles: 1)

@@ -103,6 +103,8 @@ enum LootTable {
             (.item(.popper),  40),
             // Up from 16 (Dec 2026): base defences earlier in a match.
             (.item(.spikes),  26),
+            (.item(.reinforce), 46),   // 20 -> 34 -> 46 (Dec 2026, "more accessible")
+            (.item(.wall), 70),   // wall blocks (Dec 2026), most early on
             (.item(.sticky),  16),
 
             // Three helmet rows became two, at the same total weight, so gear is
@@ -121,6 +123,8 @@ enum LootTable {
             (.item(.foam),    8),
             (.item(.popper),  40),
             (.item(.spikes),  22),
+            (.item(.reinforce), 46),   // 20 -> 34 -> 46 (Dec 2026, "more accessible")
+            (.item(.wall), 50),   // wall blocks (Dec 2026), most early on
             (.item(.sticky),  12),
 
             // The Blaster 2 is gone: by now everybody has better, so that row was a
@@ -144,6 +148,8 @@ enum LootTable {
             (.item(.foam),    7),
             (.item(.popper),  37),
             (.item(.spikes),  14),
+            (.item(.reinforce), 46),   // 20 -> 34 -> 46 (Dec 2026, "more accessible")
+            (.item(.wall), 38),   // wall blocks (Dec 2026), most early on
             (.item(.sticky),  9),
 
             // Legendary is where the crates stop, and everything above it is bought.
@@ -172,6 +178,8 @@ enum LootTable {
             (.item(.foam),    6),
             (.item(.popper),  34),
             (.item(.spikes),  12),
+            (.item(.reinforce), 46),   // 20 -> 34 -> 46 (Dec 2026, "more accessible")
+            (.item(.wall), 30),   // wall blocks (Dec 2026), most early on
             (.item(.sticky),  8),
 
             // Gear is commoner here than in any other band, and a rung up: the
@@ -269,12 +277,15 @@ enum LootTable {
                      perkBoost: Double = 1,
                      healBoost: Double = 1,
                      gearBoost: Double = 1,
+                     wallBoost: Double = 1,
+                     reinforceBoost: Double = 1,
                      rungUpChance: Double = 0,
                      capRungUp: Bool = false,
                      using rng: inout SeededRandom) -> Pickup {
         let rolled = plain(bombShare: bombShare, at: progress, rare: rare,
                            unlocks: unlocks, perkBoost: perkBoost,
-                           healBoost: healBoost, gearBoost: gearBoost, using: &rng)
+                           healBoost: healBoost, gearBoost: gearBoost,
+                           wallBoost: wallBoost, reinforceBoost: reinforceBoost, using: &rng)
         if rare { return upgraded(rolled, unlocks: unlocks) }
 
         // A chance of one rung better on gear from an ordinary crate - how bots
@@ -298,6 +309,8 @@ enum LootTable {
                               perkBoost: Double,
                               healBoost: Double,
                               gearBoost: Double,
+                              wallBoost: Double,
+                              reinforceBoost: Double,
                               using rng: inout SeededRandom) -> Pickup {
         let table = table(at: progress)
         let share = min(1, max(0, bombShare))
@@ -318,11 +331,19 @@ enum LootTable {
                 return (pickup: row.pickup,
                         weight: Int((Double(row.weight) * healBoost).rounded()))
             }
+            // Walls and reinforcements by how the opener's base stands
+            // (Dec 2026) - see LootSystem.buildBoosts.
+            if row.pickup == .item(.wall) {
+                return (pickup: row.pickup, weight: max(0, Int((Double(row.weight) * wallBoost).rounded())))
+            }
+            if row.pickup == .item(.reinforce) {
+                return (pickup: row.pickup, weight: max(0, Int((Double(row.weight) * reinforceBoost).rounded())))
+            }
             // Helmets and blasters more or less often, by who is opening it
             // (Nov 2026) - see Loot.playerGearShare and AI.crateGearBoost.
             if case .item(let type) = row.pickup, type.isGear {
                 return (pickup: row.pickup,
-                        weight: max(1, Int((Double(row.weight) * gearBoost).rounded())))
+                        weight: max(1, Int((Double(row.weight) * gearBoost * GameConfig.Loot.gearWeight).rounded())))
             }
             guard row.pickup == .item(.bomb) else { return row }
 

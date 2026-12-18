@@ -27,6 +27,7 @@ enum TurretSystem {
     static func update(_ world: World, commands: [ActorID: [Command]], dt: Double) {
         place(world, commands: commands)
         mend(world, dt: dt)
+        guard !world.inGrace else { return }   // the build phase (Dec 2026)
         aimAndFire(world, dt: dt)
     }
 

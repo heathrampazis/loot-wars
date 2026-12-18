@@ -115,6 +115,11 @@ enum RespawnSystem {
             }
         }
 
+        // A few wall blocks to patch with (Dec 2026) - see Build.respawnWalls.
+        if world.wallsCostItems {
+            for _ in 0..<GameConfig.Build.respawnWalls { _ = actor.inventory.add(.wall) }
+        }
+
         // Everybody puts on the best helmet and blaster waiting in their own
         // chests. This is what a chest is FOR: gear banked at home is the
         // difference between walking back out ready and walking back out bare.

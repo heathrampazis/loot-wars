@@ -156,6 +156,16 @@ struct Actor {
     /// time there is something to spend it on.
     var tokens: Int = 0
 
+    /// Blocks left from wall items already opened (Dec 2026: "walls should
+    /// place 3 as well"): one Walls item lays Build.blocksPerItem blocks.
+    /// The reinforced count lays reinforced blocks - a reinforcement can be
+    /// laid as a block of its own. See BuildSystem.
+    var wallCredit = 0
+    /// Counts down to the next free Walls item while the base still needs
+    /// blocks - see BuildSystem.supply.
+    var wallSupplyTimer: Double = 0
+    var reinforcedCredit = 0
+
     /// Eliminations since this actor last went down - see bounty.
     var streak = 0
 
@@ -249,6 +259,15 @@ struct Actor {
         // button goes faint, and ConsumableSystem refuses the command.
         case .perk:
             return perk == nil
+
+        // Whether there is a wall of yours in reach is ReinforceSystem's call.
+        case .reinforce:
+            return true
+
+        // Tapped, three go up on your wall (Dec 2026) - whether there are
+        // gaps in reach is BuildSystem's call.
+        case .wall:
+            return true
 
         case .chest, .arcade, .turret, .spikes, .sticky:
             // Always tappable. Whether either can go down HERE depends on the tile
@@ -349,7 +368,15 @@ struct Actor {
     /// bag - see canAcquire - so the only thing that ever turns gear down now is a
     /// genuinely full bag, which the hotbar hint already explains.
     func wantsFromGround(_ type: ItemType) -> Bool {
-        canAcquire(type)
+        // For now (Dec 2026: "You shouldnt be able to pick up blasters /
+        // helmets if they are lower tier ... temporarily"): gear on the
+        // ground is taken only if it beats what is on - see
+        // Loot.leavesWorseGear. Chests are not held to this.
+        if GameConfig.Loot.leavesWorseGear {
+            if case .helmet(let tier) = type, tier <= helmet { return false }
+            if case .blaster(let tier) = type, tier <= blaster { return false }
+        }
+        return canAcquire(type)
     }
 
     /// Takes an item: worn if it beats what is on, bagged if it does not.

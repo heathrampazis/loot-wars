@@ -222,7 +222,7 @@ private extension Feature {
             return "Power-up"
         case .stinkBombs, .foamBombs, .confettiPoppers, .fireworks:
             return "Throwable"
-        case .turrets, .spikes:
+        case .turrets, .spikes, .reinforcedWalls:
             return "Base defence"
         case .miniArcade, .fullArcade:
             return "Base"

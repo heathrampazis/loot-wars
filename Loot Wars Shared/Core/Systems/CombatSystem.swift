@@ -75,6 +75,8 @@ enum CombatSystem {
         guard var actor = world.actors[id],
               actor.isAlive,
               actor.invulnerability <= 0 else { return }
+        // The build phase (Dec 2026): nobody hurts anybody - see World.inGrace.
+        guard !world.inGrace else { return }
 
         // Bot on bot hits softer: least in the opening seconds, and a little
         // under full all match, so bots fight but the field stays full. See
@@ -381,7 +383,7 @@ enum CombatSystem {
                 drop(.item(stack.type), chance: GameConfig.Drops.bombDropChance,
                      at: actor.position, in: world)
 
-            case .stink, .foam, .popper:
+            case .stink, .foam, .popper, .reinforce, .wall:
                 drop(.item(stack.type), chance: GameConfig.Drops.suppliesChance,
                      at: actor.position, in: world)
 
@@ -397,6 +399,8 @@ enum CombatSystem {
         }
 
         actor.inventory = Inventory()
+        actor.wallCredit = 0
+        actor.reinforcedCredit = 0
     }
 
     private static func drop(_ pickup: Pickup, chance: Double, at position: Vec2, in world: World) {

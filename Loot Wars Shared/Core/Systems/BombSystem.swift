@@ -73,6 +73,8 @@ enum BombSystem {
     }
 
     private static func throwBomb(by id: ActorID, from slot: Int, in world: World) {
+        // Nothing is thrown in the build phase (Dec 2026).
+        guard !world.inGrace else { return }
         guard var actor = world.actors[id], canThrow(actor, from: slot),
               let kind = kind(of: actor.inventory.slots[slot]?.type) else { return }
 
@@ -247,6 +249,10 @@ enum BombSystem {
                 guard let owner = world.map[tile].blockOwner else { continue }
                 let distance = (tile.center - bomb.position).length
                 guard distance <= wallRadius else { continue }
+                // A bot's own blast never takes down its own team's wall (Dec
+                // 2026: "Enemies sometimes are bombing their own base in
+                // danger, this is wrong"). A player may still blow a door.
+                if owner == bomb.team, world.actors[bomb.owner]?.ai != nil { continue }
 
                 // Somebody else's wall takes its owner's wall upgrade into
                 // account (Nov 2026) - see Upgrades.wallHealth. Not enough yet
@@ -259,7 +265,7 @@ enum BombSystem {
                     let hit = Double(base)
                         * (1 - (1 - edge) * distance / wallRadius)
                     let taken = (world.wallCracks[tile]?.taken ?? 0) + Int(hit.rounded())
-                    if taken < world.wallHealth(of: owner) {
+                    if taken < world.wallHealth(at: tile, of: owner) {
                         world.wallCracks[tile] = WallDamage(taken: taken, sinceHit: 0)
                         world.record(.wallHit(tile, at: tile.center))
                         continue

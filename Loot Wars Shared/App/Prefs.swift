@@ -349,9 +349,8 @@ enum Prefs {
     ///
     /// Remove the Settings row (SettingsSheetContent) before release.
     static var devMode: Bool {
-        // Only the build switch now: the Settings row is gone (Dec 2026), and
-        // anybody who had it on is back to their real level and rank.
-        get { devModeForced }
+        // The Settings row is back (Dec 2026: "bring back dev mode").
+        get { devModeForced || store.bool(forKey: Key.devMode) }
         set { store.set(newValue, forKey: Key.devMode) }
     }
 

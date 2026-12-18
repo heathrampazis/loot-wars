@@ -54,6 +54,14 @@ final class GameScene: SKScene {
 
     /// Counts down the quiet after a raid - see RebuildTimerNode.
     private let rebuildTimer = RebuildTimerNode()
+    /// Counts down the build phase (Dec 2026) - see World.inGrace.
+    private let graceTimer: RebuildTimerNode = {
+        let timer = RebuildTimerNode()
+        timer.title = "BUILD PHASE"
+        timer.doneTitle = "FIGHT!"
+        return timer
+    }()
+    private var warnedNoWallsAt: CFTimeInterval = -100
 
     /// Points home when home is off screen - see BaseCompassNode.
     private let baseCompass = BaseCompassNode()
@@ -737,6 +745,16 @@ final class GameScene: SKScene {
         // And in 3D, without what has no 3D model yet - see Stage3D.withheld.
         if Stage3D.wanted { world.unlocks.withheld = Stage3D.withheld }
         world.duration = Progress.matchLength
+        // The build phase, and walls made of blocks you find (Dec 2026) -
+        // not in the tutorial, which teaches building before either matters.
+        // No build phase (Dec 2026: "remove the no build phase") - graceLength
+        // stays nought; set it to Match.buildGrace to bring it back.
+        if !TutorialDirector.wanted {
+            world.wallsCostItems = true
+            for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+                for _ in 0..<GameConfig.Build.startingWalls { _ = world.actors[id]?.inventory.add(.wall) }
+            }
+        }
         // Your rank's difficulty (Dec 2026) - see Rank. From here the match
         // counts for your rank: walk out and it is last place.
         world.difficulty = Prefs.difficulty
@@ -929,6 +947,7 @@ final class GameScene: SKScene {
         hud.addChild(killBanner)
         hud.addChild(announcement)
         hud.addChild(rebuildTimer)
+        hud.addChild(graceTimer)
         hud.addChild(baseCompass)
         hud.addChild(results)
         hud.addChild(victoryConfetti)
@@ -1315,6 +1334,7 @@ final class GameScene: SKScene {
         announcement.position = CGPoint(x: 0, y: size.height * 0.15)
         announcement.setScale(min(1, size.width / 520))
         rebuildTimer.position = CGPoint(x: 0, y: noticeY)
+        graceTimer.position = CGPoint(x: 0, y: noticeY)
         results.layOut(for: size)
         pauseMenu.layOut(for: size)
 
@@ -1360,6 +1380,8 @@ final class GameScene: SKScene {
         shopPanel.position = CGPoint(
             x: 0,
             y: (cornerBottom + (-size.height / 2 + 12)) / 2)
+        shopPanel.fitScale = min(1, (size.width - safeLeft * 2 - 24) / ShopPanelNode.panelSize.width)
+        if shopPanel.isOpen { shopPanel.setScale(shopPanel.fitScale) }
 
         // Hung under the health panel, left edges flush with it. It is a reading
         // of your purse as much as an offer, so it belongs with the other numbers
@@ -1677,6 +1699,7 @@ final class GameScene: SKScene {
         updateRaidMark(with: world)
         updateThrowMark(with: world)
         updatePlaceAssist(with: world)
+        updateReinforceAssist(with: world)
         updateShopTag(with: world)
         updateChestTag(with: world)
         updateNotices(with: world)
@@ -2917,7 +2940,11 @@ final class GameScene: SKScene {
     /// Real seconds left to hold on the knockout once the clip has run out.
     private var replayHoldLeft: TimeInterval = 0
     /// The world's real actors and shots, put back when the replay ends.
-    private var replaySaved: (actors: [ActorID: Actor], projectiles: [Projectile])?
+    private var replaySaved: (actors: [ActorID: Actor], projectiles: [Projectile], bombs: [Bomb],
+                              map: TileMap, reinforced: Set<GridPoint>)?
+    /// The recorded map revision on screen, so the walls are only swapped
+    /// when the replay reaches a change.
+    private var replayMapShown = -1
     /// Where the camera looks while it plays.
     private var replayFocus: Vec2?
 
@@ -2942,7 +2969,8 @@ final class GameScene: SKScene {
         replayHead = 0
         replayShown = -1
         replayHoldLeft = GameScene.replayHold
-        replaySaved = (world.actors, world.projectiles)
+        replaySaved = (world.actors, world.projectiles, world.bombs, world.map, world.reinforced)
+        replayMapShown = -1
 
         if let me = world.localPlayer { actorRenderer.stopCelebrating(me.id) }
         actorRenderer.forgetHistory()
@@ -3066,6 +3094,23 @@ final class GameScene: SKScene {
         world.actors = actors
         world.projectiles = projectiles
 
+        // Bombs in the air, glided like the shots, and the walls as they were.
+        var bombs = frame.bombs
+        if part > 0, index + 1 < clip.frames.count {
+            var ahead: [BombID: Vec2] = [:]
+            for bomb in clip.frames[index + 1].bombs { ahead[bomb.id] = bomb.position }
+            for slot in bombs.indices {
+                guard let then = ahead[bombs[slot].id] else { continue }
+                let now = bombs[slot].position
+                bombs[slot].position = now + (then - now) * part
+            }
+        }
+        world.bombs = bombs
+        if let map = frame.map, frame.mapRevision != replayMapShown {
+            replayMapShown = frame.mapRevision
+            world.showMap(map, reinforced: frame.reinforced)
+        }
+
         // On the one who did it, and on both while they are close together.
         // Eased towards rather than snapped to, so the shot drifts when one
         // of them goes down instead of jumping.
@@ -3122,6 +3167,8 @@ final class GameScene: SKScene {
         if let saved = replaySaved {
             world.actors = saved.actors
             world.projectiles = saved.projectiles
+            world.bombs = saved.bombs
+            world.showMap(saved.map, reinforced: saved.reinforced)
         }
         replaySaved = nil
         replayClip = nil
@@ -3625,6 +3672,7 @@ final class GameScene: SKScene {
         enemyCompass.clear()
         announcement.dismiss()
         rebuildTimer.dismiss()
+        graceTimer.dismiss()
         baseCompass.update(offset: nil, bounds: .zero)
 
         #if os(iOS) || os(tvOS)
@@ -3645,7 +3693,15 @@ final class GameScene: SKScene {
     /// it was one more. The respawn card says LAST LIFE / YOU'RE OUT when it
     /// matters, and YOUR FLAG IS UP says the base is done.
     private func warnAboutNoBase(_ player: Actor) {
-        _ = player
+        // Out of wall blocks with walls still to lay (Dec 2026): said once in
+        // a while, only at home. Off behind matchTips (Dec 2026: "remove the
+        // alerts ... at start").
+        guard GameScene.matchTips, world.wallsCostItems, player.isAlive, !BuildSystem.hasBlock(player),
+              world.claim(for: player.team)?.contains(GridPoint(containing: player.feet)) == true,
+              world.nextBuildTile(for: player.team) != nil,
+              CACurrentMediaTime() - warnedNoWallsAt > 25, !hint.isShowing else { return }
+        warnedNoWallsAt = CACurrentMediaTime()
+        hint.show("OUT OF WALLS: FIND SOME IN CRATES OR THE SHOP", seconds: 2.4)
     }
 
     /// One notice at a time, in the one spot under the match panel.
@@ -3656,12 +3712,14 @@ final class GameScene: SKScene {
     private func updateNotices(with world: World) {
         if let player = world.localPlayer, !matchDone {
             rebuildTimer.update(remaining: world.buildLockRemaining(for: player.team))
+            if world.graceLength > 0 { graceTimer.update(remaining: world.graceRemaining) }
             warnAboutNoBase(player)
         }
 
         let killShowing = !killBanner.isHidden
         hint.isSuppressed = killShowing
         rebuildTimer.setSuppressed(killShowing || hint.isShowing)
+        graceTimer.setSuppressed(killShowing || hint.isShowing)
     }
 
     /// The arrow home, on the edge of the screen while your base is out of view.
@@ -3907,6 +3965,76 @@ final class GameScene: SKScene {
         tag.show()
     }
     private var placeTagType: ItemType?
+
+    // MARK: - Reinforce assistant (Dec 2026)
+    //
+    // Heath: "There should be assistant on reenforcing walls if the player has
+    // the item in the inventory." Carrying reinforcements and stood by your
+    // own wall: the blocks a use would reinforce glow green (Stage3D's
+    // reinforceHints) and the slot rings. A tap on a green block spends one.
+
+    private var reinforceSuggestion: [GridPoint] = []
+    private var reinforceTappedAt: CFTimeInterval = 0
+    /// The same for Walls items (Dec 2026): the gaps a tap would fill, shown
+    /// as see-through blocks.
+    private var buildSuggestion: [GridPoint] = []
+
+    private func updateReinforceAssist(with world: World) {
+        var tiles: [GridPoint] = []
+        var gaps: [GridPoint] = []
+        if Stage3D.shared.isActive, !matchDone, chestPanel.openChest == nil, !shopPanel.isOpen,
+           carry == nil, placingType == nil, CACurrentMediaTime() - reinforceTappedAt > 0.35,
+           let player = world.localPlayer, player.isAlive {
+            if player.inventory.firstSlot(holding: .reinforce) != nil {
+                tiles = ReinforceSystem.targets(for: player, in: world)
+            }
+            if world.wallsCostItems, player.inventory.firstSlot(holding: .wall) != nil {
+                gaps = BuildSystem.targets(for: player, in: world)
+            }
+        }
+        reinforceSuggestion = tiles
+        // A hole a reinforcement would fill shows as a block to come, the rest
+        // as blocks to reinforce.
+        let holes = tiles.filter { world.map[$0].blockOwner == nil }
+        Stage3D.shared.reinforceHints = tiles.filter { world.map[$0].blockOwner != nil }
+        buildSuggestion = gaps
+        Stage3D.shared.buildHints = gaps + holes.filter { !gaps.contains($0) }
+    }
+
+    /// Whether a tap on the map landed on a green block, and if so spends one.
+    private func fireReinforce(at touched: Vec2) -> Bool {
+        // A green gap first: three walls (Dec 2026).
+        if !buildSuggestion.isEmpty, let slot = world.localPlayer?.inventory.firstSlot(holding: .wall),
+           buildSuggestion.contains(where: { tile in
+               let box = Box(lower: Vec2(x: Double(tile.col), y: Double(tile.row)),
+                             upper: Vec2(x: Double(tile.col + 1), y: Double(tile.row + 1)))
+               return Stage3D.shared.covers(box, height: Double(ToonModels.wallHeight), touched: touched, slop: 16)
+           }) {
+            SoundPlayer.shared.play(.block)
+            Haptics.shared.play(.build)
+            queuedCommands.append(.useItem(slot: slot))
+            reinforceTappedAt = CACurrentMediaTime()
+            buildSuggestion = []
+            Stage3D.shared.buildHints = []
+            return true
+        }
+        guard !reinforceSuggestion.isEmpty,
+              let slot = world.localPlayer?.inventory.firstSlot(holding: .reinforce) else { return false }
+        let hit = reinforceSuggestion.contains { tile in
+            let box = Box(lower: Vec2(x: Double(tile.col), y: Double(tile.row)),
+                          upper: Vec2(x: Double(tile.col + 1), y: Double(tile.row + 1)))
+            return Stage3D.shared.covers(box, height: Double(ToonModels.wallHeight), touched: touched, slop: 16)
+        }
+        guard hit else { return false }
+        SoundPlayer.shared.play(.upgrade)
+        Haptics.shared.play(.build)
+        queuedCommands.append(.useItem(slot: slot))
+        reinforceTappedAt = CACurrentMediaTime()
+        reinforceSuggestion = []
+        Stage3D.shared.reinforceHints = []
+        return true
+    }
+
     /// Whether the PLACE tag stands over the spot. Off.
     private static let placeTagShown = false
 
@@ -4806,6 +4934,7 @@ extension GameScene {
 
             blockRenderer.release(settling: !coming)
         case .hotbar(let slot):
+            if !holdSells { flyFromSlot(slot) }
             queuedCommands.append(holdSells ? .sellItem(slot: slot)
                                                       : .dropItem(slot: slot))
             hotbar.endHold()
@@ -4876,28 +5005,48 @@ extension GameScene {
         guard let player = world.localPlayer, player.isAlive,
               let stack = player.inventory.stack(at: slot) else { return }
         let toward = Stage3D.shared.groundDirection(Vec2(x: Double(moved.dx), y: Double(moved.dy)))
+        _ = stack
+        flyFromSlot(slot)
         queuedCommands.append(.dropItem(slot: slot, toward: toward))
         hotbar.acknowledge(slot)
         if selectedSlot == slot { selectedSlot = nil }
-
-        // The picture leaps from its slot into you, quickly, as the item comes
-        // out of you in the world - one movement.
-        let texture = ItemArt.texture(for: stack.type)
-        let ghost = SKSpriteNode(texture: texture)
-        ghost.size = ItemArt.size(of: texture, fittingInto: 50)
-        ghost.zPosition = 1200
-        ghost.position = hud.convert(hotbar.slotCentre(slot), from: hotbar)
-        hud.addChild(ghost)
-        let you = hudPoint(fromMap: GridGeometry.point(for: player.position), lift: 0.6)
-        let leap = SKAction.move(to: you, duration: 0.18)
-        leap.timingMode = .easeIn
-        ghost.run(.sequence([.group([leap, .scale(to: 0.35, duration: 0.18),
-                                     .sequence([.wait(forDuration: 0.08), .fadeOut(withDuration: 0.1)])]),
-                             .removeFromParent()]))
         SoundPlayer.shared.play(.tap)
         hasUsedHold = true
         Prefs.taughtDropping = true
         hint.hide()
+    }
+
+    /// A drop, seen leaving the bar (Dec 2026: "better animations for
+    /// dropping to make it more obvious its coming from the inventory"): the
+    /// picture lifts out of its slot, arcs up and over to you, shrinking, and
+    /// the item leaves your hands as it arrives - see Stage3D.expectDrop.
+    private func flyFromSlot(_ slot: Int) {
+        guard let player = world.localPlayer, player.isAlive,
+              let stack = player.inventory.stack(at: slot) else { return }
+        Stage3D.shared.expectDrop()
+        let texture = ItemArt.texture(for: stack.type)
+        let ghost = SKSpriteNode(texture: texture)
+        ghost.size = ItemArt.size(of: texture, fittingInto: 50)
+        ghost.zPosition = 1200
+        let start = hud.convert(hotbar.slotCentre(slot), from: hotbar)
+        ghost.position = start
+        hud.addChild(ghost)
+        let you = hudPoint(fromMap: GridGeometry.point(for: player.position), lift: 0.8)
+        let lift = CGPoint(x: start.x, y: start.y + 18)
+        let path = CGMutablePath()
+        path.move(to: lift)
+        path.addQuadCurve(to: you, control: CGPoint(x: (lift.x + you.x) / 2,
+                                                    y: max(lift.y, you.y) + 70))
+        // Quicker (Dec 2026: "a bit faster"): 0.07 + 0.22 -> 0.05 + 0.15.
+        let arc = SKAction.follow(path, asOffset: false, orientToPath: false, duration: 0.15)
+        arc.timingMode = .easeIn
+        ghost.run(.sequence([
+            .group([.move(to: lift, duration: 0.05), .scale(to: 1.15, duration: 0.05)]),
+            .group([arc, .scale(to: 0.4, duration: 0.15),
+                    .sequence([.wait(forDuration: 0.1), .fadeOut(withDuration: 0.05)])]),
+            .removeFromParent()
+        ]))
+        hotbar.acknowledge(slot)
     }
 
     // MARK: - Carrying a defence (3D only, Dec 2026)
@@ -5176,6 +5325,30 @@ extension GameScene {
             return
         }
 
+        // Nothing thrown in the build phase (Dec 2026).
+        if world.inGrace, stack.type.use == .thrown {
+            SoundPlayer.shared.play(.error)
+            Haptics.shared.play(.error)
+            hotbar.refuse(slot: slot, saying: "Build phase - no fighting yet")
+            return
+        }
+
+        // Walls (Dec 2026): only with gaps in your wall in reach.
+        if stack.type == .wall, BuildSystem.targets(for: player, in: world).isEmpty {
+            SoundPlayer.shared.play(.error)
+            Haptics.shared.play(.error)
+            hotbar.refuse(slot: slot, saying: GameScene.refusal(for: stack.type))
+            return
+        }
+
+        // Reinforced walls (Dec 2026): only by a wall of yours that has room for it.
+        if stack.type == .reinforce, ReinforceSystem.targets(for: player, in: world).isEmpty {
+            SoundPlayer.shared.play(.error)
+            Haptics.shared.play(.error)
+            hotbar.refuse(slot: slot, saying: GameScene.refusal(for: stack.type))
+            return
+        }
+
         // Base furniture before your base is built (Nov 2026): nothing goes
         // down until the wall has shut once. Said on the tap, the same as a
         // full base below.
@@ -5207,6 +5380,8 @@ extension GameScene {
         }
 
         // Everything else goes now.
+        if stack.type == .reinforce { SoundPlayer.shared.play(.upgrade) }
+        if stack.type == .wall { SoundPlayer.shared.play(.block) }
         queuedCommands.append(.useItem(slot: slot))
         hotbar.acknowledge(slot)
 
@@ -5233,6 +5408,8 @@ extension GameScene {
         case .blaster: return "Your blaster is better"
         case .perk:    return "One power-up at a time"
         case .bandage, .medkit: return "Already at full health"
+        case .reinforce: return "Stand by your wall"
+        case .wall: return "Stand by your base"
         case .bomb, .stink, .foam, .popper, .fireworks, .spikes, .sticky, .chest, .arcade, .turret: return "Not right now"
         }
     }
@@ -5579,6 +5756,7 @@ extension GameScene {
                     return
                 }
             }
+            if fireReinforce(at: GridGeometry.position(for: pointInWorld)) { return }
             switch touchable(at: pointInWorld) {
             case .chest(let id):
                 openOwnChest(id)

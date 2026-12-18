@@ -90,7 +90,7 @@ enum WallSystem {
             crack.mendTimer -= dt
             if crack.mendTimer <= 0 {
                 crack.mendTimer = GameConfig.Upgrades.crackMendTick
-                let portion = Double(world.wallHealth(of: owner)) * GameConfig.Upgrades.crackMendShare
+                let portion = Double(world.wallHealth(at: tile, of: owner)) * GameConfig.Upgrades.crackMendShare
                 crack.taken -= max(1, Int(portion.rounded()))
             }
             world.wallCracks[tile] = crack.taken > 0 ? crack : nil

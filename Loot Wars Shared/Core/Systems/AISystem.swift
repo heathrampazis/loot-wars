@@ -53,6 +53,7 @@ enum AISystem {
     /// cannot raid, and raiding is most of what makes a base worth building. So this
     /// is a floor under the supply rather than a supply.
     private static func resupply(_ actor: inout Actor, dt: Double, in world: World) {
+        buildSupply(&actor, dt: dt, in: world)
         // Bots wait out the grace period like everybody else. A floor under the
         // bomb supply that ignored it would simply move the raiding it was meant to
         // hold back onto the bots.
@@ -82,6 +83,31 @@ enum AISystem {
         }
 
         actor.ai = state
+    }
+
+    /// Wall blocks and reinforcements for the bots (Dec 2026). Walls: a floor
+    /// under the crates while their base still wants blocks. Reinforcements:
+    /// one every Reinforce.botEvery once the base is built and the build
+    /// phase is over, so by the end of a match their walls are mostly done -
+    /// slowly, and quicker in the endgame.
+    private static func buildSupply(_ actor: inout Actor, dt: Double, in world: World) {
+        guard var state = actor.ai else { return }
+        defer { actor.ai = state }
+
+        // Walls: the same trickle as everybody's now - see BuildSystem.supply.
+
+        guard !world.inGrace, world.unlocks.allows(.reinforce), world.baseBuilt(actor.team) else { return }
+        state.reinforceSupplyTimer -= dt
+        guard state.reinforceSupplyTimer <= 0 else { return }
+        let endgame = world.inEndgame || world.finalBattle
+        let late = world.reinforceLate
+        let every = GameConfig.Reinforce.botEvery
+            + (GameConfig.Reinforce.botEveryLate - GameConfig.Reinforce.botEvery) * late
+        state.reinforceSupplyTimer = endgame ? min(every, GameConfig.Reinforce.botEveryEndgame) : every
+        if actor.inventory.count(of: .reinforce) < GameConfig.Reinforce.botCap,
+           ReinforceSystem.hasWork(for: actor.team, in: world) {
+            _ = actor.inventory.add(.reinforce)
+        }
     }
 
     /// Seconds between one free bomb and the next, at this point in the match.

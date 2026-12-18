@@ -465,9 +465,18 @@ final class HotbarNode: SKNode {
         let urgent = Double(player.health)
             < Double(player.maxHealth) * GameConfig.Player.instantHealBelow
 
+        // Reinforcements ring too while there is a wall of yours to put
+        // them on (Dec 2026, the reinforce assistant).
+        let reinforces = player.inventory.firstSlot(holding: .reinforce) != nil
+            && !ReinforceSystem.targets(for: player, in: world).isEmpty
+        let builds = world.wallsCostItems && player.inventory.firstSlot(holding: .wall) != nil
+            && !BuildSystem.targets(for: player, in: world).isEmpty
+
         for (index, stack) in player.inventory.slots.enumerated() {
-            let spends = urgent && !selling && player.isAlive
-                && stack?.type.isHealing == true
+            let spends = !selling && player.isAlive
+                && ((urgent && stack?.type.isHealing == true)
+                    || (reinforces && stack?.type == .reinforce)
+                    || (builds && stack?.type == .wall))
 
             slots[index].setUrgent(spends)
         }

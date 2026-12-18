@@ -20,6 +20,8 @@ enum WeaponSystem {
 
     static func update(_ world: World, commands: [ActorID: [Command]], dt: Double) {
         tickTimers(world, dt: dt)
+        // No shooting while the build phase lasts (Dec 2026).
+        guard !world.inGrace else { return }
 
         for (id, list) in commands {
             for command in list {

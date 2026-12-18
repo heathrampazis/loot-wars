@@ -22,7 +22,38 @@ final class World {
     ///
     /// Asked by everything that could hand one out, so the grace period cannot be
     /// got round by finding a chest instead of a crate.
-    var bombsAllowed: Bool { elapsed >= GameConfig.Match.bombGrace || bombGraceWaived }
+    var bombsAllowed: Bool {
+        elapsed >= max(GameConfig.Match.bombGrace, graceLength) || bombGraceWaived
+    }
+
+    /// The build phase's length (Dec 2026) - see Match.buildGrace. Nought,
+    /// so none, unless the match sets it: the tutorial, How to Play and the
+    /// menu's backdrop go without.
+    var graceLength: Double = 0
+
+    /// Whether the build phase is still on: nobody shoots or is hurt.
+    var inGrace: Bool { elapsed < graceLength }
+
+    /// How far reinforcement has taken over, nought to one (Dec 2026) - see
+    /// Reinforce.lateFrom.
+    var reinforceLate: Double {
+        let from = GameConfig.Reinforce.lateFrom, full = GameConfig.Reinforce.lateFull
+        return min(1, max(0, (elapsed - from) / max(1, full - from)))
+    }
+
+    /// Seconds of build phase left.
+    var graceRemaining: Double { max(0, graceLength - elapsed) }
+
+    /// Each shop's shelf this minute, by kiosk, and the minute (Dec 2026) -
+    /// see ShopSystem.shelf. Drawn from shopSeed and the minute, so a seed
+    /// replays the same shop.
+    var shopShelves: [Int: [GameConfig.Shop.Item]] = [:]
+    var shopShelfMinute = -1
+    let shopSeed: UInt64
+
+    /// Whether laying a wall takes a wall block from your bag (Dec 2026) -
+    /// see ItemType.wall. Real matches only, like the build phase.
+    var wallsCostItems = false
 
     /// Bombs allowed from now, whatever the clock says - the tutorial match
     /// hands you one to learn with (Dec 2026).
@@ -163,7 +194,7 @@ final class World {
     var flags: [TeamID: FlagState] = [:]
 
     /// Whether flags can be taken yet - see Flag.safeFor.
-    var flagsCapturable: Bool { elapsed >= GameConfig.Flag.safeFor }
+    var flagsCapturable: Bool { elapsed >= max(GameConfig.Flag.safeFor, graceLength) }
 
     /// When the player first had a bomb in their pocket - see
     /// AI.playerRaidHeadStart. Noted by AISystem each frame.
@@ -628,6 +659,7 @@ final class World {
     init(generated: GeneratedMap) {
         self.map = generated.map
         self.isNight = World.isNight(seed: generated.seed)
+        self.shopSeed = generated.seed ^ 0x5407_0B5E_1F0E_7A11
         self.claims = generated.claims
         self.trees = generated.trees
         self.treeIndex = World.indexTrees(generated.trees, in: generated.map)
@@ -2530,6 +2562,15 @@ final class World {
         return events
     }
 
+    /// The walls as a replay frame recorded them, and back again after
+    /// (Dec 2026) - see GameScene's replay. Bumps mapRevision so the walls
+    /// are redrawn; nothing simulates while a replay plays.
+    func showMap(_ shown: TileMap, reinforced shownReinforced: Set<GridPoint>) {
+        map = shown
+        reinforced = shownReinforced
+        mapRevision += 1
+    }
+
     func setTile(_ tile: TileType, at point: GridPoint) {
         guard map.contains(point), map[point] != tile else { return }
         map[point] = tile
@@ -2538,7 +2579,12 @@ final class World {
         // Whatever stands here now has taken no shots - see WallSystem.
         wallDamage[point] = nil
         wallCracks[point] = nil
+        reinforced.remove(point)
     }
+
+    /// Wall tiles with a reinforcement bolted on (Dec 2026) - see
+    /// ReinforceSystem. Goes with the wall.
+    var reinforced: Set<GridPoint> = []
 
     /// Damage players have shot into their own walls, by tile - see WallSystem.
     var wallDamage: [GridPoint: WallDamage] = [:]
@@ -2568,6 +2614,11 @@ final class World {
         return ladder[min(ladder.count - 1, upgradeLevel(.walls, of: team))]
     }
 
+    /// The same for one tile: a reinforced block takes Reinforce.health - two bombs.
+    func wallHealth(at tile: GridPoint, of team: TeamID) -> Int {
+        reinforced.contains(tile) ? max(wallHealth(of: team), GameConfig.Reinforce.health) : wallHealth(of: team)
+    }
+
     /// One level up, and turrets already standing take it at once - topped up
     /// by the health they gained, not healed to full.
     func raiseUpgrade(_ upgrade: BaseUpgrade, of team: TeamID) {
@@ -2594,6 +2645,7 @@ final class World {
 
         applyMovementInput(everyone)
         BuildSystem.update(self, commands: everyone)
+        BuildSystem.supply(self, dt: dt)
         ChestSystem.update(self, commands: everyone, dt: dt)
         SpikeSystem.update(self, commands: everyone, dt: dt)
         // Before movement, so a wall that comes down this tick is a gap somebody
@@ -2601,6 +2653,7 @@ final class World {
         BombSystem.update(self, commands: everyone, dt: dt)
         WeaponSystem.update(self, commands: everyone, dt: dt)
         ConsumableSystem.update(self, commands: everyone)
+        ReinforceSystem.update(self, commands: everyone)
         EquipSystem.update(self, commands: everyone)
         ShopSystem.update(self, commands: everyone)
         MovementSystem.update(self, dt: dt)

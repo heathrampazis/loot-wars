@@ -94,6 +94,10 @@ final class ShopPanelNode: SKNode {
 
     private static let backSize = CGSize(width: 38, height: 38)
 
+    /// Shrinks the panel to fit a narrow screen (Dec 2026: the rotating
+    /// shelf made it seven cards wide). Set by GameScene's layout.
+    var fitScale: CGFloat = 1
+
     // MARK: - Parts
 
     private struct Card {
@@ -1051,11 +1055,11 @@ final class ShopPanelNode: SKNode {
         // rather than slides.
         removeAction(forKey: "curtain")
         alpha = 0
-        setScale(0.86)
+        setScale(0.86 * fitScale)
 
-        let grow = SKAction.scale(to: 1.04, duration: 0.14)
+        let grow = SKAction.scale(to: 1.04 * fitScale, duration: 0.14)
         grow.timingMode = .easeOut
-        let settle = SKAction.scale(to: 1, duration: 0.09)
+        let settle = SKAction.scale(to: fitScale, duration: 0.09)
         settle.timingMode = .easeInEaseOut
 
         run(
@@ -1083,10 +1087,10 @@ final class ShopPanelNode: SKNode {
             .sequence([
                 .group([
                     .fadeOut(withDuration: 0.09),
-                    .scale(to: 0.96, duration: 0.09)
+                    .scale(to: 0.96 * (self.fitScale), duration: 0.09)
                 ]),
                 .hide(),
-                .run { [weak self] in self?.setScale(1) }
+                .run { [weak self] in self?.setScale(self?.fitScale ?? 1) }
             ]),
             withKey: "curtain"
         )
@@ -1527,7 +1531,7 @@ final class ShopPanelNode: SKNode {
         // The whole catalogue at once. What the gear half offers depends on what
         // you are wearing, so this comes from Core rather than straight out of the
         // config.
-        let offered = ShopSystem.everythingOffered(to: player, unlocks: world.unlocks)
+        let offered = ShopSystem.everythingOffered(to: player, in: world)
         // In 3D, what you can buy now comes first, in the shop's own order,
         // then the rest (Dec 2026: "the shop should order items in
         // purchasable order").

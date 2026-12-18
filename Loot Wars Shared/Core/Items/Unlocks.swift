@@ -25,6 +25,8 @@ enum Feature: String, CaseIterable {
     case fireworks
     case regeneration
     case stinkBombs
+    /// Reinforced walls (Dec 2026) - see ReinforceSystem.
+    case reinforcedWalls
     case spikes
     case foamBombs
     case fullArcade
@@ -45,6 +47,7 @@ enum Feature: String, CaseIterable {
         case .turrets:       return .turret
         case .regeneration:  return .perk(.regeneration)
         case .stinkBombs:    return .stink
+        case .reinforcedWalls: return .reinforce
         case .foamBombs:     return .foam
         case .confettiPoppers: return .popper
         case .spikes:        return .spikes
@@ -124,7 +127,8 @@ struct Unlocks: Equatable {
         case .fireworks:           return false
         case .helmet(.cosmic):     return has(.cosmicHelmet)
         case .blaster(.six):       return has(.cosmicBlaster)
-        case .bandage, .medkit, .bomb, .chest, .helmet, .blaster:
+        case .reinforce:           return has(.reinforcedWalls)
+        case .bandage, .medkit, .bomb, .chest, .helmet, .blaster, .wall:
             return true
         }
     }
@@ -181,7 +185,11 @@ enum Roadmap {
         // Kiosk and Turrets swapped (Dec 2026: "swap turret and kiosk") - the
         // kiosk, your own shop, at 6, and turrets at 10.
         (6, .miniArcade),
-        (7, .confettiPoppers),
+        // Straight after the kiosk (Dec 2026: "i want reenforced walls to be
+        // unlocked after kiosk") - was 2, and 18 before that. Poppers move
+        // up one to make room.
+        (7, .reinforcedWalls),
+        (8, .confettiPoppers),
         (10, .turrets),
         (13, .speed),
         (16, .stinkBombs),
