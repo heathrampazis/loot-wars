@@ -927,8 +927,13 @@ final class ShopPanelNode: SKNode {
     /// What a card calls its item: its plain name - "Helmet", "Blaster"
     /// (Dec 2026: the rung's rarity in the name was dropped; the card's
     /// colour already says it).
+    /// The roadmap's name for anything that has one (Dec 2026: "Shop cards
+    /// should match the names from the roadmap"), else the item's own.
     private static func title(of type: ItemType) -> String {
-        ItemArt.name(for: type)
+        let name = Unlocks.feature(of: type)?.title ?? ItemArt.name(for: type)
+        // A bundle says how many (Dec 2026).
+        let count = GameConfig.Shop.bundle(of: type)
+        return count > 1 ? "\(name) x\(count)" : name
     }
 
     /// The name in the game's own bold, white, with a soft drop - the way the
@@ -1576,7 +1581,7 @@ final class ShopPanelNode: SKNode {
 
             card.type = item.type
             card.slot = nil
-            card.name.text = ItemArt.name(for: item.type)
+            card.name.text = ShopPanelNode.title(of: item.type)
             Lettering.clear(card.name)
             let fancy = Stage3D.shared.isActive
             if !ItemSlotNode.spinDisco(card.icon, showing: item.type) { card.icon.texture = texture }

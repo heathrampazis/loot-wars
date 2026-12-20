@@ -394,6 +394,10 @@ enum GameConfig {
         /// fixed tabs.
         static let rotating = true
         static let rotateEvery: Double = 60
+        /// Prices on the shelf at the start of a match, as a share of the list,
+        /// climbing to full by fullPriceBy seconds (Dec 2026).
+        static let earlyDiscount: Double = 0.7
+        static let fullPriceBy: Double = 240
         /// 4 -> 5, and the specials take every place past the essentials
         /// (Dec 2026: "shops should get like power ups disco balls, foam bombs,
         /// spikes, turrets, kiosk etc and should be more common to occur to
@@ -412,24 +416,39 @@ enum GameConfig {
             PoolItem(item: Item(type: .bomb, price: 26), weight: 20, essential: true),
             PoolItem(item: Item(type: .wall, price: 5), weight: 24, essential: true),
             // Specials: the other three places, to change how a minute plays.
-            PoolItem(item: Item(type: .popper, price: 9), weight: 9, essential: false),
-            PoolItem(item: Item(type: .reinforce, price: 12), weight: 16, essential: false),
-            PoolItem(item: Item(type: .stink, price: 12), weight: 7, essential: false),
-            PoolItem(item: Item(type: .foam, price: 14), weight: 8, essential: false),
-            PoolItem(item: Item(type: .spikes, price: 12), weight: 8, essential: false),
-            PoolItem(item: Item(type: .turret, price: 30), weight: 7, essential: false),
-            PoolItem(item: Item(type: .arcade(.mini), price: 28), weight: 6, essential: false),
-            PoolItem(item: Item(type: .perk(.strength), price: 18), weight: 6, essential: false),
-            PoolItem(item: Item(type: .perk(.speed), price: 16), weight: 6, essential: false),
-            PoolItem(item: Item(type: .perk(.regeneration), price: 18), weight: 6, essential: false),
-            PoolItem(item: Item(type: .perk(.resistance), price: 20), weight: 6, essential: false),
-            PoolItem(item: Item(type: .perk(.invisibility), price: 22), weight: 5, essential: false),
-            PoolItem(item: Item(type: .perk(.overdrive), price: 40), weight: 5, essential: false),
-            PoolItem(item: Item(type: .perk(.ultimate), price: 70), weight: 2, essential: false)
+            // Specials cheaper all round (Dec 2026: "i find i am never buying
+            // disco balls, spikes, foam/stink bombs, poppers").
+            PoolItem(item: Item(type: .popper, price: 5), weight: 9, essential: false),
+            // 12 / 16 -> 8 / 24 (Dec 2026: "a bit more common and be cheaper").
+            PoolItem(item: Item(type: .reinforce, price: 8), weight: 24, essential: false),
+            PoolItem(item: Item(type: .stink, price: 7), weight: 7, essential: false),
+            PoolItem(item: Item(type: .foam, price: 8), weight: 8, essential: false),
+            PoolItem(item: Item(type: .spikes, price: 7), weight: 8, essential: false),
+            PoolItem(item: Item(type: .turret, price: 20), weight: 7, essential: false),
+            PoolItem(item: Item(type: .arcade(.mini), price: 18), weight: 6, essential: false),
+            PoolItem(item: Item(type: .perk(.strength), price: 11), weight: 6, essential: false),
+            PoolItem(item: Item(type: .perk(.speed), price: 10), weight: 6, essential: false),
+            PoolItem(item: Item(type: .perk(.regeneration), price: 11), weight: 6, essential: false),
+            PoolItem(item: Item(type: .perk(.resistance), price: 12), weight: 6, essential: false),
+            PoolItem(item: Item(type: .perk(.invisibility), price: 13), weight: 5, essential: false),
+            PoolItem(item: Item(type: .perk(.overdrive), price: 22), weight: 5, essential: false),
+            PoolItem(item: Item(type: .perk(.ultimate), price: 40), weight: 2, essential: false)
         ]
 
         /// Wall blocks bought at a time (Dec 2026).
         static let wallBundle = 3   // 9 blocks (was 2 / 6)
+        /// Reinforcements bought at a time (Dec 2026: "should give you more
+        /// than 1, more like 3").
+        static let reinforceBundle = 3
+
+        /// How many one purchase gives.
+        static func bundle(of type: ItemType) -> Int {
+            switch type {
+            case .wall: return wallBundle
+            case .reinforce: return reinforceBundle
+            default: return 1
+            }
+        }
 
         /// How hurt you have to be before the prompt offers healing instead of a
         /// rung of the ladder.
@@ -1364,6 +1383,9 @@ enum GameConfig {
     }
 
     enum AI {
+        /// Seconds between one raid bomb and the next from the same bot
+        /// (Dec 2026), so each one lands and is seen on its own.
+        static let raidThrowGap: Double = 1.2
         /// Master switch. Off gives you the quiet map back for testing anything else.
         static let enabled = true
 
@@ -2112,6 +2134,11 @@ enum GameConfig {
         /// - see AIBrain.raidGoal. Enough to pick a soft base over a hard one
         /// at the same distance, not enough to leave hard ones alone.
         static let raidLevelCost: Double = 8
+        /// How much less a fully reinforced base is worth raiding (Dec 2026),
+        /// in proportion to how much of its wall is reinforced. Raid pressure
+        /// builds at raidPressurePerSecond (1.2), so a fully reinforced base
+        /// waits about 25 s longer between raids.
+        static let raidReinforcedCost: Double = 30
 
         /// And even once the shooting stops, a beat before patching up. Winding a
         /// bandage on the same frame the last bullet lands is a tell that nobody is
@@ -3768,8 +3795,14 @@ enum GameConfig {
             return ordinaryBombEarly + (ordinaryBombLate - ordinaryBombEarly) * along
         }
         static let ordinaryBombFrom: Double = 0.25
-        static let ordinaryBombEarly: Double = 0.05
-        static let ordinaryBombLate: Double = 0.25
+        /// 0.05 / 0.25 -> 0.12 / 0.4 (Dec 2026: "bombs are a little too hard
+        /// to find ... enemies are raiding but me as the player feels like im
+        /// not at that level yet").
+        static let ordinaryBombEarly: Double = 0.12
+        static let ordinaryBombLate: Double = 0.4
+        /// Crates you open lean further to bombs than a bot's (Dec 2026) -
+        /// bots have their own supply (AISystem.resupply).
+        static let playerBombBoost: Double = 1.6
 
         /// Rare crates (Nov 2026): Heath, "rare lootboxes should also only spawn
         /// on arcade sites and be more rare... I want rarer loot to feel rare
@@ -4323,27 +4356,27 @@ enum GameConfig {
         /// ChestSystem.stockRows). Healing thins out as gear takes over.
         static let stockTables: [(from: Double, rows: [(item: ItemType, weight: Int)])] = [
             (0.00, [
-                (.bandage, 34), (.medkit, 18), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 30), (.wall, 16),
+                (.bandage, 34), (.medkit, 18), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16),
                 (.helmet(.common), 14), (.helmet(.epic), 12),
                 (.blaster(.two),   14), (.blaster(.three), 12)
             ] + perkRows(single: 1, disco: 1, ultimate: 0)),
             (0.25, [
-                (.bandage, 28), (.medkit, 20), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 30), (.wall, 16),
+                (.bandage, 28), (.medkit, 20), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16),
                 (.helmet(.epic), 18), (.helmet(.legendary), 7),
                 (.blaster(.three), 18), (.blaster(.four), 7)
             ] + perkRows(single: 3, disco: 2, ultimate: 0)),
             (0.50, [
-                (.bandage, 22), (.medkit, 22), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 30), (.wall, 16), (.fireworks, 2),
+                (.bandage, 22), (.medkit, 22), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16), (.fireworks, 2),
                 (.helmet(.epic), 8), (.helmet(.legendary), 18), (.helmet(.mythical), 5),
                 (.blaster(.three), 8), (.blaster(.four), 18), (.blaster(.five), 5)
             ] + perkRows(single: 4, disco: 3, ultimate: 1)),
             (0.70, [
-                (.bandage, 18), (.medkit, 24), (.bomb, 3), (.stink, 8), (.foam, 4), (.popper, 15), (.spikes, 7), (.reinforce, 30), (.wall, 16), (.fireworks, 3),
+                (.bandage, 18), (.medkit, 24), (.bomb, 3), (.stink, 8), (.foam, 4), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16), (.fireworks, 3),
                 (.helmet(.legendary), 16), (.helmet(.mythical), 13),
                 (.blaster(.four), 16), (.blaster(.five), 13)
             ] + perkRows(single: 4, disco: 3, ultimate: 1)),
             (0.88, [
-                (.bandage, 16), (.medkit, 24), (.bomb, 3), (.stink, 8), (.foam, 4), (.popper, 15), (.spikes, 7), (.reinforce, 30), (.wall, 16), (.fireworks, 4),
+                (.bandage, 16), (.medkit, 24), (.bomb, 3), (.stink, 8), (.foam, 4), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16), (.fireworks, 4),
                 (.helmet(.legendary), 8), (.helmet(.mythical), 18), (.helmet(.cosmic), 6),
                 (.blaster(.four), 8), (.blaster(.five), 18), (.blaster(.six), 6)
             ] + perkRows(single: 5, disco: 4, ultimate: 2))

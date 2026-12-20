@@ -48,6 +48,7 @@ enum AIBrain {
         state.healTimer = max(0, state.healTimer - dt)
         state.placeTimer = max(0, state.placeTimer - dt)
         state.fightBombTimer = max(0, state.fightBombTimer - dt)
+        state.raidThrowTimer = max(0, state.raidThrowTimer - dt)
         updateSuspicion(&state, actor: actor, in: world, dt: dt)
 
         // Noticing the base is finished, so a gap in it later can be told apart
@@ -178,8 +179,13 @@ enum AIBrain {
             commands.append(.placeSpikes(tile))
         }
 
-        if let slot = bombToThrow(state: state, actor: actor, in: world) {
+        // A beat between raid bombs (Dec 2026: "enemies are sometimes 1
+        // shotting reenforced walls"): two bombs a tick apart went off as one
+        // blast and took a two-bomb wall in what looked like one hit.
+        if state.raidThrowTimer <= 0, let slot = bombToThrow(state: state, actor: actor, in: world) {
             commands.append(.useItem(slot: slot))
+            state.raidThrowTimer = GameConfig.AI.raidThrowGap
+            actor.ai = state
         } else if let slot = fightPopper(&state, actor: actor, in: world) {
             commands.append(.useItem(slot: slot))
             actor.ai = state
@@ -1968,8 +1974,13 @@ enum AIBrain {
 
             // An upgraded base is a harder nut (Nov 2026): priced down by its
             // level, so a soft base nearby is the better raid.
+            // And a reinforced one too (Dec 2026: "raids should be a bit more
+            // infrequent when your base is reenforced") - it costs more bombs,
+            // so a raid there waits for more pressure to build, and a softer
+            // base nearby goes first. Never ruled out.
             let score = world.raidWorth(of: team) - distance * GameConfig.AI.raidDistanceCost
                 - Double(world.baseLevel(of: team)) * GameConfig.AI.raidLevelCost
+                - world.reinforcedShare(of: team) * GameConfig.AI.raidReinforcedCost
             guard score > bestScore else { continue }
 
             // Already open: straight to its turret, chests or machines. Shut: bomb the wall.
