@@ -60,7 +60,8 @@ enum ShopSystem {
     /// Forgets every shelf when the minute turns over, so each is drawn afresh.
     static func refreshShelf(_ world: World) {
         guard GameConfig.Shop.rotating else { return }
-        let minute = Int(world.elapsed / GameConfig.Shop.rotateEvery)
+        // And once more when bombs come in, so the bomb is there from then.
+        let minute = Int(world.elapsed / GameConfig.Shop.rotateEvery) * 2 + (world.bombsAllowed ? 1 : 0)
         guard minute != world.shopShelfMinute else { return }
         world.shopShelfMinute = minute
         world.shopShelves = [:]
@@ -88,9 +89,21 @@ enum ShopSystem {
             }
         }
         var shelf: [GameConfig.Shop.Item] = []
+        let scale = priceScale(in: world)
+        func priced(_ item: GameConfig.Shop.Item) -> GameConfig.Shop.Item {
+            GameConfig.Shop.Item(type: item.type, price: max(1, Int((Double(item.price) * scale).rounded())))
+        }
+        // A bomb on every shelf once they can be thrown (Dec 2026: "bombs are
+        // a little too hard to find ... with the new shop changes") - it takes
+        // one of the essential places.
+        if world.bombsAllowed, !world.sparesLocal,
+           let bomb = left.first(where: { $0.item.type == .bomb }) {
+            shelf.append(priced(bomb.item))
+            left.removeAll { $0.item.type == .bomb }
+        }
         // The tutorial's shop lesson always finds a bandage.
         if world.sparesLocal, let bandage = left.first(where: { $0.item.type == .bandage }) {
-            shelf.append(bandage.item)
+            shelf.append(priced(bandage.item))
             left.removeAll { $0.item.type == .bandage }
         }
         func draw(_ from: (GameConfig.Shop.PoolItem) -> Bool) {
@@ -101,7 +114,7 @@ enum ShopSystem {
             for choice in choices {
                 roll -= choice.weight
                 if roll < 0 {
-                    shelf.append(choice.item)
+                    shelf.append(priced(choice.item))
                     left.removeAll { $0.item.type == choice.item.type }
                     return
                 }
@@ -117,6 +130,25 @@ enum ShopSystem {
         }
         while shelf.count < GameConfig.Shop.shelfSize, !left.isEmpty { draw { _ in true } }
         return shelf
+    }
+
+    /// What this costs at the shop this actor is at: the shelf's price, which
+    /// is cheaper early in a match (Shop.earlyDiscount), else the list price.
+    static func price(of type: ItemType, for actor: Actor, in world: World) -> Int? {
+        if GameConfig.Shop.rotating, !type.isGear,
+           let onShelf = shelf(in: world, for: actor).first(where: { $0.type == type }) {
+            return onShelf.price
+        }
+        return price(of: type)
+    }
+
+    /// The price scale at this point in the match: Shop.earlyDiscount at the
+    /// start, climbing to full by Shop.fullPriceBy (Dec 2026: "shop items are
+    /// too expensive for certain times") - early is when there are fewest
+    /// tokens about.
+    static func priceScale(in world: World) -> Double {
+        let along = min(1, max(0, world.elapsed / GameConfig.Shop.fullPriceBy))
+        return GameConfig.Shop.earlyDiscount + (1 - GameConfig.Shop.earlyDiscount) * along
     }
 
     static func price(of type: ItemType) -> Int? {
@@ -216,7 +248,7 @@ enum ShopSystem {
     /// and so does the tap, so nothing is ever charged for something it cannot have.
     static func canBuy(_ type: ItemType, actor: Actor, in world: World) -> Bool {
         guard actor.isAlive, world.unlocks.allows(type),
-              let price = price(of: type) else { return false }
+              let price = price(of: type, for: actor, in: world) else { return false }
         guard actor.tokens >= price, actor.canAcquire(type) else { return false }
         // Only what is on the shelf this minute, or the gear ladder.
         if GameConfig.Shop.rotating, !type.isGear,
@@ -372,14 +404,13 @@ enum ShopSystem {
     private static func buy(_ type: ItemType, by id: ActorID, in world: World) {
         guard var actor = world.actors[id],
               canBuy(type, actor: actor, in: world),
-              let price = price(of: type) else { return }
+              let price = price(of: type, for: actor, in: world) else { return }
 
         actor.tokens -= price
         _ = actor.acquire(type)
-        // Wall blocks come as a bundle (Dec 2026) - see Shop.wallBundle.
-        if type == .wall {
-            for _ in 1..<GameConfig.Shop.wallBundle { _ = actor.acquire(type) }
-        }
+        // Walls and reinforcements come as a bundle (Dec 2026) - see
+        // Shop.bundle(of:).
+        for _ in 1..<max(1, GameConfig.Shop.bundle(of: type)) { _ = actor.acquire(type) }
         world.actors[id] = actor
         world.record(.purchase(type, by: id))
     }

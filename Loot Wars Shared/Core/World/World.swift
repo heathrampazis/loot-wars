@@ -1336,6 +1336,21 @@ final class World {
     /// So it is one price now, and lootValue's own comment finally holds: the bot
     /// deciding whether to cross the map and the bot deciding which wall to open
     /// cannot come to different conclusions about which base is the rich one.
+    /// How much of this team's wall is reinforced, nought to one (Dec 2026).
+    func reinforcedShare(of team: TeamID) -> Double {
+        guard let claim = claims[team], !reinforced.isEmpty else { return 0 }
+        var walls = 0, done = 0
+        for row in (claim.origin.row - 1)...(claim.origin.row + claim.size) {
+            for col in (claim.origin.col - 1)...(claim.origin.col + claim.size) {
+                let tile = GridPoint(col: col, row: row)
+                guard map.contains(tile), map[tile].blockOwner == team else { continue }
+                walls += 1
+                if reinforced.contains(tile) { done += 1 }
+            }
+        }
+        return walls == 0 ? 0 : Double(done) / Double(walls)
+    }
+
     func raidWorth(of team: TeamID) -> Double {
         var worth = Double(lootValue(of: team))
 

@@ -92,6 +92,7 @@ enum LootSystem {
                                             gearBoost: gearBoost,
                                             wallBoost: boosts.walls,
                                             reinforceBoost: boosts.reinforce,
+                                            bombBoost: byBot ? 1 : GameConfig.Loot.playerBombBoost,
                                             rungUpChance: rungUp,
                                             capRungUp: !byBot,
                                             using: &world.rng)
@@ -109,6 +110,7 @@ enum LootSystem {
                                             gearBoost: 0,
                                             wallBoost: boosts.walls,
                                             reinforceBoost: boosts.reinforce,
+                                            bombBoost: GameConfig.Loot.playerBombBoost,
                                             using: &world.rng)
                 }
                 world.spawnGroundItem(pickup, at: box.position)

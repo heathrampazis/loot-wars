@@ -103,7 +103,7 @@ enum LootTable {
             (.item(.popper),  40),
             // Up from 16 (Dec 2026): base defences earlier in a match.
             (.item(.spikes),  26),
-            (.item(.reinforce), 46),   // 20 -> 34 -> 46 (Dec 2026, "more accessible")
+            (.item(.reinforce), 58),   // 20 -> 34 -> 46 -> 58 (Dec 2026)
             (.item(.wall), 70),   // wall blocks (Dec 2026), most early on
             (.item(.sticky),  16),
 
@@ -123,7 +123,7 @@ enum LootTable {
             (.item(.foam),    8),
             (.item(.popper),  40),
             (.item(.spikes),  22),
-            (.item(.reinforce), 46),   // 20 -> 34 -> 46 (Dec 2026, "more accessible")
+            (.item(.reinforce), 58),   // 20 -> 34 -> 46 -> 58 (Dec 2026)
             (.item(.wall), 50),   // wall blocks (Dec 2026), most early on
             (.item(.sticky),  12),
 
@@ -148,7 +148,7 @@ enum LootTable {
             (.item(.foam),    7),
             (.item(.popper),  37),
             (.item(.spikes),  14),
-            (.item(.reinforce), 46),   // 20 -> 34 -> 46 (Dec 2026, "more accessible")
+            (.item(.reinforce), 58),   // 20 -> 34 -> 46 -> 58 (Dec 2026)
             (.item(.wall), 38),   // wall blocks (Dec 2026), most early on
             (.item(.sticky),  9),
 
@@ -178,7 +178,7 @@ enum LootTable {
             (.item(.foam),    6),
             (.item(.popper),  34),
             (.item(.spikes),  12),
-            (.item(.reinforce), 46),   // 20 -> 34 -> 46 (Dec 2026, "more accessible")
+            (.item(.reinforce), 58),   // 20 -> 34 -> 46 -> 58 (Dec 2026)
             (.item(.wall), 30),   // wall blocks (Dec 2026), most early on
             (.item(.sticky),  8),
 
@@ -279,13 +279,15 @@ enum LootTable {
                      gearBoost: Double = 1,
                      wallBoost: Double = 1,
                      reinforceBoost: Double = 1,
+                     bombBoost: Double = 1,
                      rungUpChance: Double = 0,
                      capRungUp: Bool = false,
                      using rng: inout SeededRandom) -> Pickup {
         let rolled = plain(bombShare: bombShare, at: progress, rare: rare,
                            unlocks: unlocks, perkBoost: perkBoost,
                            healBoost: healBoost, gearBoost: gearBoost,
-                           wallBoost: wallBoost, reinforceBoost: reinforceBoost, using: &rng)
+                           wallBoost: wallBoost, reinforceBoost: reinforceBoost,
+                           bombBoost: bombBoost, using: &rng)
         if rare { return upgraded(rolled, unlocks: unlocks) }
 
         // A chance of one rung better on gear from an ordinary crate - how bots
@@ -311,6 +313,7 @@ enum LootTable {
                               gearBoost: Double,
                               wallBoost: Double,
                               reinforceBoost: Double,
+                              bombBoost: Double,
                               using rng: inout SeededRandom) -> Pickup {
         let table = table(at: progress)
         let share = min(1, max(0, bombShare))
@@ -360,7 +363,7 @@ enum LootTable {
             let scale = rare ? 1 : GameConfig.Loot.ordinaryBombShare(at: progress)
             guard scale > 0 else { return nil }
 
-            let weight = Int((Double(row.weight) * share * scale).rounded())
+            let weight = Int((Double(row.weight) * share * scale * bombBoost).rounded())
             return weight > 0 ? (pickup: row.pickup, weight: weight) : nil
         }
 
