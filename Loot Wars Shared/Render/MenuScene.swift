@@ -332,7 +332,10 @@ final class MenuScene: SKScene {
             build()
         }
 
-        let frozen = sheet.isOpen
+        // Held still while you type a name too (Dec 2026: "clicking the name
+        // input field is laggy"): the keyboard sliding up over a full-screen
+        // blur redrawn every frame dropped frames.
+        let frozen = sheet.isOpen || nameInput.isFirstResponder
         if blur.shouldRasterize != frozen { blur.shouldRasterize = frozen }
         if !frozen {
             driftClock += dt
@@ -885,7 +888,9 @@ extension MenuScene: UITextFieldDelegate {
         nameInput.autocorrectionType = .no
         nameInput.spellCheckingType = .no
         nameInput.smartInsertDeleteType = .no
-        nameInput.textContentType = .nickname
+        // No content type: .nickname had iOS look up autofill suggestions
+        // for the bar over the keyboard each time it opened (Dec 2026).
+        nameInput.textContentType = nil
         nameInput.returnKeyType = .done
         nameInput.clearButtonMode = .whileEditing
         nameInput.textColor = RenderPalette.menuInk
