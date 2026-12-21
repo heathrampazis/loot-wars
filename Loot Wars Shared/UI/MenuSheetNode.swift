@@ -176,7 +176,10 @@ final class MenuSheetNode: SKNode {
 
     /// Swaps what an open sheet is showing - Settings to About and back - with a
     /// quick cross-fade rather than closing and reopening.
-    func show(title: String, content: MenuSheetContent, lettered: Bool = false) {
+    /// `back`, if given, shows the back button - from the moment the new page
+    /// is swapped in, not while the old one is fading out (Dec 2026).
+    func show(title: String, content: MenuSheetContent, lettered: Bool = false,
+              back: (() -> Void)? = nil) {
         onBack = nil
         self.lettered = lettered
         guard isOpen else { return }
@@ -190,6 +193,7 @@ final class MenuSheetNode: SKNode {
                 guard let self else { return }
                 self.setContents(title: title, message: nil, content: content)
                 self.layOut(for: self.screen)
+                self.onBack = back
             },
             .group([.fadeAlpha(to: 1, duration: fade), Motion.pop(to: 1, duration: 0.26, overshoot: 1.8)])
         ]))

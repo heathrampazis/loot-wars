@@ -207,8 +207,8 @@ final class MenuScene: SKScene {
             guard let self else { return }
             self.featureDetail.feature = feature
             self.featureDetail.level = level
-            self.sheet.show(title: "ROADMAP", content: self.featureDetail, lettered: true)
-            self.sheet.onBack = self.featureDetail.onBack
+            self.sheet.show(title: "ROADMAP", content: self.featureDetail, lettered: true,
+                            back: self.featureDetail.onBack)
         }
         featureDetail.onBack = { [weak self] in
             guard let self else { return }
@@ -492,16 +492,36 @@ final class MenuScene: SKScene {
         shape.color = .black
         shape.colorBlendFactor = 1
         shadow.addChild(shape)
-        badge.addChild(shadow)
 
+        // A gentle idle float once it has landed (Dec 2026: "make the game
+        // title move around a tad more"): a bob, a sway and a breath on three
+        // clocks that never line up, so it never looks like a loop.
+        let float = SKNode()
+        badge.addChild(float)
+        float.addChild(shadow)
         let sprite = SKSpriteNode(texture: logo.texture, size: logo.size)
-        badge.addChild(sprite)
+        float.addChild(sprite)
+        func swing(_ out: SKAction, _ back: SKAction) -> SKAction {
+            out.timingMode = .easeInEaseOut
+            back.timingMode = .easeInEaseOut
+            return .repeatForever(.sequence([out, back]))
+        }
+        let lift = fontSize * 0.04
+        float.position = CGPoint(x: 0, y: -lift / 2)
+        float.zRotation = -0.022
+        float.run(.sequence([
+            .wait(forDuration: 0.85),
+            .group([
+                swing(.moveBy(x: 0, y: lift, duration: 1.3), .moveBy(x: 0, y: -lift, duration: 1.3)),
+                swing(.rotate(toAngle: 0.022, duration: 1.85), .rotate(toAngle: -0.022, duration: 1.85)),
+                swing(.scale(to: 1.025, duration: 1.55), .scale(to: 1, duration: 1.55))
+            ])
+        ]))
 
         // The entrance (Nov 2026 polish pass): the logo drops in from above
-        // and lands with a little squash, first of everything on the screen.
-        // Then it stays STILL - the endless float and sway it used to have
-        // were the kind of idle motion that makes a menu feel generated - with
-        // a gleam crossing it every few seconds instead.
+        // and lands with a little squash, first of everything on the screen,
+        // then floats gently (see above), with a gleam crossing it every few
+        // seconds.
         wordmark.alpha = 0
         wordmark.position = CGPoint(x: centre.x, y: centre.y + fontSize * 0.9)
         badge.setScale(0.75)
