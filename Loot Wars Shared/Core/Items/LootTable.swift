@@ -279,6 +279,8 @@ enum LootTable {
                      gearBoost: Double = 1,
                      wallBoost: Double = 1,
                      reinforceBoost: Double = 1,
+                     buildShares: BuildShares? = nil,
+                     defence: DefenceNeeds = DefenceNeeds(),
                      bombBoost: Double = 1,
                      rungUpChance: Double = 0,
                      capRungUp: Bool = false,
@@ -287,6 +289,7 @@ enum LootTable {
                            unlocks: unlocks, perkBoost: perkBoost,
                            healBoost: healBoost, gearBoost: gearBoost,
                            wallBoost: wallBoost, reinforceBoost: reinforceBoost,
+                           buildShares: buildShares, defence: defence,
                            bombBoost: bombBoost, using: &rng)
         if rare { return upgraded(rolled, unlocks: unlocks) }
 
@@ -313,6 +316,8 @@ enum LootTable {
                               gearBoost: Double,
                               wallBoost: Double,
                               reinforceBoost: Double,
+                              buildShares: BuildShares?,
+                              defence: DefenceNeeds,
                               bombBoost: Double,
                               using rng: inout SeededRandom) -> Pickup {
         let table = table(at: progress)
@@ -324,7 +329,18 @@ enum LootTable {
             // can chip a wall, so the opening stays a time to build.
             if row.pickup == .item(.popper) {
                 let grace = GameConfig.Match.bombGrace / GameConfig.Match.duration
-                return progress >= grace ? row : nil
+                return progress >= grace
+                    ? (pickup: row.pickup, weight: Int((Double(row.weight) * GameConfig.Loot.attackWeight).rounded()))
+                    : nil
+            }
+            // Attacking over defending (Dec 2026: "More attacking items make
+            // the game more fun over defensive") - see Loot.attackWeight and
+            // Loot.trapWeight.
+            if row.pickup == .item(.stink) || row.pickup == .item(.foam) {
+                return (pickup: row.pickup, weight: Int((Double(row.weight) * GameConfig.Loot.attackWeight).rounded()))
+            }
+            if row.pickup == .item(.spikes) || row.pickup == .item(.sticky) {
+                return (pickup: row.pickup, weight: Int((Double(row.weight) * GameConfig.Loot.trapWeight * defence.trap).rounded()))
             }
             if row.pickup == .item(.foam), GameConfig.Loot.testingFoam {
                 return (pickup: row.pickup, weight: row.weight * GameConfig.Loot.foamTestBoost)
@@ -332,15 +348,17 @@ enum LootTable {
             // More heals, on the settings that want them (Oct 2026).
             if case .item(let type) = row.pickup, type.isHealing {
                 return (pickup: row.pickup,
-                        weight: Int((Double(row.weight) * healBoost).rounded()))
+                        weight: Int((Double(row.weight) * healBoost * GameConfig.Loot.healWeight).rounded()))
             }
             // Walls and reinforcements by how the opener's base stands
             // (Dec 2026) - see LootSystem.buildBoosts.
             if row.pickup == .item(.wall) {
-                return (pickup: row.pickup, weight: max(0, Int((Double(row.weight) * wallBoost).rounded())))
+                return (pickup: row.pickup,
+                        weight: max(0, Int((Double(row.weight) * wallBoost * GameConfig.Loot.wallWeight).rounded())))
             }
             if row.pickup == .item(.reinforce) {
-                return (pickup: row.pickup, weight: max(0, Int((Double(row.weight) * reinforceBoost).rounded())))
+                return (pickup: row.pickup,
+                        weight: max(0, Int((Double(row.weight) * reinforceBoost * GameConfig.Loot.wallWeight).rounded())))
             }
             // Helmets and blasters more or less often, by who is opening it
             // (Nov 2026) - see Loot.playerGearShare and AI.crateGearBoost.
@@ -390,7 +408,7 @@ enum LootTable {
         rows += Perk.obtainable.map { perk in
             let weight = perk.lootWeight(at: progress)
             let pooled = perk == .overdrive || perk == .ultimate ? weight : weight * 4 / singles
-            var boosted = Int((Double(pooled) * perkBoost).rounded())
+            var boosted = Int((Double(pooled) * perkBoost * GameConfig.Loot.perkWeight).rounded())
             // TESTING ONLY - see Loot.testingInvisibility.
             if perk == .invisibility, GameConfig.Loot.testingInvisibility {
                 boosted *= GameConfig.Loot.invisibilityTestBoost
@@ -420,13 +438,13 @@ enum LootTable {
         // one or two machines and a few holding four - which is the spread the raid
         // pricing was rebuilt to read, and it cannot come from a rare drop.
         rows.append((pickup: .item(.arcade(.mini)),
-                     weight: GameConfig.Loot.miniArcadeWeight))
+                     weight: Int((Double(GameConfig.Loot.miniArcadeWeight) * defence.kiosk).rounded())))
 
         // A turret, from the same crates for the same reason: something you find
         // rather than go looking for. The bots are handed one on seal most of the
         // time; this is how everybody else gets theirs.
         rows.append((pickup: .item(.turret),
-                     weight: GameConfig.Loot.turretWeight(at: progress)))
+                     weight: Int((Double(GameConfig.Loot.turretWeight(at: progress)) * defence.turret).rounded())))
 
         // A rare crate cannot hand you a bandage.
         //
@@ -508,6 +526,23 @@ enum LootTable {
             rows[index].weight = max(1, Int(weight.rounded()))
         }
 
+        // Walls and reinforcements as a share of the whole crate, by what
+        // the opener's base needs (Dec 2026: "priority based and dynamic") -
+        // see LootSystem.buildShares. A share rather than a multiplier, so
+        // everything else keeps its place among the rest.
+        if let shares = buildShares, !rare {
+            let wanted: [(pickup: Pickup, share: Double)] = [
+                (ItemType.wall, shares.walls), (ItemType.reinforce, shares.reinforce)
+            ].filter { unlocks.allows($0.0) }.map { (pickup: Pickup.item($0.0), share: $0.1) }
+            rows.removeAll { row in row.pickup == .item(.wall) || row.pickup == .item(.reinforce) }
+            let others = Double(rows.reduce(0) { $0 + $1.weight })
+            let taken = min(0.9, wanted.reduce(0) { $0 + $1.share })
+            for want in wanted where want.share > 0 {
+                let weight = others * want.share / (1 - taken)
+                rows.append((pickup: want.pickup, weight: max(1, Int(weight.rounded()))))
+            }
+        }
+
         let total = rows.reduce(0) { $0 + $1.weight }
         guard total > 0 else { return .item(.bandage) }
         var pick = Int.random(in: 0..<total, using: &rng)
@@ -519,4 +554,28 @@ enum LootTable {
 
         return .item(.bandage)
     }
+}
+
+/// How far a crate leans towards each kind of thing for the person opening
+/// it (Dec 2026) - see LootSystem.needs.
+struct LootNeeds {
+    var heal = 1.0
+    var bomb = 1.0
+    var gear = 1.0
+    var perk = 1.0
+}
+
+/// Walls and reinforcements as shares of a crate (Dec 2026) - see
+/// LootSystem.buildShares.
+struct BuildShares {
+    var walls: Double
+    var reinforce: Double
+}
+
+/// How far a crate leans towards each base defence, by how many the opener's
+/// base still has room for (Dec 2026) - see LootSystem.defenceNeeds.
+struct DefenceNeeds {
+    var trap = 1.0
+    var turret = 1.0
+    var kiosk = 1.0
 }

@@ -10,7 +10,7 @@
 enum LegalDocument {
     case privacy, terms
 
-    static let updated = "Last updated 3 October 2026"
+    static let updated = "Last updated 21 December 2026"
 
     var title: String {
         switch self {
@@ -33,7 +33,7 @@ enum LegalDocument {
                 ("Information we collect",
                  "None. Skirmish has no accounts, sign-in, ads, analytics or tracking, and it doesn't connect to the internet while you play. We don't collect, store or share your name, email address, location, contacts, device identifiers or any other personal information."),
                 ("Information stored on your device",
-                 "The game saves your settings (such as sound and control layout), your level and XP, and your best score on your device, so they're there the next time you play. This information stays on your device and is never sent to us. Deleting the game deletes it."),
+                 "The game saves your settings (sound, vibration, controls, tips and difficulty), your nickname, your level and XP, your wins and matches played, and how far you've got through the tutorial on your device, so they're there the next time you play. This information stays on your device and is never sent to us. Deleting the game deletes it."),
                 ("Crash reports from Apple",
                  "If you've chosen to share analytics with app developers in your iPhone's settings, Apple may send us anonymous crash and performance reports. These don't identify you. You can turn this off at any time in Settings > Privacy & Security > Analytics & Improvements."),
                 ("Children",

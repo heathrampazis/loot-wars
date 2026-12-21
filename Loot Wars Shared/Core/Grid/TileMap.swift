@@ -45,7 +45,7 @@ struct TileMap {
         switch self[point] {
         case .floor:
             return false
-        case .stone:
+        case .stone, .water:
             return true
         case .block(let owner):
             return owner != team
@@ -55,5 +55,12 @@ struct TileMap {
     /// Is there anything here at all? Used when deciding if a tile is free to build on.
     func isOccupied(_ point: GridPoint) -> Bool {
         self[point] != .floor
+    }
+
+    /// Whether a shot, a throw or a line of sight stops here. Everything
+    /// that is not floor - except water, which they carry over (Dec 2026).
+    func stopsShots(_ point: GridPoint) -> Bool {
+        let tile = self[point]
+        return tile != .floor && tile != .water
     }
 }

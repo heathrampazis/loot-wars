@@ -76,7 +76,11 @@ enum LootSystem {
                     : max(1, GameConfig.Loot.lateGearShare * late)
                 let gearBoost = byBot ? (balanced ? GameConfig.AI.crateGearBoost : 1) : playerShare
                 let behind = !byBot && late > 0 && world.kitBehindBots(id)
-                let boosts = LootSystem.buildBoosts(for: id, in: world)
+                let shares = LootSystem.buildShares(for: id, in: world)
+                let defence = world.actors[id].map { LootSystem.defenceNeeds(of: $0, in: world) } ?? DefenceNeeds()
+                // What you need right now leans the roll (Dec 2026) - see
+                // LootSystem.needs. Bots roll as they always have.
+                let need = byBot ? LootNeeds() : world.actors[id].map { LootSystem.needs(of: $0, in: world) } ?? LootNeeds()
                 let rungUp = byBot
                     ? (balanced ? GameConfig.AI.crateRungUpChance : 0)
                     : late * GameConfig.Loot.lateRungUpChance
@@ -85,14 +89,14 @@ enum LootSystem {
                                             at: world.matchProgress,
                                             rare: rare,
                                             unlocks: world.unlocks,
-                                            perkBoost: byBot ? world.difficulty.botPerkBoost : 1,
+                                            perkBoost: byBot ? world.difficulty.botPerkBoost : need.perk,
                                             // More heals for people on the
                                             // easier settings; bots unchanged.
-                                            healBoost: byBot ? 1 : world.difficulty.crateHealBoost,
-                                            gearBoost: gearBoost,
-                                            wallBoost: boosts.walls,
-                                            reinforceBoost: boosts.reinforce,
-                                            bombBoost: byBot ? 1 : GameConfig.Loot.playerBombBoost,
+                                            healBoost: byBot ? 1 : world.difficulty.crateHealBoost * need.heal,
+                                            gearBoost: gearBoost * need.gear,
+                                            buildShares: shares,
+                                            defence: defence,
+                                            bombBoost: byBot ? 1 : GameConfig.Loot.playerBombBoost * need.bomb,
                                             rungUpChance: rungUp,
                                             capRungUp: !byBot,
                                             using: &world.rng)
@@ -100,17 +104,30 @@ enum LootSystem {
                 // up trash and selling"): a helmet or blaster that is no better
                 // than what you wear or carry is rolled again with gear all but
                 // taken out, so a crate gives you something you can use.
+                // Better still (Dec 2026: "helmets and blasters should be in
+                // lootboxes still, but should contain less junk ... the player
+                // isnt able to upgrade at the same rate as enemies"): gear you
+                // already beat becomes the next rung up of the same thing, so
+                // a helmet out of a crate is always one you can wear. Only
+                // when you are already at the top is it rolled again.
+                if Bodies.solid, !byBot, let opener = world.actors[id],
+                   case .item(let type) = pickup, type.isGear,
+                   !LootSystem.isUpgrade(pickup, for: opener),
+                   let better = LootSystem.nextRung(of: type, for: opener, unlocks: world.unlocks) {
+                    pickup = .item(better)
+                }
                 if Bodies.solid, !byBot, let opener = world.actors[id],
                    !LootSystem.isUpgrade(pickup, for: opener) {
                     pickup = LootTable.roll(bombShare: world.bombShare,
                                             at: world.matchProgress,
                                             rare: rare,
                                             unlocks: world.unlocks,
-                                            healBoost: world.difficulty.crateHealBoost,
+                                            perkBoost: need.perk,
+                                            healBoost: world.difficulty.crateHealBoost * need.heal,
                                             gearBoost: 0,
-                                            wallBoost: boosts.walls,
-                                            reinforceBoost: boosts.reinforce,
-                                            bombBoost: GameConfig.Loot.playerBombBoost,
+                                            buildShares: shares,
+                                            defence: defence,
+                                            bombBoost: GameConfig.Loot.playerBombBoost * need.bomb,
                                             using: &world.rng)
                 }
                 world.spawnGroundItem(pickup, at: box.position)
@@ -162,39 +179,154 @@ enum LootSystem {
         }
     }
 
+    /// The rung just above what this actor wears, of the same kind of gear,
+    /// if there is one this match allows.
+    static func nextRung(of type: ItemType, for actor: Actor, unlocks: Unlocks) -> ItemType? {
+        switch type {
+        case .helmet:
+            return HelmetTier.allCases.first { $0 > actor.helmet && unlocks.allows(.helmet($0)) }.map { .helmet($0) }
+        case .blaster:
+            return BlasterTier.allCases.first { $0 > actor.blaster && unlocks.allows(.blaster($0)) }.map { .blaster($0) }
+        default:
+            return nil
+        }
+    }
+
+    // MARK: - Crates that read you (Dec 2026)
+
+    /// What a crate you open leans towards, by what you need at this moment
+    /// (Dec 2026: "it should feel a bit dynamic. work out what the player
+    /// needs at each moment of the game and cater to that a bit"). Each is a
+    /// multiplier on that kind of row, never so strong the rest stop
+    /// turning up:
+    ///   heal - hurt, or under half a bar of healing on you: more; two
+    ///          bars or more: fewer. A bit more again with your base open.
+    ///   bomb - none on you once bombs are about: more; three or more:
+    ///          fewer. A bit more again in the endgame.
+    ///   gear - behind the bots' average helmet and blaster: more; well
+    ///          ahead: fewer.
+    ///   perk - no power-up running or held: more; holding one: fewer.
+    /// Walls and reinforcements already read your base - see buildBoosts.
+    static func needs(of actor: Actor, in world: World) -> LootNeeds {
+        var need = LootNeeds()
+        let more = GameConfig.Loot.needMore, less = GameConfig.Loot.needLess
+
+        let health = Double(actor.health) / Double(max(1, actor.maxHealth))
+        let healing = actor.inventory.slots.compactMap { $0 }
+            .reduce(0.0) { $0 + $1.type.healFraction * Double($1.count) }
+        if health < 0.5 || healing < 0.5 {
+            need.heal = more
+        } else if healing >= 2 {
+            need.heal = less
+        }
+        if world.baseIsBreached(actor.team) { need.heal *= 1.2 }
+
+        if world.bombsAllowed {
+            let bombs = actor.inventory.count(of: .bomb)
+            if bombs == 0 {
+                need.bomb = more
+            } else if bombs >= 3 {
+                need.bomb = less
+            }
+            if world.inEndgame || world.finalBattle { need.bomb *= 1.3 }
+        }
+
+        let bots = world.actors.values.filter { $0.ai != nil && $0.isAlive }
+        if !bots.isEmpty {
+            let theirs = bots.reduce(0.0) { $0 + Double($1.helmet.rawValue + $1.blaster.rawValue) / 2 }
+                / Double(bots.count)
+            let yours = Double(actor.helmet.rawValue + actor.blaster.rawValue) / 2
+            if yours < theirs - 0.4 {
+                need.gear = more
+            } else if yours > theirs + 0.6 {
+                need.gear = less
+            }
+        }
+
+        let holdsPerk = actor.inventory.slots.contains { $0?.type.perk != nil }
+        if holdsPerk {
+            need.perk = less
+        } else if actor.perk == nil {
+            need.perk = 1.35
+        }
+        return need
+    }
+
+    /// Base defences by how many the base still has room for (Dec 2026:
+    /// "there needs to be more defences if the game knows the base doesnt
+    /// have any. no need to over spawn them though once max defenses are
+    /// placed"). Placed and carried both count. Before the first seal there
+    /// is nowhere to put one, so the crate rolls as usual.
+    ///   none yet: Loot.defenceNone; some room left: defenceSome;
+    ///   full: defenceFull.
+    static func defenceNeeds(of actor: Actor, in world: World) -> DefenceNeeds {
+        let team = actor.team
+        guard world.wallsCostItems, world.baseBuilt(team) else { return DefenceNeeds() }
+        let bag = actor.inventory
+        func lean(room: Int, of most: Int) -> Double {
+            if room <= 0 { return GameConfig.Loot.defenceFull }
+            if room >= most { return GameConfig.Loot.defenceNone }
+            return GameConfig.Loot.defenceSome
+        }
+        let traps = GameConfig.Spikes.maxPerBase
+        let turrets = GameConfig.Base.maxTurrets
+        let kiosks = Bodies.solid ? 1 : GameConfig.Base.maxArcades
+        return DefenceNeeds(
+            trap: lean(room: traps - world.spikeCount(ownedBy: team)
+                            - bag.count(of: .spikes) - bag.count(of: .sticky), of: traps),
+            turret: lean(room: turrets - world.turretCount(ownedBy: team) - bag.count(of: .turret), of: turrets),
+            kiosk: lean(room: kiosks - world.arcadeCount(ownedBy: team) - bag.count(of: .arcade(.mini)), of: kiosks))
+    }
+
     // MARK: - Crates that read your base (Dec 2026)
 
-    /// How much likelier walls and reinforcements are in a crate this actor
-    /// opens, by how their base stands (Dec 2026: "walls should be more common
-    /// while the base isnt upgraded so lootboxes should be somewhat dynamic").
-    /// No base yet: walls a lot, reinforcements less. Built with holes: walls
-    /// still up. Built and whole: walls rare, reinforcements up while there is
-    /// wall left to do, rare once it is all done.
-    static func buildBoosts(for id: ActorID, in world: World) -> (walls: Double, reinforce: Double) {
-        guard world.wallsCostItems, let actor = world.actors[id] else { return (1, 1) }
+    /// Walls and reinforcements as shares of a crate this actor opens, by
+    /// what their base needs right now (Dec 2026: "spawn the walls decently
+    /// commonly until they arent as necessary (ie once the base is built and
+    /// only really spawn upgraded walls until the base is upgraded etc). once
+    /// raided, bring in the walls again ... priority based and dynamic").
+    /// In order:
+    ///   1. Blocks missing (no base yet, or holes after a raid) - Walls, more
+    ///      the more is missing, less what you already carry.
+    ///   2. Whole, plain blocks left - reinforcements the same way.
+    ///   3. Nothing to do, or carrying enough - a trickle of each.
+    /// Nil where Walls aren't items (the old free-build modes).
+    static func buildShares(for id: ActorID, in world: World) -> BuildShares? {
+        guard world.wallsCostItems, let actor = world.actors[id] else { return nil }
+        let tuning = GameConfig.Loot.self
         let team = actor.team
-        let holes = world.nextBuildTile(for: team) != nil
-        let walls: Double
-        let reinforce: Double
-        if !world.baseBuilt(team) {
-            walls = GameConfig.Loot.wallsNoBase
-            reinforce = GameConfig.Loot.reinforceNoBase
-        } else if holes {
-            walls = GameConfig.Loot.wallsHoles
-            reinforce = 1
-        } else {
-            walls = GameConfig.Loot.wallsDone
-            reinforce = ReinforceSystem.hasWork(for: team, in: world)
-                ? GameConfig.Loot.reinforceWork : GameConfig.Loot.reinforceDone
+        let carriedWalls = actor.inventory.count(of: .wall) * GameConfig.Build.blocksPerItem + actor.wallCredit
+        let carriedReinforce = actor.inventory.count(of: .reinforce) * GameConfig.Reinforce.blocksPerUse
+
+        let missing = blocksMissing(for: actor, in: world)
+        if missing > 0 {
+            let short = missing - carriedWalls - carriedReinforce
+            let walls = short > 0
+                ? min(tuning.wallsShareMax, tuning.wallsShareMin + tuning.wallsSharePerBlock * Double(short))
+                : tuning.wallsTrickle
+            return BuildShares(walls: walls,
+                               reinforce: world.baseBuilt(team) ? tuning.reinforceWhileBuilding : tuning.reinforceTrickle)
         }
-        // Later on, reinforcements take over from plain Walls - once there is a
-        // base to put them on.
-        let late = world.baseBuilt(team) ? world.reinforceLate : 0
-        let lateWalls = walls * (1 - (1 - GameConfig.Loot.wallsLateShare) * late)
-        let lateReinforce = reinforce * (1 + GameConfig.Loot.reinforceLateBoost * late)
-        // A bag already holding plenty wants fewer.
-        let held = actor.inventory.count(of: .wall)
-        return (held >= 6 ? lateWalls * 0.5 : lateWalls, lateReinforce)
+        let plain = ReinforceSystem.workLeft(for: team, in: world) - carriedReinforce
+        if plain > 0 {
+            return BuildShares(walls: tuning.wallsTrickle,
+                               reinforce: min(tuning.reinforceShareMax,
+                                              tuning.reinforceShareMin + tuning.reinforceSharePerBlock * Double(plain)))
+        }
+        return BuildShares(walls: tuning.wallsTrickle, reinforce: tuning.reinforceTrickle)
+    }
+
+    /// Wall blocks this actor's base is still missing: the plan the build
+    /// assistant shows for you, the generated layout for a bot.
+    private static func blocksMissing(for actor: Actor, in world: World) -> Int {
+        if actor.ai == nil {
+            let walls = world.enclosure(of: actor.team).ownWalls
+            guard let plan = world.basePlan(for: actor.team, walls: walls, towardsMiddle: true) else {
+                return world.baseBuilt(actor.team) ? 0 : 20
+            }
+            return plan.gaps.filter { world.map[$0].blockOwner == nil }.count
+        }
+        return world.upcomingBuildTiles(for: actor.team, count: .max).count
     }
 
     // MARK: - Putting something down

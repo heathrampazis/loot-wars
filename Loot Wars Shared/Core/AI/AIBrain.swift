@@ -108,7 +108,10 @@ enum AIBrain {
 
         // Steering runs every tick. Only committing to a direction twice a second
         // would let a bot sail straight past what it was walking to.
+        state.steerTarget = nil
         steerTowardsGoal(&state, actor: actor, in: world)
+        // Over the river by a bridge, not into the water (Dec 2026).
+        crossRiver(&state, actor: actor, in: world)
 
         // Before the obstacle pass, so a weave never steers into a wall.
         dodgeWhileRaiding(&state, actor: actor, in: world)
@@ -741,7 +744,7 @@ enum AIBrain {
                 // hovering the base and not raiding, they can raid me and they
                 // should!"
                 if holedUp(enemy, in: world), world.raidable(enemy.team),
-                   roomToRaid(enemy.team, cap: GameConfig.AI.raidersPerBase,
+                   roomToRaid(enemy.team, cap: GameConfig.AI.raiders(on: enemy.team, in: world),
                               except: actor.id, in: world),
                    let wall = breachTile(into: enemy.team, for: actor, in: world),
                    canBreach(wall, actor: actor, in: world) {
@@ -1366,6 +1369,19 @@ enum AIBrain {
         // and nobody goes looking for one hurt or without heals.
         guard !world.isOpening, fitToPickFight(actor) else { return nil }
 
+        // You, when you are near enough and not already being chased by a
+        // couple of others (Dec 2026) - see AI.playerHuntRange.
+        if let me = world.localPlayer, me.isAlive, !me.isHidden, me.team != actor.team,
+           !world.sparesLocal,
+           (me.position - actor.position).length <= GameConfig.AI.playerHuntRange {
+            let chasing = world.actors.values.filter { other in
+                guard other.id != actor.id, let goal = other.ai?.goal else { return false }
+                if case .hunt(let id) = goal { return id == me.id }
+                return false
+            }.count
+            if chasing < GameConfig.AI.playerHuntersCap { return me }
+        }
+
         guard world.difficulty.pressesTheLeader else {
             return bountyWorthHunting(for: actor, in: world)
                 ?? nearbyWorthHunting(for: actor, in: world)
@@ -1988,10 +2004,10 @@ enum AIBrain {
             // An open base that already has its share of raiders is left to
             // them (Nov 2026) - see AI.maxRaidersPerBase.
             if world.baseIsBreached(team),
-               !roomToRaid(team, cap: GameConfig.AI.raidersPerBase, except: actor.id, in: world) {
+               !roomToRaid(team, cap: GameConfig.AI.raiders(on: team, in: world), except: actor.id, in: world) {
                 goal = nil
             } else if team == world.localPlayer?.team,
-                      !roomToRaid(team, cap: GameConfig.AI.raidersPerBase, except: actor.id, in: world) {
+                      !roomToRaid(team, cap: GameConfig.AI.raiders(on: team, in: world), except: actor.id, in: world) {
                 // The player's base already has its raiders (Dec 2026).
                 goal = nil
             } else if world.baseIsBreached(team) {
@@ -2915,6 +2931,42 @@ enum AIBrain {
 
         let towards = target - actor.position
         if towards.length > 0.01 {
+            state.desiredHeading = towards.normalized()
+        }
+        state.steerTarget = target
+    }
+
+    /// The river is crossed by a bridge (Dec 2026). When the way to where the
+    /// bot is walking runs into the water, it heads for the end of the bridge
+    /// that makes the shortest trip, crosses it, and carries on.
+    private static func crossRiver(_ state: inout AIState, actor: Actor, in world: World) {
+        guard let river = world.river, let target = state.steerTarget else { return }
+        // On a deck: straight over to the end nearer the target.
+        if let bridge = river.bridge(at: actor.position) {
+            let (a, b) = bridge.ends
+            let far = (a - target).length < (b - target).length ? a : b
+            if (far - actor.position).length > 0.3 {
+                state.desiredHeading = (far - actor.position).normalized()
+            }
+            return
+        }
+        guard river.crosses(from: actor.position, to: target) else { return }
+        var best: (cost: Double, entry: Vec2)?
+        for bridge in river.bridges {
+            let (a, b) = bridge.ends
+            // In at the end on this side, out at the other.
+            let near = river.crosses(from: actor.position, to: a) ? b : a
+            let away = near == a ? b : a
+            let cost = (near - actor.position).length + bridge.length + (target - away).length
+            if best == nil || cost < best!.cost { best = (cost, near) }
+        }
+        guard let entry = best?.entry else { return }
+        let towards = entry - actor.position
+        // At the end already: onto the deck.
+        if towards.length < 0.5, let bridge = river.bridges.min(by: {
+            ($0.centre - actor.position).length < ($1.centre - actor.position).length }) {
+            state.desiredHeading = (bridge.centre - actor.position).normalized()
+        } else if towards.length > 0.01 {
             state.desiredHeading = towards.normalized()
         }
     }
@@ -4452,7 +4504,7 @@ enum AIBrain {
     }
 
     private static func blocksShot(_ point: Vec2, in world: World) -> Bool {
-        if world.map.isOccupied(GridPoint(containing: point)) { return true }
+        if world.map.stopsShots(GridPoint(containing: point)) { return true }
         if world.isInTree(point) { return true }
         if world.structureBlocks(point) { return true }
         return false

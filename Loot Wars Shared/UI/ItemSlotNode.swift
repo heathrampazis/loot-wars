@@ -582,7 +582,9 @@ final class ItemSlotNode: SKNode {
         return .repeatForever(glance)
     }
 
-    func show(_ stack: ItemStack?) {
+    /// `rarity` colours the card in place of the item's own - the roadmap's
+    /// picks (Dec 2026, see RoadmapSheetContent.cardRarity).
+    func show(_ stack: ItemStack?, rarity shown: Rarity? = nil) {
         guard let stack else {
             ItemSlotNode.spinDisco(icon, showing: nil)
             if lookingTier != nil {
@@ -612,22 +614,22 @@ final class ItemSlotNode: SKNode {
         cardShade.isHidden = !card
         if card {
             // The shop's card: the rarity's colour, a darker rim, no glow.
-            let colour = RenderPalette.colour(of: stack.type.rarity)
+            let colour = RenderPalette.colour(of: shown ?? stack.type.rarity)
             rarityPlate.fillColor = colour
             rarityPlate.strokeColor = ItemSlotNode.mix(colour, with: .black, by: 0.45)
             rarityPlate.lineWidth = 2.5
             glow.isHidden = true
             glow.removeAction(forKey: "rare")
         } else {
-            let plate = RenderPalette.interfaceColour(of: stack.type.rarity)
+            let plate = RenderPalette.interfaceColour(of: shown ?? stack.type.rarity)
             rarityPlate.fillColor = plate.withAlphaComponent(0.5)
             rarityPlate.strokeColor = plate
             rarityPlate.lineWidth = 3
 
             glow.isHidden = false
-            glow.color = RenderPalette.colour(of: stack.type.rarity)
-            glow.alpha = 0.95 * RenderPalette.glowStrength(of: stack.type.rarity)
-            breathe(for: stack.type.rarity)
+            glow.color = RenderPalette.colour(of: shown ?? stack.type.rarity)
+            glow.alpha = 0.95 * RenderPalette.glowStrength(of: shown ?? stack.type.rarity)
+            breathe(for: shown ?? stack.type.rarity)
         }
 
         let texture = ItemArt.texture(for: stack.type)

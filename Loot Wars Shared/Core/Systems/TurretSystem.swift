@@ -299,7 +299,7 @@ enum TurretSystem {
         while travelled < distance {
             let point = turret.centre + direction * travelled
 
-            if world.map.isOccupied(GridPoint(containing: point)) { return false }
+            if world.map.stopsShots(GridPoint(containing: point)) { return false }
             if world.isInTree(point) { return false }
             if world.structureBlocks(point) { return false }
 

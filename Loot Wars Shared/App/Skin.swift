@@ -116,9 +116,9 @@ enum Skin: String, CaseIterable {
     /// The skins there are to unlock and wear - none while they are off.
     static var offered: [Skin] { enabled ? allCases : [] }
 
-    /// Unlocked at a level - or everything, in dev mode.
+    /// Unlocked at a level.
     func isUnlocked(atLevel level: Int) -> Bool {
-        Prefs.devMode || self.level <= level
+        self.level <= level
     }
 
     var isUnlocked: Bool { isUnlocked(atLevel: Progress.level) }

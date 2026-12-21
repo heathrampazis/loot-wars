@@ -73,14 +73,14 @@ final class RoadmapSheetContent: MenuSheetContent {
     /// What the page was last drawn for. Drawn the same again - the usual case,
     /// flicking between ROADMAP and RANK - it is kept rather than rebuilt (Dec
     /// 2026): seventeen cards and their picture are the stutter otherwise.
-    private var laidOutFor: (width: CGFloat, xp: Int, dev: Bool)?
+    private var laidOutFor: (width: CGFloat, xp: Int)?
 
     func layOut(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
         if let last = laidOutFor, last.width == width, last.xp == Prefs.totalXP,
-           last.dev == Prefs.devMode, returnTo == nil, !node.children.isEmpty {
+           returnTo == nil, !node.children.isEmpty {
             return RoadmapSheetContent.pageHeight
         }
-        laidOutFor = (width, Prefs.totalXP, Prefs.devMode)
+        laidOutFor = (width, Prefs.totalXP)
 
         self.width = width
         node.removeAllChildren()
@@ -137,15 +137,6 @@ final class RoadmapSheetContent: MenuSheetContent {
         node.addChild(fill)
         node.addChild(BarArt.border(CGRect(x: barLeft, y: below - 20, width: barWidth, height: 12),
                                     corner: 6))
-
-        if Prefs.devMode {
-            let dev = SKLabelNode()
-            dev.attributedText = MenuButtonNode.text("Dev mode: everything unlocked", size: 11,
-                                            weight: .bold, colour: RenderPalette.menuSettings.edge)
-            dev.verticalAlignmentMode = .center
-            dev.position = CGPoint(x: 0, y: below - 38)
-            node.addChild(dev)
-        }
 
         // MARK: The cards
 

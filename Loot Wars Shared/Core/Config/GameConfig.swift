@@ -281,6 +281,8 @@ enum GameConfig {
         struct Item {
             let type: ItemType
             let price: Int
+            /// The price before a sale, when it is on one (Dec 2026).
+            var was: Int? = nil
         }
 
         /// What a tab is stocked with.
@@ -404,6 +406,14 @@ enum GameConfig {
         /// change up play styles").
         static let shelfSize = 5
         static let essentialsShown = 2
+        /// Sales (Dec 2026: "items in shops should sometimes go on discount,
+        /// not all the time but it will promote buying different items"):
+        /// when a shelf is drawn, this chance that one thing on it is on
+        /// sale - a special by preference, never the bomb - and then this
+        /// chance of a second. The cut is one of saleCuts.
+        static let saleChance = 0.45
+        static let secondSaleChance = 0.2
+        static let saleCuts: [Double] = [0.3, 0.4, 0.5]
         struct PoolItem {
             let item: Item
             let weight: Int
@@ -414,18 +424,20 @@ enum GameConfig {
             PoolItem(item: Item(type: .bandage, price: 9), weight: 30, essential: true),
             PoolItem(item: Item(type: .medkit, price: 16), weight: 22, essential: true),
             PoolItem(item: Item(type: .bomb, price: 26), weight: 20, essential: true),
-            PoolItem(item: Item(type: .wall, price: 5), weight: 24, essential: true),
+            PoolItem(item: Item(type: .wall, price: 3), weight: 24, essential: true),
             // Specials: the other three places, to change how a minute plays.
             // Specials cheaper all round (Dec 2026: "i find i am never buying
             // disco balls, spikes, foam/stink bombs, poppers").
             PoolItem(item: Item(type: .popper, price: 5), weight: 9, essential: false),
             // 12 / 16 -> 8 / 24 (Dec 2026: "a bit more common and be cheaper").
-            PoolItem(item: Item(type: .reinforce, price: 8), weight: 24, essential: false),
+            // Defences cheap (Dec 2026: fewer in chests and crates, so the
+            // shop is where you can always get them).
+            PoolItem(item: Item(type: .reinforce, price: 5), weight: 24, essential: false),
             PoolItem(item: Item(type: .stink, price: 7), weight: 7, essential: false),
             PoolItem(item: Item(type: .foam, price: 8), weight: 8, essential: false),
-            PoolItem(item: Item(type: .spikes, price: 7), weight: 8, essential: false),
-            PoolItem(item: Item(type: .turret, price: 20), weight: 7, essential: false),
-            PoolItem(item: Item(type: .arcade(.mini), price: 18), weight: 6, essential: false),
+            PoolItem(item: Item(type: .spikes, price: 4), weight: 10, essential: false),
+            PoolItem(item: Item(type: .turret, price: 12), weight: 9, essential: false),
+            PoolItem(item: Item(type: .arcade(.mini), price: 12), weight: 7, essential: false),
             PoolItem(item: Item(type: .perk(.strength), price: 11), weight: 6, essential: false),
             PoolItem(item: Item(type: .perk(.speed), price: 10), weight: 6, essential: false),
             PoolItem(item: Item(type: .perk(.regeneration), price: 11), weight: 6, essential: false),
@@ -1637,8 +1649,8 @@ enum GameConfig {
         /// raided at all. im happy with getting raided, it should just be a tad
         /// easier to defend". Raids come back sooner; how MANY come at once is
         /// what was cut - see playerBaseRaiders.
-        static let playerRaidHeadStart: Double = 15
-        static let playerRaidBy: Double = 80
+        static let playerRaidHeadStart: Double = 10
+        static let playerRaidBy: Double = 55   // 80 -> 55 (Dec 2026)
 
         /// At most this many bots raiding the PLAYER's base at once, by any
         /// route - a raid of their own, a third party, a raid party on the
@@ -1806,6 +1818,12 @@ enum GameConfig {
         /// of it - Heath wanted them "almost halved".
         /// 0.8 -> 0.9 (Dec 2026): "games should be slightly faster".
         static let botVsBotDamage: Double = 0.9
+        /// Bots are handed a power-up now and then (Dec 2026: "Maybe enemies
+        /// need more power ups") - one at a time, every perkSupplyInterval.
+        static let perkSupplyInterval: ClosedRange<Double> = 35...55
+        /// Bot on bot, while the one hit has no base yet (Dec 2026) - see
+        /// World.botDamageShare.
+        static let noBaseBotDamage: Double = 0.35
 
         /// Bots sharpen up towards the end (Nov 2026). From lateFrom of the way
         /// through the match to the whistle, their aim spread tightens by up to
@@ -2074,7 +2092,7 @@ enum GameConfig {
         /// 1.25 -> 1.0 and 0.1 -> 0.04 (Nov 2026): Heath, "enemies
         /// shouldnt be getting tier 2 loot as fast as they are".
         static let crateGearBoost: Double = 1.0
-        static let crateRungUpChance: Double = 0.04
+        static let crateRungUpChance: Double = 0.02   // 0.04 -> 0.02 (Dec 2026: bots were out-gearing you)
 
         /// How far a bot will go for a rare crate (Nov 2026). Inside this many
         /// tiles it drops what it is doing and goes - just under defending its
@@ -2110,6 +2128,17 @@ enum GameConfig {
         static let maxRaidersPerBase = 2
         /// One more in 3D (Dec 2026: "more effective at stealing flags").
         static var raidersPerBase: Int { Bodies.solid ? 3 : maxRaidersPerBase }
+
+        /// Your base takes fewer at once (Dec 2026: "raid attempts are still
+        /// feeling like getting pummeled attempt after attempt ... it shouldnt
+        /// be as intense but still challenging").
+        static let playerRaidersCap = 2
+        static func raiders(on team: TeamID, in world: World) -> Int {
+            team == world.localPlayer?.team ? min(raidersPerBase, playerRaidersCap) : raidersPerBase
+        }
+        /// And a breather once you have shut it again after a raid: no new
+        /// raid on it for this long. Raids already under way carry on.
+        static let playerRaidRest: Double = 20   // 45 -> 20 (Dec 2026: "get raided a bit more")
 
         /// How near a defender has to be for a raiding bot to turn its gun on
         /// them while it carries on with the raid - taking the flag, bombing
@@ -2414,6 +2443,14 @@ enum GameConfig {
         /// 0.32 now, with leaderChaseAt: the ganging up starts sooner.
         /// 0.32 -> 0.25 (Nov 2026, one life): they come for the leader sooner.
         static let huntsLeaderAt: Double = 0.25
+
+        /// Bots come looking for YOU (Dec 2026: "Games feel empty, no pvp,
+        /// just roaming looking for players ... should feel decently chaotic
+        /// the whole time"): a bot with its hunt urge ready goes after you if
+        /// you are within playerHuntRange, unless playerHuntersCap others
+        /// already are.
+        static let playerHuntRange: Double = 26
+        static let playerHuntersCap = 2
 
         /// How long between one bot's hunts.
         ///
@@ -2882,14 +2919,14 @@ enum GameConfig {
         /// crate or a shop visit finishes it.
         /// 8 -> 0 (Dec 2026: "shouldnt spawn in with walls"): every block is
         /// found or bought - crates lean hard to Walls while you have no base
-        /// (Loot.wallsNoBase).
+        /// (Loot.buildShares).
         static let startingWalls = 0
         /// Blocks one Walls item lays - the same three a reinforcement does.
         static let blocksPerItem = 3
         /// A couple to patch with after a respawn.
         static let respawnWalls = 0
         /// A crate's handful.
-        static let wallsPerCrate: ClosedRange<Int> = 3...4   // 2...3 -> 3...4 (Dec 2026, "a tad faster")
+        static let wallsPerCrate: ClosedRange<Int> = 2...3   // fewer again (Dec 2026: "walls everywhere")
         /// The bots' floor under their supply: one every few seconds while
         /// their base still needs walls and they are short.
         /// The bots' trickle while their base has gaps (Dec 2026) - see
@@ -2897,7 +2934,10 @@ enum GameConfig {
         /// the 24 they start with: done in about the time it takes you to
         /// find a crate.
         /// 6 -> 4.5 now nobody starts with any (Dec 2026).
-        static let wallEvery: Double = 4.5
+        static let wallEvery: Double = 3   // 4.5 -> 3 (Dec 2026: bots build quickly)
+        /// Bots start with these (you start with startingWalls) - Heath:
+        /// "im happy for enemies to make their bases quite quickly".
+        static let botStartingWalls = 6
         static let wallCap = 3
 
         /// Walls laid per trip.
@@ -3055,6 +3095,29 @@ enum GameConfig {
 
     /// Spike traps (Nov 2026) - see SpikeSystem and ItemType.spikes.
     /// Reinforced walls (Dec 2026) - see ReinforceSystem and ItemType.reinforce.
+    /// The river (Dec 2026, back again) - see River in Core/Grid.
+    enum River {
+        static let enabled = true
+    }
+
+    /// Places worth walking to (Dec 2026) - see POI.
+    enum POIs {
+        static let enabled = true
+        /// Standing at a tower's foot draws the camera back. Off (Dec 2026:
+        /// "the watch tower doesnt need to be able to go up the ladder").
+        static let lookout = false
+        /// The fort's side, in tiles: a courtyard of size - 2 inside the ring.
+        static let fortSize = 7
+        static let towerCount = 2
+        /// Tiles kept between a place and any base. 3 -> 5 (Dec 2026: "dont
+        /// spawn too close to bases so there is enough room and space").
+        static let claimClearance: Double = 5
+        /// Centre to centre between places.
+        static let spacing: Double = 12
+        /// How near the foot of a tower's ladder counts as on the lookout.
+        static let lookoutReach: Double = 0.9
+    }
+
     enum Reinforce {
         /// Wall blocks one use bolts onto: the nearest of your own in reach.
         static let blocksPerUse = 3   // 2 -> 3 (Dec 2026)
@@ -3127,13 +3190,16 @@ enum GameConfig {
         /// tad bit more damage". The reach now matches a bomb's.
         /// 38 / 0.22 / 1.8 / 0.45 -> 50 / 0.3 / 2.1 / 0.55 (Dec 2026: "Poppers
         /// need to be better") - still well under a bomb, and walls untouched.
-        static let damage = 50
-        static let damageShare: Double = 0.3
-        static let peopleRadius: Double = 2.1
-        static let rimShare: Double = 0.55
+        /// 50 / 0.3 / 2.1 / 0.55 -> 58 / 0.33 / 2.6 / 0.7 (Dec 2026: "too
+        /// difficult to use and not worth it ... easier / bigger radius"):
+        /// a near miss still lands most of it.
+        static let damage = 58
+        static let damageShare: Double = 0.33
+        static let peopleRadius: Double = 2.6
+        static let rimShare: Double = 0.7
         /// What it does to everything else. A bomb's are 1.4 and 2.0.
         /// wallRadius 1.4 -> 0.9 (Nov 2026): only the tile it hits.
-        static let blastRadius: Double = 1.1
+        static let blastRadius: Double = 1.4   // 1.1 -> 1.4 (Dec 2026)
         static let wallRadius: Double = 0.9
         /// Wall damage to the tile it lands on (a bomb's is 100) - see
         /// Upgrades.wallHealth. 40 -> 16 (Nov 2026): Heath, "poppers are making
@@ -3702,27 +3768,58 @@ enum GameConfig {
         /// Helmets and blasters at or below your own rung stay on the ground
         /// (Dec 2026, "temporarily, i may change this"). False takes them as
         /// spares again.
-        static let leavesWorseGear = true
+        static let leavesWorseGear = false   // Dec 2026: "make it so we can pick up helmets and blasters again"
         /// Helmets and blasters out of crates, against everything else
         /// (Dec 2026: "less blasters and helmets in general spawning (junk)").
         /// Chests and the shop are untouched.
-        static let gearWeight: Double = 0.5
-        /// Crates read the opener's base (Dec 2026) - see LootSystem.buildBoosts.
-        static let wallsNoBase: Double = 4.5
-        static let wallsHoles: Double = 1.4
-        static let wallsDone: Double = 0.3
-        static let reinforceNoBase: Double = 0.8
-        static let reinforceWork: Double = 1.6
-        static let reinforceDone: Double = 0.25
-        /// At full Reinforce.lateFull: reinforcements this many times likelier
-        /// on top, Walls this share of what they were.
-        static let reinforceLateBoost: Double = 2.5
-        static let wallsLateShare: Double = 0.35
+        /// 0.5 -> 0.9 now junk is turned into the next rung (Dec 2026).
+        static let gearWeight: Double = 1.9   // 0.9 -> 1.25 -> 1.6 -> 1.9 (Dec 2026)
+        /// Crate mix (Dec 2026: "there needs to be more healing and less walls
+        /// again, it feels like there are walls everywhere and its junk ...
+        /// more pvp items like bombs and power ups. More attacking items make
+        /// the game more fun over defensive"): healing, power-ups and
+        /// throwables up, Walls and reinforcements down (the shop has them),
+        /// traps down.
+        static let healWeight: Double = 1.6
+        /// How hard a crate leans when you need something, or have plenty of
+        /// it (Dec 2026) - see LootSystem.needs.
+        static let needMore: Double = 1.8
+        static let needLess: Double = 0.55
+        /// Spikes, turrets and kiosks in crates (and shelves), by how much room
+        /// the base has for them (Dec 2026) - see LootSystem.defenceNeeds.
+        static let defenceNone: Double = 3.0
+        static let defenceSome: Double = 1.6
+        static let defenceFull: Double = 0.1
+        static let perkWeight: Double = 2.0
+        static let attackWeight: Double = 1.4
+        static let wallWeight: Double = 0.35
+        static let trapWeight: Double = 0.35
+        /// Walls and reinforcements as a share of a crate, by what the
+        /// opener's base needs (Dec 2026: "spawn the walls decently commonly
+        /// until they arent as necessary ... once raided, bring in the walls
+        /// again ... priority based and dynamic") - see LootSystem.buildShares.
+        /// Building (no base, or holes after a raid): Walls from wallsShareMin,
+        /// plus wallsSharePerBlock for every block still missing beyond what
+        /// you carry, up to wallsShareMax. Whole with plain blocks left:
+        /// reinforcements the same way. Carrying enough already, or nothing
+        /// left to do: the trickle shares. Everything else in the crate keeps
+        /// its proportions in what is left.
+        static let wallsShareMin: Double = 0.2
+        static let wallsSharePerBlock: Double = 0.015
+        static let wallsShareMax: Double = 0.42
+        static let reinforceShareMin: Double = 0.14
+        static let reinforceSharePerBlock: Double = 0.012
+        static let reinforceShareMax: Double = 0.34
+        /// Reinforcements while still building (they fill holes too).
+        static let reinforceWhileBuilding: Double = 0.04
+        /// Not needed right now (carrying enough, or all done).
+        static let wallsTrickle: Double = 0.025
+        static let reinforceTrickle: Double = 0.02
         /// How often helmets and blasters come out of crates YOU open, as a share
         /// of the table's weight (Nov 2026). Heath: the player upgrades much
         /// faster than the bots. 0.8 is a fifth less gear. Not on Easy. See
         /// AI.crateGearBoost for the bots' side.
-        static let playerGearShare: Double = 0.8
+        static let playerGearShare: Double = 1.0   // 0.8 -> 1.0 (Dec 2026, keep pace with the bots)
 
         /// Late-game catch-up for YOUR crates (Nov 2026). Heath: "gear is a bit
         /// better late game, like easier to get some better loot towards the
@@ -3798,11 +3895,11 @@ enum GameConfig {
         /// 0.05 / 0.25 -> 0.12 / 0.4 (Dec 2026: "bombs are a little too hard
         /// to find ... enemies are raiding but me as the player feels like im
         /// not at that level yet").
-        static let ordinaryBombEarly: Double = 0.12
+        static let ordinaryBombEarly: Double = 0.16
         static let ordinaryBombLate: Double = 0.4
         /// Crates you open lean further to bombs than a bot's (Dec 2026) -
         /// bots have their own supply (AISystem.resupply).
-        static let playerBombBoost: Double = 1.6
+        static let playerBombBoost: Double = 3.2   // 1.6 -> 2.2 -> 2.7 -> 3.2 (Dec 2026)
 
         /// Rare crates (Nov 2026): Heath, "rare lootboxes should also only spawn
         /// on arcade sites and be more rare... I want rarer loot to feel rare
@@ -4110,10 +4207,10 @@ enum GameConfig {
         /// 20 -> 18 (Dec 2026) with the 52-tile map, density held.
         /// 18 -> 15 (Dec 2026) with the 48-tile map and six players.
         /// 15 -> 14 (Dec 2026) with the 46-tile map.
-        static let lootboxCount = 14
+        static let lootboxCount = 28   // 14 -> 20 -> 28 (Dec 2026: "spawn more lootboxes")
 
         /// Minimum distance between two lootboxes, in tiles, so they do not cluster.
-        static let lootboxSpacing: Double = 4
+        static let lootboxSpacing: Double = 3.0   // 3.5 -> 3.0 so 28 fit
 
         /// The crate's footprint, in tiles. Matches the art's proportions
         /// (704 x 474), and LootboxRenderer draws the sprite at exactly this size.
@@ -4146,7 +4243,7 @@ enum GameConfig {
         /// 3-minute matches (Oct 2026): 45 -> 27.
         /// 2-minute matches (Oct 2026): 27 -> 18.
         /// 18 -> 10 (Nov 2026, 3x faster).
-        static let respawnDelay: Double = 10
+        static let respawnDelay: Double = 7   // 10 -> 7 (Dec 2026)
 
         /// The least distance, in tiles, between where a crate was opened and
         /// where it comes back (Dec 2026: "Lootboxes should spawn more
@@ -4354,32 +4451,38 @@ enum GameConfig {
         /// more common").
         /// Cosmic and Blaster 6 step down to Mythical and 5 until unlocked (see
         /// ChestSystem.stockRows). Healing thins out as gear takes over.
+        /// Dec 2026: "there needs to be more heals in chests too as well as
+        /// gear upgrades and less defensive items ... more bombs and more
+        /// player upgrades and power ups and heals". Healing about x1.4,
+        /// helmets and blasters about x1.4, bombs 3 -> 9, power-ups about
+        /// doubled; spikes, reinforcements and Walls cut right down (the
+        /// shop sells them cheaply).
         static let stockTables: [(from: Double, rows: [(item: ItemType, weight: Int)])] = [
             (0.00, [
-                (.bandage, 34), (.medkit, 18), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16),
-                (.helmet(.common), 14), (.helmet(.epic), 12),
-                (.blaster(.two),   14), (.blaster(.three), 12)
-            ] + perkRows(single: 1, disco: 1, ultimate: 0)),
+                (.bandage, 48), (.medkit, 26), (.bomb, 9), (.stink, 10), (.foam, 5), (.popper, 18), (.spikes, 2), (.reinforce, 6), (.wall, 3),
+                (.helmet(.common), 18), (.helmet(.epic), 17),
+                (.blaster(.two),   18), (.blaster(.three), 17)
+            ] + perkRows(single: 2, disco: 2, ultimate: 0)),
             (0.25, [
-                (.bandage, 28), (.medkit, 20), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16),
-                (.helmet(.epic), 18), (.helmet(.legendary), 7),
-                (.blaster(.three), 18), (.blaster(.four), 7)
-            ] + perkRows(single: 3, disco: 2, ultimate: 0)),
+                (.bandage, 40), (.medkit, 28), (.bomb, 9), (.stink, 10), (.foam, 5), (.popper, 18), (.spikes, 2), (.reinforce, 6), (.wall, 3),
+                (.helmet(.epic), 25), (.helmet(.legendary), 10),
+                (.blaster(.three), 25), (.blaster(.four), 10)
+            ] + perkRows(single: 6, disco: 4, ultimate: 0)),
             (0.50, [
-                (.bandage, 22), (.medkit, 22), (.bomb, 3), (.stink, 10), (.foam, 5), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16), (.fireworks, 2),
-                (.helmet(.epic), 8), (.helmet(.legendary), 18), (.helmet(.mythical), 5),
-                (.blaster(.three), 8), (.blaster(.four), 18), (.blaster(.five), 5)
-            ] + perkRows(single: 4, disco: 3, ultimate: 1)),
+                (.bandage, 31), (.medkit, 31), (.bomb, 9), (.stink, 10), (.foam, 5), (.popper, 18), (.spikes, 2), (.reinforce, 6), (.wall, 3), (.fireworks, 2),
+                (.helmet(.epic), 11), (.helmet(.legendary), 25), (.helmet(.mythical), 7),
+                (.blaster(.three), 11), (.blaster(.four), 25), (.blaster(.five), 7)
+            ] + perkRows(single: 8, disco: 6, ultimate: 2)),
             (0.70, [
-                (.bandage, 18), (.medkit, 24), (.bomb, 3), (.stink, 8), (.foam, 4), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16), (.fireworks, 3),
-                (.helmet(.legendary), 16), (.helmet(.mythical), 13),
-                (.blaster(.four), 16), (.blaster(.five), 13)
-            ] + perkRows(single: 4, disco: 3, ultimate: 1)),
+                (.bandage, 25), (.medkit, 34), (.bomb, 9), (.stink, 8), (.foam, 4), (.popper, 18), (.spikes, 2), (.reinforce, 6), (.wall, 3), (.fireworks, 3),
+                (.helmet(.legendary), 22), (.helmet(.mythical), 18),
+                (.blaster(.four), 22), (.blaster(.five), 18)
+            ] + perkRows(single: 8, disco: 6, ultimate: 2)),
             (0.88, [
-                (.bandage, 16), (.medkit, 24), (.bomb, 3), (.stink, 8), (.foam, 4), (.popper, 15), (.spikes, 7), (.reinforce, 38), (.wall, 16), (.fireworks, 4),
-                (.helmet(.legendary), 8), (.helmet(.mythical), 18), (.helmet(.cosmic), 6),
-                (.blaster(.four), 8), (.blaster(.five), 18), (.blaster(.six), 6)
-            ] + perkRows(single: 5, disco: 4, ultimate: 2))
+                (.bandage, 22), (.medkit, 34), (.bomb, 9), (.stink, 8), (.foam, 4), (.popper, 18), (.spikes, 2), (.reinforce, 6), (.wall, 3), (.fireworks, 4),
+                (.helmet(.legendary), 11), (.helmet(.mythical), 25), (.helmet(.cosmic), 8),
+                (.blaster(.four), 11), (.blaster(.five), 25), (.blaster(.six), 8)
+            ] + perkRows(single: 10, disco: 8, ultimate: 3))
         ]
 
         /// Every power-up at the same weight, the disco ball at its own, and the
@@ -4507,7 +4610,7 @@ enum GameConfig {
         /// Six (Dec 2026: "I want there to be some more shops around the map"):
         /// in the 3D world these are the shop kiosks, and four left whole
         /// stretches of the map a long walk from one.
-        static let count = 6
+        static let count = 9   // 6 -> 9 (Dec 2026: "add more shops around the place")
 
         /// Footprint in tiles. The art measures 496 x 808 opaque pixels - a ratio
         /// of 0.61 against the 0.67 of a 2 x 3 block, close enough to sit on the
@@ -4790,7 +4893,7 @@ enum GameConfig {
         static let sealedTokenLifetime: Double = 45
 
         /// Minimum gap between two machines, in tiles.
-        static let spacing: Double = 16
+        static let spacing: Double = 12   // 16 -> 12 so nine fit
 
         /// How far a machine keeps from any claim. Tokens are supposed to be worth
         /// leaving home for.

@@ -88,6 +88,29 @@ enum ShopSystem {
                                                 essential: true)
             }
         }
+        // Leans to what you need when the shelf is drawn (Dec 2026: "work out
+        // what the player needs at each moment") - the same reading crates
+        // use, a little softer.
+        if let you = world.localPlayer, !world.sparesLocal {
+            let need = LootSystem.needs(of: you, in: world)
+            let defence = LootSystem.defenceNeeds(of: you, in: world)
+            left = left.map { pooled in
+                let lean: Double
+                switch pooled.item.type {
+                case .bandage, .medkit: lean = need.heal
+                case .perk:             lean = need.perk
+                case .bomb:             lean = need.bomb
+                case .spikes, .sticky:  lean = defence.trap
+                case .turret:           lean = defence.turret
+                case .arcade:           lean = defence.kiosk
+                default:                lean = 1
+                }
+                guard lean != 1 else { return pooled }
+                return GameConfig.Shop.PoolItem(item: pooled.item,
+                                                weight: max(1, Int((Double(pooled.weight) * (1 + (lean - 1) * 0.7)).rounded())),
+                                                essential: pooled.essential)
+            }
+        }
         var shelf: [GameConfig.Shop.Item] = []
         let scale = priceScale(in: world)
         func priced(_ item: GameConfig.Shop.Item) -> GameConfig.Shop.Item {
@@ -129,6 +152,23 @@ enum ShopSystem {
             draw { !$0.essential }
         }
         while shelf.count < GameConfig.Shop.shelfSize, !left.isEmpty { draw { _ in true } }
+        // Now and then something is on sale (Dec 2026) - see Shop.saleChance.
+        if !world.sparesLocal {
+            let essential = Set(GameConfig.Shop.pool.filter(\.essential).map(\.item.type))
+            for chance in [GameConfig.Shop.saleChance, GameConfig.Shop.secondSaleChance] {
+                guard Double.random(in: 0..<1, using: &rng) < chance else { break }
+                let open = shelf.indices.filter { shelf[$0].was == nil && shelf[$0].type != .bomb }
+                let specials = open.filter { !essential.contains(shelf[$0].type) }
+                let from = specials.isEmpty ? open : specials
+                guard !from.isEmpty else { break }
+                let index = from[Int.random(in: 0..<from.count, using: &rng)]
+                let cut = GameConfig.Shop.saleCuts[Int.random(in: 0..<GameConfig.Shop.saleCuts.count, using: &rng)]
+                let full = shelf[index].price
+                let cheaper = max(1, Int((Double(full) * (1 - cut)).rounded()))
+                guard cheaper < full else { continue }
+                shelf[index] = GameConfig.Shop.Item(type: shelf[index].type, price: cheaper, was: full)
+            }
+        }
         return shelf
     }
 

@@ -200,11 +200,17 @@ final class World {
     /// AI.playerRaidHeadStart. Noted by AISystem each frame.
     var playerFirstBombAt: Double?
 
+    /// No new raid on your base before this (Dec 2026) - set when you shut it
+    /// again after a raid. See AI.playerRaidRest.
+    var playerRaidRestUntil: Double = 0
+
     /// Whether bots may raid this base yet. Every base but the player's is
     /// fair game from the start; the player's waits - see AI.playerRaidBy.
     func raidable(_ team: TeamID) -> Bool {
         guard team == localPlayer?.team else { return true }
         if sparesLocal { return false }
+        // A breather after you shut it again (Dec 2026) - see AI.playerRaidRest.
+        if elapsed < playerRaidRestUntil { return false }
         if elapsed >= GameConfig.AI.playerRaidBy { return true }
         guard let at = playerFirstBombAt else { return false }
         return elapsed >= at + GameConfig.AI.playerRaidHeadStart
@@ -336,11 +342,15 @@ final class World {
     /// when the player is either side.
     func botDamageShare(_ a: Actor, _ b: Actor) -> Double {
         guard a.ai != nil, b.ai != nil else { return 1 }
-        let full = GameConfig.AI.botVsBotDamage
+        // A bot with no base yet is on its last life, so other bots go easy on
+        // it until it has one (Dec 2026: "enemies are dying wayyyy too quickly
+        // before their bases are even being built ... its a 1v1").
+        let shelter = baseBuilt(b.team) ? 1 : GameConfig.AI.noBaseBotDamage
+        let full = GameConfig.AI.botVsBotDamage * shelter
         guard elapsed < GameConfig.AI.botTruce else { return full }
         let start = GameConfig.AI.botTruceDamage
         let t = elapsed / max(0.01, GameConfig.AI.botTruce)
-        return start + (full - start) * t
+        return (start + (GameConfig.AI.botVsBotDamage - start) * t) * shelter
     }
 
     /// No limit on lives and no flags - How to Play and the title screen's
@@ -401,6 +411,22 @@ final class World {
     let treeTiles: Set<GridPoint>
 
     let baseLayouts: [TeamID: BaseLayout]
+
+    /// The ruined fort and the watchtowers (Dec 2026) - see POI.
+    let pois: [POI]
+
+    /// The river, when this map has one (Dec 2026) - see River.
+    let river: River?
+
+    /// Whether this actor is up the tower: stood on the spot at the foot of
+    /// its ladder - see POIs.lookoutReach.
+    func atLookout(_ actor: Actor) -> Bool {
+        guard GameConfig.POIs.lookout else { return false }
+        return pois.contains { poi in
+            guard let spot = poi.lookout else { return false }
+            return (spot.center - actor.position).length <= GameConfig.POIs.lookoutReach
+        }
+    }
 
     var actors: [ActorID: Actor] = [:]
     var projectiles: [Projectile] = []
@@ -664,6 +690,8 @@ final class World {
         self.trees = generated.trees
         self.treeIndex = World.indexTrees(generated.trees, in: generated.map)
         self.baseLayouts = generated.baseLayouts
+        self.pois = generated.pois
+        self.river = generated.river
 
         // Offset from the map's seed, so play does not replay the same number
         // sequence that built the terrain.
@@ -2021,6 +2049,9 @@ final class World {
             // own wall would print points.
             guard sealPending.contains(team) else { return }
             sealPending.remove(team)
+            if team == localPlayer?.team {
+                playerRaidRestUntil = elapsed + GameConfig.AI.playerRaidRest
+            }
             award(GameConfig.Base.resealed, to: team)
 
             // And it refurnishes. A raid destroys the chest it cracks, so shutting

@@ -385,6 +385,17 @@ enum ChestSystem {
     /// the grass, as a cracked chest's did; the rest goes with the raid. The
     /// chest stays, standing open and empty, until its owner seals the base
     /// again - see World.furnish.
+    /// Gear out of a chest you open is something you can wear (Dec 2026:
+    /// "blasters and helmets are not appearing enough in chests (at least
+    /// upgrades)"): a helmet or blaster you already beat becomes the next rung
+    /// up - the same rule as crates (LootSystem.nextRung). Yours, not bots'.
+    private static func forOpener(_ type: ItemType, actor: Actor, in world: World) -> ItemType {
+        guard actor.ai == nil, type.isGear,
+              !LootSystem.isUpgrade(.item(type), for: actor),
+              let better = LootSystem.nextRung(of: type, for: actor, unlocks: world.unlocks) else { return type }
+        return better
+    }
+
     static func openRaided(_ chestID: ChestID, by id: ActorID, in world: World) {
         guard let actor = world.actors[id], actor.isAlive,
               var chest = world.chests[chestID],
@@ -395,7 +406,7 @@ enum ChestSystem {
         // Onto ground the opener can walk onto - see reachableSpillSpot -
         // flying out of the open chest.
         for stack in spill {
-            world.spawnGroundItem(.item(stack.type),
+            world.spawnGroundItem(.item(forOpener(stack.type, actor: actor, in: world)),
                                   at: world.reachableSpillSpot(from: chest.position, toward: actor.position),
                                   from: chest.position)
         }
@@ -465,9 +476,10 @@ enum ChestSystem {
         let spill = ranked.prefix(GameConfig.Chest.raidSpill(at: world.matchProgress))
             .map { $0.stack }
 
+        let opener = world.actors[id]
         for stack in spill {
-            world.spawnGroundItem(.item(stack.type),
-                                  at: world.scatteredSpot(near: chest.position))
+            let type = opener.map { forOpener(stack.type, actor: $0, in: world) } ?? stack.type
+            world.spawnGroundItem(.item(type), at: world.scatteredSpot(near: chest.position))
         }
 
         world.removeChest(chestID)

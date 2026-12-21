@@ -171,6 +171,43 @@ enum PanelArt {
         return node
     }
 
+    /// The close button's partner (Dec 2026): the same round button in blue,
+    /// with a white arrow pointing left.
+    static func backButton(radius: CGFloat) -> SKNode {
+        let node = SKNode()
+        let tone = RenderPalette.menuInfo
+
+        let under = SKShapeNode(circleOfRadius: radius)
+        under.fillColor = SKColor(white: 0, alpha: 0.22)
+        under.strokeColor = .clear
+        under.position = CGPoint(x: 0, y: -2)
+        node.addChild(under)
+
+        let disc = SKShapeNode(circleOfRadius: radius - 1.5)
+        disc.fillColor = tone.face
+        disc.strokeColor = tone.edge
+        disc.lineWidth = 3
+        disc.zPosition = 0.1
+        node.addChild(disc)
+
+        let arm = radius * 0.42
+        let shaft = SKShapeNode(rect: CGRect(x: -arm, y: -1.8, width: arm * 2, height: 3.6), cornerRadius: 1.8)
+        shaft.fillColor = .white
+        shaft.strokeColor = .clear
+        shaft.zPosition = 0.2
+        node.addChild(shaft)
+        for angle in [CGFloat.pi / 4, -CGFloat.pi / 4] {
+            let head = SKShapeNode(rect: CGRect(x: -1.8, y: -1.8, width: arm * 1.15, height: 3.6), cornerRadius: 1.8)
+            head.fillColor = .white
+            head.strokeColor = .clear
+            head.position = CGPoint(x: -arm + 0.6, y: 0)
+            head.zRotation = angle
+            head.zPosition = 0.2
+            node.addChild(head)
+        }
+        return node
+    }
+
     /// Words with a hard drop under them in a darker shade - how titles are set
     /// on a coloured band. Returns the drop label; put it just under `label`.
     static func drop(for label: SKLabelNode, text: NSAttributedString, shade: SKColor,
