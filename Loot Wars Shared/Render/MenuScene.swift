@@ -339,7 +339,7 @@ final class MenuScene: SKScene {
         if blur.shouldRasterize != frozen { blur.shouldRasterize = frozen }
         if !frozen {
             driftClock += dt
-            backdrop.update(dt: dt)
+            if !showcase { backdrop.update(dt: dt) }
             if scenery3D { sync3D(dt: dt) }
         }
 
@@ -379,6 +379,14 @@ final class MenuScene: SKScene {
     private func sync3D(dt: Double) {
         guard let world = backdrop.world else { return }
         let tile = GridGeometry.length(ofTiles: 1)
+        // The header shot: the camera holds on the staged fight - see MenuShowcase.
+        if showcase, let battle, let stage {
+            menuCam.position = CGPoint(x: CGFloat(battle.focus.x) * tile, y: CGFloat(battle.focus.y) * tile)
+            stage.play(battle.update(world: world, dt: dt))
+            stage.sync(world: world, dt: dt, scene: self, camera: menuCam, shake: .zero,
+                       ghost: nil, markers: [])
+            return
+        }
         let mapWide = GridGeometry.length(ofTiles: Double(GameConfig.Map.width))
         let mapTall = GridGeometry.length(ofTiles: Double(GameConfig.Map.height))
         let seenWide = size.width * menuCam.xScale, seenTall = size.height * menuCam.yScale
@@ -448,6 +456,7 @@ final class MenuScene: SKScene {
                      squareRowY: middle.y - unit * 0.33)
 
         buildRecord()
+        buildShowcaseButton()
 
         if sheet.parent == nil { addChild(sheet) }
         sheet.position = middle
@@ -539,6 +548,74 @@ final class MenuScene: SKScene {
 
         let mask = SKSpriteNode(texture: logo.texture, size: logo.size)
         Motion.shine(on: sprite, mask: mask, size: logo.size, every: 4.5, after: 1.2, strength: 0.38)
+    }
+
+    // MARK: - Header shot (Dec 2026, TEMPORARY - remove before release)
+    //
+    // Heath: "create an immersive header and search result screen ... a
+    // temporary button to basically view this so i can screenshot", then
+    // "like a battle scene ... characters throwing bombs and shooting and
+    // items on the floor". A small HEADER button in the top-left corner hides
+    // every button, badge and the name box, lifts the veil, brings the camera
+    // in a little and sets the title in the middle, bigger, over a staged
+    // fight - see MenuShowcase. Any tap goes back.
+
+    private var showcase = false
+    private var showcaseHidden: [SKNode] = []
+    private var battle: MenuShowcase?
+
+    private func buildShowcaseButton() {
+        childNode(withName: "showcase-button")?.removeFromParent()
+        let insets = view?.safeAreaInsets ?? .zero
+        let margin: CGFloat = 18 * uiScale
+        let words = SKLabelNode()
+        words.attributedText = MenuButtonNode.text("HEADER", size: 12, weight: .heavy, colour: .white)
+        words.verticalAlignmentMode = .center
+        let w = words.frame.width + 22, h: CGFloat = 26
+        let pill = SKShapeNode(rect: CGRect(x: -w / 2, y: -h / 2, width: w, height: h), cornerRadius: h / 2)
+        pill.fillColor = SKColor(white: 0, alpha: 0.55)
+        pill.strokeColor = .clear
+        pill.addChild(words)
+        pill.name = "showcase-button"
+        pill.zPosition = 20
+        pill.setScale(uiScale)
+        pill.position = CGPoint(x: max(insets.left, insets.right) + margin + w * uiScale / 2,
+                                y: size.height - insets.top - margin - h * uiScale / 2)
+        addChild(pill)
+    }
+
+    private func enterShowcase() {
+        guard !showcase, scenery3D, let world = backdrop.world else { return }
+        showcase = true
+        Stage3D.shared.frostOff = true
+        battle = MenuShowcase(world: world)
+        SoundPlayer.shared.play(.select)
+        nameInput.resignFirstResponder()
+        showcaseHidden = children.filter { node in
+            node !== blur && node !== wordmark && node.name != "glass" && !node.isHidden
+        }
+        for node in showcaseHidden { node.isHidden = true }
+        childNode(withName: "glass")?.alpha = 0
+        menuCam.setScale(1.05)
+        let middle = CGPoint(x: size.width / 2, y: size.height / 2)
+        wordmark.removeAllActions()
+        wordmark.alpha = 1
+        let move = SKAction.move(to: middle, duration: 0.45)
+        move.timingMode = .easeInEaseOut
+        let grow = SKAction.scale(to: 1.7, duration: 0.45)
+        grow.timingMode = .easeInEaseOut
+        wordmark.run(.group([move, grow]))
+    }
+
+    private func leaveShowcase() {
+        showcase = false
+        battle = nil
+        Stage3D.shared.frostOff = false
+        for node in showcaseHidden { node.isHidden = false }
+        showcaseHidden = []
+        // A fresh map, since the staged one has people out of their bases.
+        buildScenery()
+        build()
     }
 
     private func buildNameField(centredOn centre: CGPoint, width: CGFloat, height: CGFloat) {
@@ -735,6 +812,17 @@ final class MenuScene: SKScene {
         }
 
         guard !starting else { return }
+
+        // The header shot (temporary): any tap leaves it; the button opens it.
+        if showcase {
+            leaveShowcase()
+            return
+        }
+        if let button = childNode(withName: "showcase-button"),
+           button.contains(point) || button.calculateAccumulatedFrame().insetBy(dx: -12, dy: -12).contains(point) {
+            enterShowcase()
+            return
+        }
 
         // The nickname box: a tap on it starts typing, a tap anywhere else stops
         // it and saves - and still does whatever that tap was for, so tapping Play
@@ -943,7 +1031,7 @@ extension MenuScene: UITextFieldDelegate {
     /// Fades the text field with the box: out while a sheet is up or a match is
     /// starting, since a system view always draws over the whole scene.
     func fadeNameInput(dt: TimeInterval) {
-        let wanted: CGFloat = (sheet.isOpen || starting || nameField == nil) ? 0 : 1
+        let wanted: CGFloat = (sheet.isOpen || starting || nameField == nil || showcase) ? 0 : 1
         let step = CGFloat(dt) * 8
         let alpha = wanted > nameInput.alpha ? min(wanted, nameInput.alpha + step)
                                              : max(wanted, nameInput.alpha - step)

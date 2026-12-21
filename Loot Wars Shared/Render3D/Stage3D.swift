@@ -394,7 +394,14 @@ final class Stage3D {
     /// How much of the full system blur: 0 none, 1 full.
     private static let frostAmount: CGFloat = 0.22   // 0.32 was "slightly too blurred"
 
-    private func frost(_ on: Bool) {
+    /// Off for the menu's header shot (Dec 2026: "i dont want the blur
+    /// effect") - see MenuShowcase.
+    var frostOff = false {
+        didSet { if frostOff != oldValue { frost(!frostOff && inMenu) } }
+    }
+
+    private func frost(_ wanted: Bool) {
+        let on = wanted && !frostOff
         frostAnimator?.stopAnimation(true)
         frostAnimator = nil
         frostView?.removeFromSuperview()
