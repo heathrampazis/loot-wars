@@ -162,7 +162,7 @@ enum BombSystem {
     /// stopped by a machine goes off against its side, that is also what makes
     /// raiding one work.
     private static func hitsSomething(_ point: Vec2, in world: World) -> Bool {
-        if world.map.isOccupied(GridPoint(containing: point)) { return true }
+        if world.map.stopsShots(GridPoint(containing: point)) { return true }
         if world.arcades.values.contains(where: { $0.hitbox.contains(point) }) { return true }
 
         // A turret stops a bomb and takes the blast - it is the thing you throw one
@@ -235,7 +235,7 @@ enum BombSystem {
         for dCol in (-reach - 1)...(reach + 1) {
             for dRow in (-reach - 1)...(reach + 1) {
                 let tile = GridPoint(col: centre.col + dCol, row: centre.row + dRow)
-                if world.map.isOccupied(tile) || world.treeTiles.contains(tile) {
+                if world.map.stopsShots(tile) || world.treeTiles.contains(tile) {
                     cover.insert(tile)
                 }
             }
@@ -262,8 +262,13 @@ enum BombSystem {
                     let edge = GameConfig.Upgrades.bombWallEdgeShare
                     let base = firework ? GameConfig.Fireworks.wallDamage
                         : popper ? GameConfig.Popper.wallDamage : GameConfig.Upgrades.bombWallDamage
-                    let hit = Double(base)
-                        * (1 - (1 - edge) * distance / wallRadius)
+                    // A bomb anywhere in reach counts in full on a reinforced
+                    // block (Dec 2026: "bombs should still be just as effective
+                    // on reinforced walls at longer distances, still requiring 2
+                    // bombs"): two bombs, wherever they land, and never three.
+                    let full = !popper && !firework && world.reinforced.contains(tile)
+                    let hit = full ? Double(base)
+                        : Double(base) * (1 - (1 - edge) * distance / wallRadius)
                     let taken = (world.wallCracks[tile]?.taken ?? 0) + Int(hit.rounded())
                     if taken < world.wallHealth(at: tile, of: owner) {
                         world.wallCracks[tile] = WallDamage(taken: taken, sinceHit: 0)

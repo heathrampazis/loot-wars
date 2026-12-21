@@ -34,6 +34,13 @@ final class MenuSheetNode: SKNode {
     private let headingShade = SKLabelNode()
     private let body = SKLabelNode()
     private let close = SKNode()
+    /// A blue back button in the top-left corner (Dec 2026), shown while
+    /// onBack is set - the roadmap's item pages. A tap off the card goes back
+    /// too, rather than closing.
+    private let back = SKNode()
+    var onBack: (() -> Void)? {
+        didSet { back.isHidden = onBack == nil }
+    }
 
     /// What the card is showing: a line of text, or content.
     private var message: String?
@@ -91,6 +98,11 @@ final class MenuSheetNode: SKNode {
         // widths in three different fallback fonts.
         // A round red button rather than a grey cross (Nov 2026 polish pass).
         close.addChild(PanelArt.closeButton(radius: 17))
+
+        back.zPosition = 2
+        back.isHidden = true
+        back.addChild(PanelArt.backButton(radius: 17))
+        card.addChild(back)
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -136,12 +148,14 @@ final class MenuSheetNode: SKNode {
 
         closeCentre = CGPoint(x: width / 2 - 30, y: height / 2 - MenuSheetNode.bandHeight / 2)
         close.position = closeCentre
+        back.position = CGPoint(x: -closeCentre.x, y: closeCentre.y)
     }
 
     // MARK: - Showing
 
     /// A heading and a line of text.
     func open(title: String, message: String, on screen: CGSize) {
+        onBack = nil
         lettered = false
         setContents(title: title, message: message, content: nil)
         layOut(for: screen)
@@ -150,6 +164,7 @@ final class MenuSheetNode: SKNode {
 
     /// A heading and a page of content that takes its own taps.
     func open(title: String, content: MenuSheetContent, on screen: CGSize, lettered: Bool = false) {
+        onBack = nil
         self.lettered = lettered
         setContents(title: title, message: nil, content: content)
         layOut(for: screen)
@@ -162,6 +177,7 @@ final class MenuSheetNode: SKNode {
     /// Swaps what an open sheet is showing - Settings to About and back - with a
     /// quick cross-fade rather than closing and reopening.
     func show(title: String, content: MenuSheetContent, lettered: Bool = false) {
+        onBack = nil
         self.lettered = lettered
         guard isOpen else { return }
 
@@ -237,6 +253,7 @@ final class MenuSheetNode: SKNode {
     func dismiss() {
         guard isOpen else { return }
         isOpen = false
+        onBack = nil
 
         removeAllActions()
 
@@ -259,6 +276,17 @@ final class MenuSheetNode: SKNode {
     /// Whether this tap was the X, or anywhere off the card - both of which close
     /// it. A tap ON the card does nothing here, which is what stops a stray finger
     /// inside the sheet dismissing the thing it was reading.
+    /// Whether this tap goes back a page: the back button, or anywhere off
+    /// the card while there is a page to go back to (Dec 2026).
+    func goesBack(localPoint point: CGPoint) -> Bool {
+        guard onBack != nil else { return false }
+        let backCentre = CGPoint(x: -closeCentre.x, y: closeCentre.y)
+        if hypot(point.x - backCentre.x, point.y - backCentre.y) <= MenuSheetNode.closeRadius { return true }
+        let onClose = hypot(point.x - closeCentre.x, point.y - closeCentre.y) <= MenuSheetNode.closeRadius
+        let onCard = abs(point.x) <= cardSize.width / 2 && abs(point.y) <= cardSize.height / 2
+        return !onCard && !onClose
+    }
+
     func closes(localPoint point: CGPoint) -> Bool {
         let onClose = hypot(point.x - closeCentre.x, point.y - closeCentre.y)
             <= MenuSheetNode.closeRadius

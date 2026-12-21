@@ -7,7 +7,6 @@
 //
 //  A short list - sound, vibration, left-handed controls, tips on or off, and
 //  About. Difficulty went in Dec 2026: your rank sets it now - see Rank.
-//  Dev mode has a row again (Dec 2026) - take it out before release.
 //  A short page of things people actually change on a phone reads as finished; a
 //  long one reads as a checklist. Each row is its own tap target, the whole width
 //  of the card, because a switch thirty points tall is a small thing to aim at
@@ -61,9 +60,9 @@ final class SettingsSheetContent: MenuSheetContent {
     var onAbout: (() -> Void)?
 
     private enum Row: Int, CaseIterable {
-        // Dev mode back (Dec 2026: "bring back dev mode"). Remove before release.
         // No time of day: each match rolls its own (Dec 2026) - see Stage3D.
-        case sound, vibration, leftHanded, difficulty, tips, devMode, about
+        // Difficulty under vibration, and no dev mode (Dec 2026).
+        case sound, vibration, difficulty, leftHanded, tips, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -80,7 +79,6 @@ final class SettingsSheetContent: MenuSheetContent {
     private var handToggle: MenuToggleNode?
     private var tipsToggle: MenuToggleNode?
     private var render3DToggle: MenuToggleNode?
-    private var devToggle: MenuToggleNode?
 
     // Difficulty, back while ranks are off (Dec 2026, see Rank.enabled).
     private var difficultyButton: SKShapeNode?
@@ -151,13 +149,6 @@ final class SettingsSheetContent: MenuSheetContent {
                 node.addChild(toggle)
                 tipsToggle = toggle
 
-            case .devMode:
-                addLabels("Dev mode", detail: "Max level, Easy bots, rank untouched", y: centreY)
-                let toggle = MenuToggleNode(isOn: Prefs.devMode)
-                toggle.position = CGPoint(x: width / 2 - MenuToggleNode.trackSize.width / 2 - 4, y: centreY)
-                node.addChild(toggle)
-                devToggle = toggle
-
             case .about:
                 addLabels("About", detail: nil, y: centreY)
                 let chevron = Sheet.chevron()
@@ -203,11 +194,6 @@ final class SettingsSheetContent: MenuSheetContent {
         case .tips:
             Prefs.tipsOn.toggle()
             tipsToggle?.set(Prefs.tipsOn)
-            SoundPlayer.shared.play(.select)
-
-        case .devMode:
-            Prefs.devMode.toggle()
-            devToggle?.set(Prefs.devMode)
             SoundPlayer.shared.play(.select)
 
         case .about:

@@ -736,6 +736,7 @@ final class GameScene: SKScene {
         print("Skirmish map seed: \(seed)")
 
         let generated = MapFactory.generate(seed: seed)
+        print("Skirmish map: river \(generated.river != nil ? "yes" : "no"), places \(generated.pois.count), rare sites \(generated.rareSites.count)")
         world = World(generated: generated)
 
         // What this match has in it: your level's unlocks, or everything in dev
@@ -752,7 +753,9 @@ final class GameScene: SKScene {
         if !TutorialDirector.wanted {
             world.wallsCostItems = true
             for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
-                for _ in 0..<GameConfig.Build.startingWalls { _ = world.actors[id]?.inventory.add(.wall) }
+                let count = world.actors[id]?.ai != nil ? GameConfig.Build.botStartingWalls
+                                                         : GameConfig.Build.startingWalls
+                for _ in 0..<count { _ = world.actors[id]?.inventory.add(.wall) }
             }
         }
         // Your rank's difficulty (Dec 2026) - see Rank. From here the match
@@ -903,7 +906,7 @@ final class GameScene: SKScene {
             // the tutorial, so nothing is hard to see while learning.
             Stage3D.timeOfDay = tutorial == nil ? Stage3D.rollTimeOfDay() : .day
             Stage3D.shared.begin(map: generated.map, biomes: generated.biomes, claims: generated.claims,
-                                 trees: generated.trees, by: self)
+                                 trees: generated.trees, pois: generated.pois, river: generated.river, by: self)
             worldLayer.isHidden = true
             backgroundColor = .clear
             cameraController.node.addChild(Stage3D.shared.overlay)
@@ -1700,6 +1703,8 @@ final class GameScene: SKScene {
         updateThrowMark(with: world)
         updatePlaceAssist(with: world)
         updateReinforceAssist(with: world)
+        // Up a watchtower: the camera draws back (Dec 2026) - see POI.
+        Stage3D.shared.lookout = world.localPlayer.map { $0.isAlive && world.atLookout($0) } ?? false
         updateShopTag(with: world)
         updateChestTag(with: world)
         updateNotices(with: world)
@@ -2298,9 +2303,11 @@ final class GameScene: SKScene {
                 }
 
             case .confetti(let position):
-                // A popper: a pop and a burst of paper, felt lightly when close.
+                // A popper: the confetti bomb's bang (Dec 2026: "have the same
+                // sound as a confetti bomb") and a burst of paper, felt lightly
+                // when close.
                 effectsRenderer.confetti(at: position)
-                SoundPlayer.shared.play(.lootbox, at: position, heardFrom: ears)
+                SoundPlayer.shared.play(.bomb, at: position, heardFrom: ears)
                 let away = (position - ears).length
                 if away < GameScene.blastFeltWithin {
                     Haptics.shared.play(.blast(near: 0.5 * (1 - away / GameScene.blastFeltWithin)))
@@ -3979,18 +3986,35 @@ final class GameScene: SKScene {
     /// as see-through blocks.
     private var buildSuggestion: [GridPoint] = []
 
+    /// What the wall assistants' last search depended on (Dec 2026
+    /// performance pass): the searches ran every frame; now only when the
+    /// map, the reinforced blocks, the tile you stand on or what you carry
+    /// has changed.
+    private var assistKey: [Int] = []
+
     private func updateReinforceAssist(with world: World) {
         var tiles: [GridPoint] = []
         var gaps: [GridPoint] = []
         if Stage3D.shared.isActive, !matchDone, chestPanel.openChest == nil, !shopPanel.isOpen,
            carry == nil, placingType == nil, CACurrentMediaTime() - reinforceTappedAt > 0.35,
            let player = world.localPlayer, player.isAlive {
-            if player.inventory.firstSlot(holding: .reinforce) != nil {
-                tiles = ReinforceSystem.targets(for: player, in: world)
+            let feet = GridPoint(containing: player.position)
+            let key = [world.mapRevision, world.structureRevision, world.reinforced.count, feet.col, feet.row,
+                       player.inventory.count(of: .reinforce), player.inventory.count(of: .wall)]
+            if key == assistKey {
+                tiles = reinforceSuggestion
+                gaps = buildSuggestion
+            } else {
+                assistKey = key
+                if player.inventory.firstSlot(holding: .reinforce) != nil {
+                    tiles = ReinforceSystem.targets(for: player, in: world)
+                }
+                if world.wallsCostItems, player.inventory.firstSlot(holding: .wall) != nil {
+                    gaps = BuildSystem.targets(for: player, in: world)
+                }
             }
-            if world.wallsCostItems, player.inventory.firstSlot(holding: .wall) != nil {
-                gaps = BuildSystem.targets(for: player, in: world)
-            }
+        } else {
+            assistKey = []
         }
         reinforceSuggestion = tiles
         // A hole a reinforcement would fill shows as a block to come, the rest
@@ -4054,6 +4078,8 @@ final class GameScene: SKScene {
     private func firePlace() {
         guard let place = placeSuggestion,
               let command = PlacementSystem.command(for: place.type, at: place.origin) else { return }
+        // A kiosk going down plays the arcade sound (Dec 2026).
+        if case .arcade = place.type { SoundPlayer.shared.play(.arcadeBreak) }
         queuedCommands.append(command)
         placeTappedAt = CACurrentMediaTime()
         placeSuggestion = nil
@@ -5933,6 +5959,8 @@ extension GameScene {
               PlacementSystem.canPlace(type, at: origin, by: player, in: world),
               let command = PlacementSystem.command(for: type, at: origin) else { return }
 
+        // A kiosk going down plays the arcade sound (Dec 2026).
+        if case .arcade = type { SoundPlayer.shared.play(.arcadeBreak) }
         queuedCommands.append(command)
         selectedSlot = nil
         ghostOrigin = nil

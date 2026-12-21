@@ -146,9 +146,6 @@ final class MenuScene: SKScene {
     /// this rather than on the badge, because the badge's own press animation
     /// sets its scale back to one and would undo it - see InterfaceScale.
     private let badgeHolder = SKNode()
-    /// Whether the badge was drawn in dev mode, so turning it on or off in
-    /// Settings redraws it.
-    private var badgeDevMode = false
     private let roadmap = RoadmapSheetContent()
     /// Your rank in full, the RANK tab beside the roadmap (Dec 2026).
     private let rankPage = RankSheetContent()
@@ -211,6 +208,7 @@ final class MenuScene: SKScene {
             self.featureDetail.feature = feature
             self.featureDetail.level = level
             self.sheet.show(title: "ROADMAP", content: self.featureDetail, lettered: true)
+            self.sheet.onBack = self.featureDetail.onBack
         }
         featureDetail.onBack = { [weak self] in
             guard let self else { return }
@@ -269,7 +267,7 @@ final class MenuScene: SKScene {
                 // The menu is always in daylight; matches roll their own.
                 Stage3D.timeOfDay = .day
                 Stage3D.shared.begin(map: made.map, biomes: made.biomes, claims: made.claims, trees: made.trees,
-                                     by: self, menu: true)
+                                     pois: made.pois, river: made.river, by: self, menu: true)
                 backgroundColor = .clear
                 // A wider view than a match's, so a few bases are in it.
                 menuCam.setScale(1.3)
@@ -344,8 +342,6 @@ final class MenuScene: SKScene {
 
         if let insets = view?.safeAreaInsets, insets != laidOutInsets {
             buildRecord()
-        } else if Prefs.devMode != badgeDevMode {
-            buildLevelBadge()
         }
 
         let mapWide = GridGeometry.length(ofTiles: Double(GameConfig.Map.width))
@@ -621,7 +617,6 @@ final class MenuScene: SKScene {
     private func buildLevelBadge() {
         levelBadge?.removeFromParent()
         badgeHolder.removeFromParent()
-        badgeDevMode = Prefs.devMode
 
         let margin: CGFloat = 18 * uiScale
         let insets = view?.safeAreaInsets ?? .zero
@@ -701,7 +696,10 @@ final class MenuScene: SKScene {
         // pressed through it.
         if sheet.isOpen {
             let local = touch.location(in: sheet)
-            if sheet.closes(localPoint: local) {
+            if sheet.goesBack(localPoint: local), let back = sheet.onBack {
+                SoundPlayer.shared.play(.exit)
+                back()
+            } else if sheet.closes(localPoint: local) {
                 SoundPlayer.shared.play(.exit)
                 sheet.dismiss()
             } else {

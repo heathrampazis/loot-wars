@@ -54,12 +54,17 @@ struct AIState {
     /// Wall blocks and reinforcements trickled in (Dec 2026) - see AISystem.
     var wallSupplyTimer: Double = 0
     var reinforceSupplyTimer: Double = 0
+    /// Counts down to a free power-up (Dec 2026) - see AI.perkSupplyInterval.
+    var perkSupplyTimer: Double = 20
 
     /// Spaces out bombs thrown in a fight, so a bot does not empty its bag at
     /// one person in a second.
     var fightBombTimer: Double = 0
     /// A beat between raid bombs (Dec 2026) - see AI.raidThrowGap.
     var raidThrowTimer: Double = 0
+    /// Where steering is walking to this tick, for the river crossing - see
+    /// AIBrain.crossRiver.
+    var steerTarget: Vec2?
 
     /// Counts down to the next look around for enemies.
     var threatScanTimer: Double = 0

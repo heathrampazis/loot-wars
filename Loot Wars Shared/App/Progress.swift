@@ -34,9 +34,9 @@ enum Progress {
 
     static var level: Int { Roadmap.level(forXP: Prefs.totalXP).level }
 
-    /// What your next match has in it. Everything in dev mode.
+    /// What your next match has in it.
     static var matchUnlocks: Unlocks {
-        Prefs.devMode ? .all : Roadmap.unlocks(atLevel: level)
+        Roadmap.unlocks(atLevel: level)
     }
 
     /// How long your next match runs.
@@ -65,8 +65,6 @@ enum Progress {
     static func openRankedMatch() {
         guard Rank.enabled else { return }
         settleWalkout()
-        // Dev mode plays unranked: nothing is opened, so nothing is settled.
-        guard !Prefs.devMode else { return }
         Prefs.rankMatchOpen = true
     }
 

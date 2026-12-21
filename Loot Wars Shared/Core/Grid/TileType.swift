@@ -12,6 +12,8 @@ enum TileType: Equatable {
     /// A wall placed by a team. Unlike terrain, these come and go during a match,
     /// and whether they block you depends on whose they are.
     case block(owner: TeamID)
+    /// The river (Dec 2026) - see River. Stops you walking, not shooting.
+    case water
 
     var blockOwner: TeamID? {
         guard case .block(let owner) = self else { return nil }

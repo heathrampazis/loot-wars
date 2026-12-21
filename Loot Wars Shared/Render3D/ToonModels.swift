@@ -634,7 +634,14 @@ enum ToonModels {
         var profile: [F2] = [F2(0, 0), F2(0.2, 0)]
         profile.append(contentsOf: Toon.arc(0.2, 0.06, 0.06, -90, 0, 6).dropFirst())
         profile.append(F2(0.26, 0.44))
-        profile.append(contentsOf: Toon.arc(0.1, 0.44, 0.16, 0, 90, 10).dropFirst())
+        // The shoulder runs into the neck in one S-curve, upright at both
+        // ends (Dec 2026: "remove the red line from poppers model") - the
+        // round shoulder used to meet the neck in a sharp inside corner, and
+        // the outline shell showed through it as a ring.
+        for step in 1...14 {
+            let t = Float(step) / 14
+            profile.append(F2(0.1 + 0.16 * (1 + cos(t * .pi)) / 2, 0.44 + 0.24 * t))
+        }
         profile.append(contentsOf: [F2(0.1, 0.84), F2(0, 0.84)])
         g.add(Toon.lathe(profile, 40), Toon.X(), purple)
         // The foil round the neck, and the cap. No ink on the foil, and the
@@ -642,7 +649,9 @@ enum ToonModels {
         // shouldnt have the black line in the middle of the model near the
         // top") - the foil's outline and the neck's rim drew dark rings
         // across the bottle.
-        g.add(Toon.rcyl(0.112, 0.1, 0.02, 32, 4), Toon.X(F3(0, 0.74, 0)), gold, 0)
+        // Square-edged (Dec 2026: "remove the red line from poppers model"):
+        // the foil's rounded underside shaded down to a red ring.
+        g.add(Toon.rcyl(0.112, 0.1, 0.003, 32, 2), Toon.X(F3(0, 0.74, 0)), gold, 0)
         g.add(Toon.rcyl(0.106, 0.12, 0.03, 28, 4), Toon.X(F3(0, 0.885, 0)), cap)
         // The pull string, curling up and away.
         fuse(g, F3(0.02, 0.95, 0), F3(0.35, 0.9, 0), 9, 0.3, 0.026)
@@ -1735,10 +1744,11 @@ enum ToonModels {
     static func walls(of team: TeamID, in map: TileMap, rising: [GridPoint: Float] = [:],
                       cols: Range<Int>? = nil, rows: Range<Int>? = nil,
                       include: ((GridPoint) -> Bool)? = nil,
-                      reinforced: Set<GridPoint> = []) -> SCNNode? {
+                      reinforced: Set<GridPoint> = [],
+                      colour: Col? = nil, height tall: Float? = nil) -> SCNNode? {
         if roundWalls {
             return roundedWalls(of: team, in: map, rising: rising, cols: cols, rows: rows,
-                                include: include, reinforced: reinforced)
+                                include: include, reinforced: reinforced, colour: colour, height: tall)
         }
         let h: Float = wallHeight
         let w: Float = 0.045
@@ -1895,9 +1905,11 @@ enum ToonModels {
     private static func roundedWalls(of team: TeamID, in map: TileMap, rising: [GridPoint: Float],
                                      cols: Range<Int>?, rows: Range<Int>?,
                                      include: ((GridPoint) -> Bool)?,
-                                     reinforced: Set<GridPoint>) -> SCNNode? {
-        let h: Float = wallHeight
+                                     reinforced: Set<GridPoint>,
+                                     colour: Col? = nil, height tall: Float? = nil) -> SCNNode? {
+        let h: Float = tall ?? wallHeight
         let w: Float = 0.045
+        let bodyColour = colour ?? Toon.col(RenderPalette.colour(for: team))
         func height(_ c: Int, _ r: Int) -> Float {
             let tile = GridPoint(col: c, row: r)
             guard map[tile].blockOwner == team else { return 0 }
@@ -2104,12 +2116,12 @@ enum ToonModels {
         }
         guard any else { return nil }
         let builder = ToonBuilder(scale: wallLineThinning)
-        if !body.P.isEmpty { builder.add(body, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 1.25) }
+        if !body.P.isEmpty { builder.add(body, Toon.X(), bodyColour, 1.25) }
         if !armour.P.isEmpty {
             builder.add(armour, Toon.X(), reinforcedColour(team), 1.25)
             builder.add(bolts, Toon.X(), boltColour(team), 0)
         }
-        if !joins.P.isEmpty { builder.add(joins, Toon.X(), Toon.col(RenderPalette.colour(for: team)), 0) }
+        if !joins.P.isEmpty { builder.add(joins, Toon.X(), bodyColour, 0) }
         if wallInk, !ink.P.isEmpty { builder.add(ink, Toon.X(), IC.ink, 3) }
         return builder.node()
     }
@@ -2356,7 +2368,7 @@ enum ToonModels {
     /// What stands on a tree patch in 3D. Leafy trees on the plains, pines in
     /// the forest and the snow, cacti in the desert - and a rock now and then
     /// anywhere. Built a patch's radius of 1 across; shown at its radius.
-    enum Scenery { case tree, shrub, pine, snowPine, cactus, rock, sandRock, grass, flowers }
+    enum Scenery { case tree, shrub, pine, snowPine, cactus, rock, sandRock, grass, flowers, igloo }
 
     static func scenery(_ kind: Scenery) -> SCNNode {
         cached("scenery-\(kind)", scale: 1.1) { g in
@@ -2442,6 +2454,19 @@ enum ToonModels {
                 g.add(Toon.rcyl(0.15, 0.45, 0.15, 24, 8), Toon.X(F3(0.4, 0.95, 0), F3(0, 0, 90)), green)
                 g.add(Toon.rcyl(0.15, 0.5, 0.15, 24, 8), Toon.X(F3(0.58, 1.18, 0)), green)
                 g.add(Toon.sphere(0.12, 16), Toon.X(F3(0, 1.52, 0.05)), Toon.h("#FF7FAE"))
+            case .igloo:
+                // An igloo in the snow (Dec 2026): a soft white dome with the
+                // rows of snow blocks drawn as pale blue lines, and a little
+                // tunnel to the doorway facing you.
+                let snow = Toon.h("#F2F7FB"), shade = Toon.h("#E2ECF4"), seam = Toon.h("#B7CBDB")
+                let tall: Float = 0.78
+                g.add(Toon.sphere(1, 40), Toon.X(F3(0, 0, 0), F3(0, 0, 0), F3(1, tall, 1)), snow, 1)
+                for y in [0.24, 0.48, 0.66] as [Float] {
+                    let r = (1 - (y / tall) * (y / tall)).squareRoot() + 0.004
+                    g.add(Toon.torus(r, 0.016, .pi * 2, 48, 6), Toon.X(F3(0, y, 0), F3(90, 0, 0), F3(1, 1, 1)), seam, 0)
+                }
+                g.add(Toon.rbox(0.62, 0.56, 0.6, 0.24, 4), Toon.X(F3(0, 0.27, 0.86)), shade, 1)
+                g.add(Toon.rbox(0.34, 0.36, 0.06, 0.15, 4), Toon.X(F3(0, 0.2, 1.15)), Toon.h("#3D4E61"), 0)
             case .rock, .sandRock:
                 // Dec 2026 ("more rocky and less round"): chunky faceted
                 // boulders - flat faces, lumpy, sat on a flat base. Then "the
@@ -2531,7 +2556,7 @@ enum ToonModels {
         }
     }
 
-    private static func boulder(_ r: Float, seed: Float, base: Float = 0.45) -> Mesh {
+    static func boulder(_ r: Float, seed: Float, base: Float = 0.45) -> Mesh {
         let nu = 9, nv = 6
         func lump(_ i: Int, _ j: Int) -> Float {
             let column = (j == 0 || j == nv) ? 0 : i % nu

@@ -96,6 +96,20 @@ enum AISystem {
 
         // Walls: the same trickle as everybody's now - see BuildSystem.supply.
 
+        // A power-up now and then, one held at a time, from what this match
+        // has unlocked (Dec 2026).
+        state.perkSupplyTimer -= dt
+        if state.perkSupplyTimer <= 0 {
+            state.perkSupplyTimer = Double.random(in: GameConfig.AI.perkSupplyInterval, using: &world.rng)
+            let held = actor.inventory.slots.contains { $0?.type.perk != nil }
+            let choices: [Perk] = [.strength, .speed, .regeneration, .resistance, .invisibility]
+                .filter { world.unlocks.allows(.perk($0)) }
+            if !held, actor.perk == nil, !choices.isEmpty {
+                let pick = choices[Int.random(in: 0..<choices.count, using: &world.rng)]
+                _ = actor.inventory.add(.perk(pick))
+            }
+        }
+
         guard !world.inGrace, world.unlocks.allows(.reinforce), world.baseBuilt(actor.team) else { return }
         state.reinforceSupplyTimer -= dt
         guard state.reinforceSupplyTimer <= 0 else { return }

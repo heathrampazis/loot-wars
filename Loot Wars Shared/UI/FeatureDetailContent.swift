@@ -28,7 +28,6 @@ final class FeatureDetailContent: MenuSheetContent {
     var feature: Feature = .strength
     var level: Int = 5
 
-    private static let backHeight: CGFloat = 44
     private static let cardSide: CGFloat = 112
     private var width: CGFloat = 0
     private var backTop: CGFloat = 0
@@ -42,14 +41,14 @@ final class FeatureDetailContent: MenuSheetContent {
         node.removeAllChildren()
 
         let current = Progress.level
-        let unlocked = Prefs.devMode || current >= level
+        let unlocked = current >= level
         let rarity = RoadmapSheetContent.cardRarity(of: feature)
         let colour = RenderPalette.colour(of: rarity)
 
         // The card, on the left: the shop's and the hotbar's own.
         let side = FeatureDetailContent.cardSide
         let card = ItemSlotNode(side: side)
-        card.show(ItemStack(type: feature.item, count: 1))
+        card.show(ItemStack(type: feature.item, count: 1), rarity: rarity)
         card.position = CGPoint(x: -width / 2 + side / 2 + 6, y: -side / 2 - 8)
         node.addChild(card)
         if !unlocked {
@@ -142,22 +141,12 @@ final class FeatureDetailContent: MenuSheetContent {
             backTop = barY - 7 - 12
         }
 
-        let back = SKLabelNode()
-        back.attributedText = MenuButtonNode.text("‹  Back", size: 14, weight: .bold,
-                                                  colour: RenderPalette.menuInfo.edge)
-        back.verticalAlignmentMode = .center
-        back.position = CGPoint(x: 0, y: backTop - FeatureDetailContent.backHeight / 2)
-        node.addChild(back)
-
-        return -backTop + FeatureDetailContent.backHeight
+        // Back is the blue button in the corner now (Dec 2026) - see
+        // MenuSheetNode.onBack.
+        return -backTop + 4
     }
 
-    func tap(at point: CGPoint) {
-        guard abs(point.x) <= width / 2,
-              point.y <= backTop, point.y >= backTop - FeatureDetailContent.backHeight else { return }
-        SoundPlayer.shared.play(.exit)
-        onBack?()
-    }
+    func tap(at point: CGPoint) {}
 
     // MARK: - Parts
 

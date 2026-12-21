@@ -42,7 +42,6 @@ enum Prefs {
         static let tipsOn = "tipsOn"
         static let leftHanded = "leftHanded"
         static let totalXP = "totalXP"
-        static let devMode = "devMode"
         static let difficulty = "difficulty"
         static let rankPoints = "rankPoints"
         static let rankScale = "rankScale"
@@ -232,13 +231,11 @@ enum Prefs {
         return Difficulty(rawValue: store.integer(forKey: Key.difficulty))
     }
 
-    /// How hard the bots play - your rank's difficulty now. See Rank. Easy in
-    /// dev mode.
+    /// How hard the bots play - your rank's difficulty now. See Rank.
     /// With ranks off (Dec 2026, see Rank.enabled), the one picked in
     /// Settings again: Hard, the game as tuned, until somebody picks another.
     static var difficulty: Difficulty {
         get {
-            if devMode { return .easy }
             guard !Rank.enabled else { return rank.difficulty }
             return pickedDifficulty ?? .hard
         }
@@ -332,31 +329,10 @@ enum Prefs {
 
     /// Every point of XP ever earned. The level is worked out from this - see
     /// Roadmap.level(forXP:) - so changing the curve never strands anybody.
-    ///
-    /// In dev mode, the top of the road - max level - and nothing is saved, so
-    /// your real XP is exactly where it was when dev mode goes off.
     static var totalXP: Int {
-        get { devMode ? Roadmap.maxXP : store.integer(forKey: Key.totalXP) }
-        set {
-            guard !devMode else { return }
-            store.set(max(0, newValue), forKey: Key.totalXP)
-        }
+        get { store.integer(forKey: Key.totalXP) }
+        set { store.set(max(0, newValue), forKey: Key.totalXP) }
     }
-
-    /// Dev mode (Dec 2026, back in Settings): max level, so everything is
-    /// unlocked; the bots on Easy; and matches that leave your rank alone. Your
-    /// real level, XP and rank are untouched and come back when it goes off.
-    ///
-    /// Remove the Settings row (SettingsSheetContent) before release.
-    static var devMode: Bool {
-        // The Settings row is back (Dec 2026: "bring back dev mode").
-        get { devModeForced || store.bool(forKey: Key.devMode) }
-        set { store.set(newValue, forKey: Key.devMode) }
-    }
-
-    /// Flip to true to play every match with everything unlocked. Must be false
-    /// in anything shipped.
-    static let devModeForced = false
 
     static func forgetLessons() {
         taughtSelling = false

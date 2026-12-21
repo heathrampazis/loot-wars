@@ -352,6 +352,25 @@ final class Stage3D {
     }
     private var scenery: [Planted] = []
 
+    /// Up a watchtower (Dec 2026) - set by GameScene each frame from
+    /// World.atLookout. The camera draws back by lookoutZoom while it is.
+    var lookout = false
+    private var lookoutEase: Float = 0
+    static let lookoutZoom: Float = 0.55
+    /// Moss on the fort's wall. Off (Dec 2026: "the moss looks bad").
+    static let fortMoss = false
+    /// The gold ring on each tower's lookout spot.
+    private var lookoutRings: [SCNNode] = []
+
+    /// The river's course, how far along each point is, and the streaks
+    /// drifting down it (Dec 2026) - see buildRiver.
+    private var riverCourse: [Vec2] = []
+    private var riverLengths: [Double] = []
+    private var riverHalfWidth: Double = 1
+    private var riverStreaks: [(node: SCNNode, along: Double, side: Double, born: Double, life: Double)] = []
+    /// The water's shader, whose flowTime is set each frame.
+    private var riverMaterial: SCNMaterial?
+
     /// How many How to Play pictures are alive - while any are, items are
     /// pictured in 3D there too (ItemArt).
     static private(set) var pictures = 0
@@ -538,13 +557,15 @@ final class Stage3D {
     private static var matchDistance: Float = 22
 
     func begin(map: TileMap, biomes: BiomeMap, claims: [TeamID: BaseClaim], trees: [TreePatch],
-               by owner: AnyObject? = nil, menu: Bool = false) {
+               pois: [POI] = [], river: River? = nil, by owner: AnyObject? = nil, menu: Bool = false) {
         holder = owner
         inMenu = menu
         frost(menu)
         reset()
         content.addChildNode(ground(map: map, biomes: biomes, claims: claims))
         plant(trees, biomes: biomes)
+        buildPOIs(pois, mapSize: (map.width, map.height))
+        buildRiver(river)
         Stage3D.prepareModels()
         isActive = true
         time = 0
@@ -933,13 +954,19 @@ final class Stage3D {
             Stage3D.matchDistance = distance
         }
 
+        // Up a watchtower: drawn back, eased in and out (Dec 2026).
+        let lookoutGoal: Float = lookout && !inMenu && !isPicture ? 1 : 0
+        lookoutEase += (lookoutGoal - lookoutEase) * min(1, Float(dt) * 2.5)
+        if lookoutEase < 0.001 { lookoutEase = 0 }
+        distance *= 1 + Stage3D.lookoutZoom * lookoutEase
+
         camPos = F3(target.x, target.y + distance * sin(p), target.z + distance * cos(p))
         cameraNode.position = SCNVector3(camPos.x, camPos.y, camPos.z)
         cameraNode.eulerAngles = SCNVector3(-p, 0, 0)
         if let bounds = view?.bounds.size, bounds.width > 0, bounds.height > 0 { viewSize = bounds }
         lookX = target.x
         lookZ = target.z
-        reach = max(12, tilesTall * 1.6)
+        reach = max(12, tilesTall * 1.6) * (1 + Stage3D.lookoutZoom * lookoutEase)
     }
 
     /// A stick pushed in a direction on screen, as the direction on the ground
@@ -3937,6 +3964,230 @@ final class Stage3D {
         }
     }
 
+    // MARK: Places to go (Dec 2026)
+
+    /// The ruined fort and the watchtowers - see POI and ToonPOIs.
+    private func buildPOIs(_ pois: [POI], mapSize: (width: Int, height: Int)) {
+        lookoutRings = []
+        for poi in pois {
+            let holder = SCNNode()
+            switch poi.kind {
+            case .fort:
+                if let wall = ToonModels.fortWall(poi.stones, mapWidth: mapSize.width, mapHeight: mapSize.height) {
+                    holder.addChildNode(wall)
+                }
+                // A little detail on the smooth wall (Dec 2026: "too simple ...
+                // the corner castle styled pillars and moss etc looked
+                // alright"): a pillar with battlements at each corner, moss on
+                // some of the wall's top, and a few stones in each fallen gap.
+                func hash(_ tile: GridPoint) -> Int {
+                    ((tile.col &* 73_856_093) ^ (tile.row &* 19_349_663)) & 0x7FFF_FFFF
+                }
+                let stones = Set(poi.stones)
+                let last = poi.size - 1
+                let top = ToonModels.wallHeight * 0.8
+                for row in 0...last {
+                    for col in 0...last where row == 0 || row == last || col == 0 || col == last {
+                        let tile = GridPoint(col: poi.origin.col + col, row: poi.origin.row + row)
+                        let h = hash(tile)
+                        let corner = (row == 0 || row == last) && (col == 0 || col == last)
+                        var piece: SCNNode?
+                        if stones.contains(tile) {
+                            if corner {
+                                piece = ToonModels.ruinBlock(variant: 0, corner: true)
+                            } else if Stage3D.fortMoss, h % 3 == 0 {
+                                piece = ToonModels.ruinMossCap(variant: h, top: top)
+                            }
+                        } else if col != poi.size / 2, row != poi.size / 2 {
+                            piece = ToonModels.rubble(variant: h)
+                            piece?.eulerAngles = SCNVector3(0, Float(h % 360) * .pi / 180, 0)
+                        }
+                        guard let piece else { continue }
+                        piece.position = SCNVector3(Float(tile.col) + 0.5, 0, -(Float(tile.row) + 0.5))
+                        holder.addChildNode(piece)
+                    }
+                }
+                // Old flagstones (Dec 2026: "more looking like tiles"), a few
+                // missing so the ground shows between.
+                let paving = ToonModels.flagstones(width: poi.size - 2, height: poi.size - 2,
+                                                   seed: poi.origin.col &* 31 &+ poi.origin.row)
+                paving.position = Stage3D.spot(poi.centre)
+                holder.addChildNode(paving)
+                scenery.append(Planted(node: holder, centre: poi.centre, radius: Double(poi.size)))
+            case .tower:
+                let tower = ToonModels.watchtower()
+                tower.position = Stage3D.spot(poi.centre)
+                // Its real shadow came and went with the camera (Dec 2026:
+                // "shadows on watch towers look weird in certain angles"):
+                // like the trees, a soft pool of shade instead.
+                tower.enumerateHierarchy { node, _ in node.castsShadow = false }
+                holder.addChildNode(tower)
+                let pool = Stage3D.contactShade()
+                pool.scale = SCNVector3(1.7, 1, 1.55)
+                pool.position = SCNVector3(Float(poi.centre.x) + 0.45, 0.012, -Float(poi.centre.y) - 0.5)
+                holder.addChildNode(pool)
+                for (dx, dz) in [(-0.72, -0.72), (0.72, -0.72), (-0.72, 0.72), (0.72, 0.72)] as [(Float, Float)] {
+                    let foot = Stage3D.contactShade()
+                    foot.scale = SCNVector3(0.32, 1, 0.32)
+                    foot.position = SCNVector3(Float(poi.centre.x) + dx, 0.014, -Float(poi.centre.y) + dz)
+                    holder.addChildNode(foot)
+                }
+                if GameConfig.POIs.lookout, let spot = poi.lookout {
+                    // Gold on the ground at the ladder's foot: stand here.
+                    let ring = SCNNode()
+                    let edge = ToonModels.flatRing(Toon.h("#FFC84A"))
+                    edge.scale = SCNVector3(0.42, 1, 0.42)
+                    ring.addChildNode(edge)
+                    let fill = ToonModels.flatDisc(Toon.h("#FFC84A"))
+                    fill.scale = SCNVector3(0.4, 1, 0.4)
+                    fill.opacity = 0.22
+                    ring.addChildNode(fill)
+                    ring.position = SCNVector3(Float(spot.col) + 0.5, 0.02, -(Float(spot.row) + 0.5))
+                    ring.castsShadow = false
+                    holder.addChildNode(ring)
+                    lookoutRings.append(ring)
+                }
+                scenery.append(Planted(node: holder, centre: poi.centre, radius: 6))
+            }
+            content.addChildNode(holder)
+        }
+    }
+
+    // MARK: The river (Dec 2026)
+
+    /// The river's bands, its bridges and its streaks - see ToonRiver.
+    private func buildRiver(_ river: River?) {
+        riverCourse = []
+        riverLengths = []
+        riverStreaks = []
+        riverMaterial = nil
+        guard let river else { return }
+        // Carried on well past the map's edge, over the ground that runs on
+        // beyond it, and faded out there (Dec 2026: "the water on the river
+        // abruptly ends at the world border").
+        var course = river.course
+        if course.count > 1 {
+            let reach = Double(TileMapRenderer.overhang)
+            let startDir = (course[0] - course[1]).normalized()
+            let endDir = (course[course.count - 1] - course[course.count - 2]).normalized()
+            let first = course[0], last = course[course.count - 1]
+            let steps = stride(from: 1.0, through: reach, by: 1.0)
+            let before = steps.reversed().map { first + startDir * $0 }
+            let after = steps.map { last + endDir * $0 }
+            course = before + course + after
+        }
+        riverCourse = course
+        riverHalfWidth = River.halfWidth
+        var lengths: [Double] = [0]
+        for index in 1..<course.count {
+            lengths.append(lengths[index - 1] + (course[index] - course[index - 1]).length)
+        }
+        riverLengths = lengths
+        content.addChildNode(ToonModels.riverBed(course, halfWidth: River.halfWidth))
+        // Where along the course each bridge stands, so the water lies calm
+        // under it rather than lapping over the planks.
+        let bridgesAlong = river.bridges.map { bridge -> Double in
+            var best = 0, bestDistance = Double.infinity
+            for index in course.indices {
+                let gap = (course[index] - bridge.centre).length
+                if gap < bestDistance { bestDistance = gap; best = index }
+            }
+            return lengths[best]
+        }
+        let water = ToonModels.riverWater(course, lengths: lengths, halfWidth: River.halfWidth,
+                                          bridgesAlong: bridgesAlong)
+        content.addChildNode(water.node)
+        riverMaterial = water.material
+
+        // Rocks standing out of the water near the banks and stones on the
+        // bed seen through it (Dec 2026, from Heath's reference pictures),
+        // kept clear of the bridges. Looks only - water blocks walking anyway.
+        if let total = lengths.last {
+            func roll(_ n: Double) -> Double { let x = sin(n * 12.9898) * 43758.5453; return x - floor(x) }
+            var along = 2.0, index = 0
+            while along < total - 2 {
+                index += 1
+                defer { along += 2.6 + roll(Double(index) * 3.1) * 2.4 }
+                guard let found = riverPoint(along),
+                      !river.bridges.contains(where: { ($0.centre - found.0).length < 2.8 }) else { continue }
+                let (point, direction) = found
+                let normal = Vec2(x: -direction.y, y: direction.x)
+                let pick = roll(Double(index) * 7.7)
+                let flip = roll(Double(index) * 5.3) < 0.5 ? -1.0 : 1.0
+                let node: SCNNode
+                let at: Vec2
+                if pick < 0.3 {
+                    at = point + normal * (flip * River.halfWidth * (0.6 + 0.25 * roll(Double(index) * 2.9)))
+                    node = ToonModels.riverRock(index)
+                } else if pick < 0.75 {
+                    at = point + normal * ((roll(Double(index) * 4.1) * 2 - 1) * River.halfWidth * 0.55)
+                    node = ToonModels.riverStone(index)
+                } else { continue }
+                node.position = Stage3D.spot(at, 0)
+                node.eulerAngles = SCNVector3(0, Float(roll(Double(index) * 9.3)) * 2 * Float.pi, 0)
+                content.addChildNode(node)
+                scenery.append(Planted(node: node, centre: at, radius: 1.5))
+            }
+        }
+
+        for bridge in river.bridges {
+            let model = ToonModels.bridge(length: bridge.length)
+            // Laid along x; turned when the crossing runs along the map's y.
+            if abs(bridge.along.y) > 0.5 { model.eulerAngles = SCNVector3(0, Float.pi / 2, 0) }
+            model.position = Stage3D.spot(bridge.centre, 0.1)
+            content.addChildNode(model)
+        }
+    }
+
+    /// The point `along` the course, and its direction there.
+    private func riverPoint(_ along: Double) -> (Vec2, Vec2)? {
+        guard riverCourse.count > 1, let total = riverLengths.last, total > 0 else { return nil }
+        let s = min(max(0, along), total)
+        var low = 0, high = riverLengths.count - 1
+        while high - low > 1 {
+            let mid = (low + high) / 2
+            if riverLengths[mid] <= s { low = mid } else { high = mid }
+        }
+        let a = riverCourse[low], b = riverCourse[high]
+        let span = max(0.0001, riverLengths[high] - riverLengths[low])
+        let t = (s - riverLengths[low]) / span
+        return (a + (b - a) * t, (b - a).normalized())
+    }
+
+    /// The streaks drift downstream, swell in, fade out and start again
+    /// somewhere else.
+    private func syncRiver() {
+        // The current runs on the game's clock - the view is not playing, so
+        // the shader's own time would stand still.
+        riverMaterial?.setValue(Float(time.truncatingRemainder(dividingBy: 1000)), forKey: "flowTime")
+        guard !riverStreaks.isEmpty, let total = riverLengths.last else { return }
+        for index in riverStreaks.indices {
+            var streak = riverStreaks[index]
+            var age = time - streak.born
+            if age >= streak.life {
+                streak.along = Double.random(in: 0..<total)
+                streak.side = Double.random(in: -0.6...0.6)
+                streak.born = time
+                streak.life = Double.random(in: 2.0...3.2)
+                age = 0
+            }
+            let along = streak.along + age * 0.75
+            guard let found = riverPoint(along), inView(found.0, pad: 1) else {
+                streak.node.isHidden = true
+                riverStreaks[index] = streak
+                continue
+            }
+            let (point, direction) = found
+            streak.node.isHidden = false
+            let normal = Vec2(x: -direction.y, y: direction.x)
+            let at = point + normal * (streak.side * riverHalfWidth)
+            streak.node.position = Stage3D.spot(at)
+            streak.node.eulerAngles = SCNVector3(0, Float(atan2(direction.y, direction.x)), 0)
+            streak.node.opacity = CGFloat(0.55 * sin(Double.pi * age / streak.life))
+            riverStreaks[index] = streak
+        }
+    }
+
     // MARK: Trees, cacti and rocks
 
     /// One model per tree patch, chosen by its biome - and now and then a rock
@@ -3950,6 +4201,8 @@ final class Stage3D {
             // The plains: big trees, the odd rock. No berry bushes (Dec 2026).
             case .plains: kind = roll < 12 ? .rock : .tree
             case .forest: kind = roll < 10 ? .rock : (roll < 50 ? .tree : .pine)
+            // Igloos were tried and taken out (Dec 2026: "remove igloos");
+            // ToonModels.Scenery.igloo is still there.
             case .snow: kind = roll < 25 ? .rock : .snowPine
             case .desert: kind = roll < 35 ? .sandRock : .cactus
             }
@@ -4071,9 +4324,17 @@ final class Stage3D {
     /// Far ones hidden. Never faded (Dec 2026): a tree is somewhere to hide,
     /// and it hides you whoever's screen it is.
     private func syncScenery(_ world: World) {
+        syncRiver()
+        // The lookout spots breathe, and brighten while you stand on one.
+        for ring in lookoutRings {
+            ring.opacity = lookout ? 1 : CGFloat(0.6 + 0.3 * sin(time * 2.4))
+        }
         for planted in scenery {
-            planted.node.isHidden = !inView(planted.centre, pad: 2)
-            guard !planted.node.isHidden else { continue }
+            // Only written when it changes (Dec 2026 performance pass) - every
+            // write is a SceneKit transaction, hundreds a frame.
+            let hidden = !inView(planted.centre, pad: max(2, Float(planted.radius)))
+            if planted.node.isHidden != hidden { planted.node.isHidden = hidden }
+            guard !hidden else { continue }
             let t = time + planted.phase
             switch planted.kind {
             case .tree, .pine, .snowPine:
@@ -5606,8 +5867,10 @@ final class Stage3D {
         let ring = ToonModels.flatRing(Toon.h("#FF8AD0"))
         ring.position = SCNVector3(ground.x, 0.06, ground.z)
         effects.addChildNode(ring)
+        // Out to the popper's real reach (Dec 2026), so you can see what it hit.
+        let reach = Float(GameConfig.Popper.peopleRadius)
         animate(ring, life: 0.35) { node, t in
-            let k = Float(0.25 + 1.2 * Stage3D.cubicOut(t))
+            let k = 0.25 + (reach - 0.25) * Float(Stage3D.cubicOut(t))
             node.scale = SCNVector3(k, 1, k)
             node.opacity = CGFloat(0.9 * (1 - t))
         }

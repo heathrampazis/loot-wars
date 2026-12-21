@@ -40,7 +40,7 @@ enum ProjectileSystem {
             // Walls stop bullets - including your own. You can walk through your
             // base, but you cannot shoot through it.
             let tile = GridPoint(containing: projectile.position)
-            if world.map.isOccupied(tile) {
+            if world.map.stopsShots(tile) {
                 // Stopped, as before - and a player's own wall takes the hit.
                 WallSystem.shot(tile, by: projectile, in: world)
                 continue

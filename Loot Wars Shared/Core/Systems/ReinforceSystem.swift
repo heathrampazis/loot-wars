@@ -105,15 +105,26 @@ enum ReinforceSystem {
     /// Whether this team has a built wall block still to reinforce - asked
     /// by the bots' supply (AISystem), now and then rather than every frame.
     static func hasWork(for team: TeamID, in world: World) -> Bool {
-        guard let claim = world.claim(for: team) else { return false }
+        workLeft(for: team, in: world, upTo: 1) > 0
+    }
+
+    /// How many of this team's built wall blocks are still plain, counting
+    /// no further than upTo (Dec 2026 - crates ease off reinforcements once
+    /// you carry enough for the rest).
+    static func workLeft(for team: TeamID, in world: World, upTo limit: Int = .max) -> Int {
+        guard let claim = world.claim(for: team) else { return 0 }
+        var count = 0
         for row in (claim.origin.row - 1)...(claim.origin.row + claim.size) {
             for col in (claim.origin.col - 1)...(claim.origin.col + claim.size) {
                 let tile = GridPoint(col: col, row: row)
                 if world.map.contains(tile), world.map[tile].blockOwner == team,
-                   !world.reinforced.contains(tile) { return true }
+                   !world.reinforced.contains(tile) {
+                    count += 1
+                    if count >= limit { return count }
+                }
             }
         }
-        return false
+        return count
     }
 
     /// A bot's: the slot to spend when it is stood by its own wall.

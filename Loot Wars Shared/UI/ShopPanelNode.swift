@@ -974,6 +974,44 @@ final class ShopPanelNode: SKNode {
 
     /// Lays the price tag out round its number: the token, a gap, the number,
     /// on a dark pill sized to fit.
+    /// A small flat tag in the card's top corner while its item is on sale
+    /// (Dec 2026) - "-40%". Made the first time it is needed.
+    private static func markSale(on card: Card, item: GameConfig.Shop.Item, fancy: Bool) {
+        guard let body = card.icon.parent else { return }
+        var tag = body.childNode(withName: "sale-tag")
+        guard let was = item.was, was > item.price else {
+            tag?.isHidden = true
+            return
+        }
+        if tag == nil {
+            let made = SKNode()
+            made.name = "sale-tag"
+            made.zPosition = 6
+            made.zRotation = 0.14
+            let plate = SKShapeNode(rect: CGRect(x: -22, y: -11, width: 44, height: 22), cornerRadius: 11)
+            plate.fillColor = SKColor(red: 0.89, green: 0.27, blue: 0.22, alpha: 1)
+            plate.strokeColor = SKColor(red: 0.62, green: 0.14, blue: 0.12, alpha: 1)
+            plate.lineWidth = 2
+            made.addChild(plate)
+            let words = GameLabel(fontNamed: "AvenirNext-Heavy")
+            words.name = "sale-words"
+            words.fontSize = 13
+            words.fontColor = .white
+            words.verticalAlignmentMode = .center
+            words.horizontalAlignmentMode = .center
+            words.zPosition = 1
+            made.addChild(words)
+            body.addChild(made)
+            tag = made
+        }
+        guard let tag else { return }
+        tag.isHidden = false
+        let off = Int((Double(was - item.price) / Double(was) * 100 / 10).rounded()) * 10
+        (tag.childNode(withName: "sale-words") as? SKLabelNode)?.text = "-\(off)%"
+        let top = fancy ? card.dress.node.position.y + faceTop - 8 : cardSize.height / 2 - 14
+        tag.position = CGPoint(x: cardSize.width / 2 - 16, y: top)
+    }
+
     private static func hangTag(_ dress: Dress, token: SKSpriteNode, price: SKLabelNode) {
         let tokenWidth = token.size.width
         let numberWidth = price.frame.width
@@ -1602,6 +1640,7 @@ final class ShopPanelNode: SKNode {
             card.glow.color = RenderPalette.colour(of: item.type.rarity)
             card.glow.alpha = 0.7 * RenderPalette.glowStrength(of: item.type.rarity)
             card.price.text = "\(item.price)"
+            ShopPanelNode.markSale(on: card, item: item, fancy: fancy)
             if fancy {
                 // The showcase card's layout - see Dress.
                 let lift = card.dress.node.position.y
