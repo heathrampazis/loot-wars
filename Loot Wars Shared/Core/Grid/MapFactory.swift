@@ -32,7 +32,8 @@ struct GeneratedMap {
     /// Kept so the world can start its own generator from the same number.
     let seed: UInt64
 
-    /// Where rare crates turn up: one spot beside each map arcade (Nov 2026).
+    /// Where rare crates turn up: the places worth going (Dec 2026) - see
+    /// MapFactory.rareSpots.
     /// Rare crates appear here and nowhere else - see World.tickRareSites.
     /// Empty for How to Play, which builds its own map.
     var rareSites: [GridPoint] = []
@@ -48,14 +49,32 @@ enum MapFactory {
         var rng = SeededRandom(seed: seed)
         var map = TileMap(width: GameConfig.Map.width, height: GameConfig.Map.height)
 
+        // Round, with the big mountain on its edge (Dec 2026) - see MapRim. In
+        // a different spot each match, from its own generator: anywhere from
+        // the north east round to the north west ("the mountain can spawn in
+        // different spots"). Never further south: the camera looks north, so
+        // there it would stand in front of the ground behind it.
+        var peakRng = SeededRandom(seed: seed ^ 0x3A7E_90D2_5C1B_F468)
+        let middle = Vec2(x: Double(map.width) / 2, y: Double(map.height) / 2)
+        let radius = GameConfig.Map.radius
+        let bearing = Double.pi / 2 + Double.random(in: -0.8...0.8, using: &peakRng)
+        map.rim = MapRim(centre: middle, radius: radius,
+                         mountain: Mountain(centre: middle + Vec2.fromAngle(bearing) * (radius + 0.8)))
+
         sealEdges(of: &map)
         let (claims, localTeam) = makeClaims(in: map, using: &rng)
         // After the bases, so region borders can bend round them.
         var biomes = BiomeFactory.generate(width: map.width, height: map.height,
-                                           seed: seed, around: claims)
-        // The river (Dec 2026), round the bases - see River. Moves any snow it
-        // touches, so after the biomes.
-        let river = RiverFactory.make(in: &map, around: claims, biomes: &biomes, seed: seed)
+                                           seed: seed, around: claims, rim: map.rim)
+        // The river (Dec 2026), round the bases - see River. Then the beach spot,
+        // and the snow, well
+        // away from it, from the beach and from every base.
+        let river = RiverFactory.make(in: &map, around: claims, seed: seed)
+        if let rim = map.rim {
+            map.rim?.cove = Cove.pick(on: rim, river: river, claims: Array(claims.values))
+            BiomeFactory.laySnow(&biomes, rim: rim, claims: Array(claims.values),
+                                 off: river?.keepClear ?? [], seed: seed)
+        }
         // Machines first: they are big and there are only a handful, so they get
         // the pick of the open ground, and the trees then grow round them. Crates
         // then fit around both.
@@ -98,7 +117,19 @@ enum MapFactory {
                 }
             }
         }
-        let keepClear = (river?.keepClear ?? []).union(pois.flatMap { poi -> [GridPoint] in
+        // The rare crates come at the places (Dec 2026: "at these interesting
+        // locations, spawn rare lootboxes commonly") - see rareSpots. Settled
+        // now, so no kiosk or tree is put on one.
+        var rareSites = rareSpots(in: map, pois: pois, river: river, claims: Array(claims.values))
+        var rareRoom = Set<GridPoint>()
+        for site in rareSites {
+            // Further below it, where a tree would hide it from the camera.
+            for dy in -3...1 {
+                for dx in -1...1 { rareRoom.insert(GridPoint(col: site.col + dx, row: site.row + dy)) }
+            }
+        }
+        for tile in rareRoom where map[tile] == .floor { clearMap[tile] = .stone }
+        let keepClear = (river?.keepClear ?? []).union(rareRoom).union(pois.flatMap { poi -> [GridPoint] in
             var tiles: [GridPoint] = []
             for row in (poi.origin.row - 1)...(poi.origin.row + poi.size) {
                 for col in (poi.origin.col - 1)...(poi.origin.col + poi.size) {
@@ -115,17 +146,7 @@ enum MapFactory {
         let arcades = placeArcades(in: clearMap, avoiding: claims, and: [], near: pois, using: &rng)
         let trees = plantTrees(in: map, biomes: biomes, avoiding: claims,
                                and: arcades, keepClear: keepClear, using: &rng)
-        // The rare crates come at the places (Dec 2026: "rare lootboxes should
-        // spawn in these locations and have kiosks nearby"): the fort's
-        // courtyard and the foot of each tower. With no places, one by each
-        // machine as before.
-        var rareSites: [GridPoint] = []
-        for poi in pois {
-            switch poi.kind {
-            case .fort: rareSites.append(GridPoint(col: poi.origin.col + poi.size / 2, row: poi.origin.row + poi.size / 2))
-            case .tower: if let foot = poi.lookout { rareSites.append(foot) }
-            }
-        }
+        // With no places, one by each machine as before.
         if rareSites.isEmpty {
             rareSites = findRareSites(around: arcades, in: clearMap, avoiding: claims, and: trees)
         }
@@ -173,6 +194,9 @@ enum MapFactory {
                                    using rng: inout SeededRandom) -> ([TeamID: BaseClaim], TeamID) {
         let centre = Vec2(x: Double(map.width) / 2, y: Double(map.height) / 2)
         let sector = 2 * Double.pi / Double(TeamID.count)
+        // Turned so the gap between two bases faces the mountain, wherever on
+        // the edge it is (Dec 2026).
+        let turn = map.rim?.mountain.map { ($0.centre - centre).angle } ?? sector / 2
 
         // Relaxed a tile at a time when a sector cannot find room, which the
         // measurement says happens on about three maps in a hundred. A layout that
@@ -188,13 +212,13 @@ enum MapFactory {
                 for _ in 0..<MapFactory.claimAttempts {
                     let jitter = GameConfig.Map.claimSectorJitter
                     let offset = Double.random(in: (0.5 - jitter)...(0.5 + jitter), using: &rng)
-                    let angle = (Double(index) + offset) * sector
+                    let angle = (Double(index) + offset) * sector + turn
 
                     let radius = Double.random(in: GameConfig.Map.claimRadius, using: &rng)
                     let spot = centre + Vec2.fromAngle(angle) * radius
                     let tile = MapFactory.clamped(spot, in: map)
 
-                    let clear = positions.allSatisfy {
+                    let clear = MapFactory.standsClear(tile, in: map) && positions.allSatisfy {
                         (Vec2(x: Double($0.col), y: Double($0.row))
                             - Vec2(x: Double(tile.col), y: Double(tile.row))).length >= spacing
                     } && MapFactory.leavesGap(tile, from: positions)
@@ -212,7 +236,7 @@ enum MapFactory {
                     // and move on. A map that is tight in one corner is a worse map;
                     // a generator that never returns is not a map at all.
                     if spacing < GameConfig.Map.claimSpacingFloor {
-                        placed = MapFactory.fallbackSpot(sector: index, of: sector, around: centre,
+                        placed = MapFactory.fallbackSpot(sector: index, of: sector, turned: turn, around: centre,
                                                          clearOf: positions, in: map)
                     }
                 }
@@ -249,30 +273,53 @@ enum MapFactory {
         }
     }
 
+    /// Whether a base centred here is well inside a round map (Dec 2026):
+    /// every corner a tile and a half off the mist, and clear of the mountain.
+    private static func standsClear(_ tile: GridPoint, in map: TileMap) -> Bool {
+        guard let rim = map.rim else { return true }
+        let half = Double(GameConfig.Map.claimSize) / 2
+        let centre = tile.center
+        for dx in [-half, half] {
+            for dy in [-half, half] {
+                let corner = Vec2(x: centre.x + dx, y: centre.y + dy)
+                if (corner - rim.centre).length > rim.radius - 1.4 { return false }
+            }
+        }
+        guard let mountain = rim.mountain else { return true }
+        let reach = GameConfig.Map.claimSize / 2 + 1
+        for dx in -reach...reach {
+            for dy in -reach...reach {
+                let spot = Vec2(x: centre.x + Double(dx), y: centre.y + Double(dy))
+                if mountain.contains(spot, grownBy: 1.6) { return false }
+            }
+        }
+        return true
+    }
+
     /// Where a sector's claim goes when no random spot fits even at the
     /// spacing floor: the first spot, walking out from the sector's middle
     /// (angle, then radius, in a fixed order so no random number is spent),
     /// that still leaves the gap. The sector's middle at the outer radius if
     /// even that fails, as before.
-    private static func fallbackSpot(sector index: Int, of sector: Double, around centre: Vec2,
+    private static func fallbackSpot(sector index: Int, of sector: Double, turned turn: Double, around centre: Vec2,
                                      clearOf placed: [GridPoint], in map: TileMap) -> GridPoint {
         let radii = GameConfig.Map.claimRadius
-        for step in 0...20 {
+        for step in 0...40 {
             let offset = 0.5 + Double((step + 1) / 2) * 0.025 * (step % 2 == 0 ? 1 : -1)
-            let angle = (Double(index) + offset) * sector
+            let angle = (Double(index) + offset) * sector + turn
             var radius = radii.upperBound
             while radius >= radii.lowerBound {
                 let tile = MapFactory.clamped(centre + Vec2.fromAngle(angle) * radius, in: map)
-                if leavesGap(tile, from: placed) { return tile }
+                if leavesGap(tile, from: placed), standsClear(tile, in: map) { return tile }
                 radius -= 0.5
             }
         }
-        let angle = (Double(index) + 0.5) * sector
+        let angle = (Double(index) + 0.5) * sector + turn
         return MapFactory.clamped(centre + Vec2.fromAngle(angle) * radii.upperBound, in: map)
     }
 
     /// How many spots a sector tries before the spacing is relaxed.
-    private static let claimAttempts = 40
+    private static let claimAttempts = 60
 
     /// Keeps a claim's centre far enough from the edge that its whole nine tiles,
     /// and the wall its owner will build round them, are on the map.
@@ -284,6 +331,16 @@ enum MapFactory {
     }
 
     private static func sealEdges(of map: inout TileMap) {
+        // A round map: everything past the circle, and the mountain (Dec 2026).
+        if map.rim != nil {
+            for row in 0..<map.height {
+                for col in 0..<map.width {
+                    let tile = GridPoint(col: col, row: row)
+                    if map.isRim(tile) { map[tile] = .stone }
+                }
+            }
+            return
+        }
         for col in 0..<map.width {
             map[GridPoint(col: col, row: 0)] = .stone
             map[GridPoint(col: col, row: map.height - 1)] = .stone
@@ -406,9 +463,11 @@ enum MapFactory {
             if (closest - candidate.centre).length < candidate.radius { return false }
         }
 
-        // Off the stone border by enough to walk between the two.
+        // Off the stone border by enough to walk between the two - or off the
+        // mist and the mountain, on a round map.
         let centre = candidate.centre
         let radius = candidate.radius
+        if let rim = map.rim { return rim.room(at: centre) - radius >= height }
         guard centre.x - radius >= 1 + width,
               centre.x + radius <= Double(map.width - 1) - width,
               centre.y - radius >= 1 + height,
@@ -490,6 +549,35 @@ extension MapFactory {
             placed.append(candidate)
         }
 
+        // Still short on a round map, where six bases leave little ground this far
+        // from all of them: the rest come a bit nearer to one, each wherever is
+        // furthest from any other kiosk, so no stretch is a long walk from one
+        // (Dec 2026: "maybe a couple more kiosks and watch towers"). The map's own
+        // pay no tokens out any more, so one clear tile round them is enough.
+        guard map.rim != nil else { return placed }
+        for (clearance, spacing) in GameConfig.Arcade.nearer where placed.count < GameConfig.Arcade.count {
+            var open: [Arcade] = []
+            for row in 2...(map.height - kind.height - 2) {
+                for col in 2...(map.width - kind.width - 2) {
+                    let candidate = Arcade(id: ArcadeID(0), kind: kind, origin: GridPoint(col: col, row: row),
+                                           owner: nil, emitTimer: 0)
+                    if isClear(candidate, in: map, of: [], trees: trees, claims: claims,
+                               margin: 1, clearance: clearance) { open.append(candidate) }
+                }
+            }
+            while placed.count < GameConfig.Arcade.count {
+                var best: (gap: Double, origin: GridPoint)?
+                for spot in open {
+                    var gap = 99.0
+                    for other in placed { gap = min(gap, (spot.centre - other.centre).length) }
+                    if let held = best, held.gap >= gap { continue }
+                    if gap >= spacing { best = (gap, spot.origin) }
+                }
+                guard let best else { break }
+                placed.append(Arcade(id: ArcadeID(placed.count), kind: kind, origin: best.origin, owner: nil,
+                                     emitTimer: Double(placed.count) * 0.7))
+            }
+        }
         return placed
     }
 
@@ -497,12 +585,14 @@ extension MapFactory {
                                 in map: TileMap,
                                 of placed: [Arcade],
                                 trees: [TreePatch],
-                                claims: [TeamID: BaseClaim]) -> Bool {
+                                claims: [TeamID: BaseClaim],
+                                margin: Int = GameConfig.Arcade.clearance,
+                                clearance: Double = GameConfig.Arcade.claimClearance) -> Bool {
         // Standing room, paying-out room, and room to WALK to what it pays out -
         // see Arcade.tiles(within:). A token on the ring with a tree behind it is
         // a token you can see and cannot reach, and that is most of what made the
         // machines on the map feel stingy.
-        for tile in candidate.tiles(within: GameConfig.Arcade.clearance) {
+        for tile in candidate.tiles(within: margin) {
             guard map.contains(tile), map[tile] == .floor else { return false }
             if trees.contains(where: { $0.overlaps(tile) }) { return false }
         }
@@ -517,7 +607,7 @@ extension MapFactory {
             let home = Box(lower: Vec2(x: Double(claim.origin.col), y: Double(claim.origin.row)),
                            upper: Vec2(x: Double(claim.origin.col + claim.size),
                                        y: Double(claim.origin.row + claim.size)))
-            if home.expanded(by: GameConfig.Arcade.claimClearance)
+            if home.expanded(by: clearance)
                 .intersects(candidate.hitbox) { return false }
         }
 
@@ -529,8 +619,91 @@ extension MapFactory {
 
 extension MapFactory {
 
-    /// The ruined fort, as near the middle as there is room, then the towers
-    /// out between the bases. Marks their stone into the map.
+    /// Where the fort goes: the nearest spot to the middle with a clear tile
+    /// all round it, off every base and the river. Tried in a fixed order.
+    static func fortSpot(in map: TileMap, bases: [BaseClaim], river: Set<GridPoint>) -> GridPoint? {
+        let size = GameConfig.POIs.fortSize
+        let gap = Int(GameConfig.POIs.claimClearance)
+        let mid = GridPoint(col: map.width / 2 - size / 2, row: map.height / 2 - size / 2)
+
+        func fits(_ origin: GridPoint) -> Bool {
+            for base in bases {
+                if origin.col < base.origin.col + base.size + gap, origin.col + size > base.origin.col - gap,
+                   origin.row < base.origin.row + base.size + gap, origin.row + size > base.origin.row - gap {
+                    return false
+                }
+            }
+            for row in (origin.row - 1)...(origin.row + size) {
+                for col in (origin.col - 1)...(origin.col + size) {
+                    let tile = GridPoint(col: col, row: row)
+                    if map[tile] != .floor || river.contains(tile) { return false }
+                }
+            }
+            return true
+        }
+
+        for radius in 0...14 {
+            for dRow in -radius...radius {
+                for dCol in -radius...radius where max(abs(dCol), abs(dRow)) == radius {
+                    let origin = GridPoint(col: mid.col + dCol, row: mid.row + dRow)
+                    if fits(origin) { return origin }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Where rare crates come: the fort's courtyard, the foot of each tower, the
+    /// windmill's door, the beach by the parasol, beside the pond's jetty and
+    /// at the foot of the mountain. In open ground, clear of the bases, and
+    /// never two together.
+    fileprivate static func rareSpots(in map: TileMap, pois: [POI], river: River?, claims: [BaseClaim]) -> [GridPoint] {
+        var sites: [GridPoint] = []
+        for poi in pois {
+            switch poi.kind {
+            case .fort: sites.append(GridPoint(col: poi.origin.col + poi.size / 2, row: poi.origin.row + poi.size / 2))
+            case .tower, .windmill: if let foot = poi.lookout { sites.append(foot) }
+            }
+        }
+        guard let rim = map.rim else { return sites }
+
+        func open(_ tile: GridPoint) -> Bool {
+            guard map[tile] == .floor, map.room(at: tile.center) >= TileMap.crateRoom else { return false }
+            if let river, river.keepClear.contains(tile) { return false }
+            if claims.contains(where: { $0.isNear(tile, within: BaseClaim.crateGap) }) { return false }
+            if pois.contains(where: { ($0.centre - tile.center).length < Double($0.size) / 2 + 2 }) { return false }
+            return !sites.contains(where: { ($0.center - tile.center).length < 6 })
+        }
+        /// The nearest open tile to a point, up to four away.
+        func add(near point: Vec2) {
+            let middle = GridPoint(containing: point)
+            var best: (gap: Double, tile: GridPoint)?
+            for dy in -4...4 {
+                for dx in -4...4 {
+                    let tile = GridPoint(col: middle.col + dx, row: middle.row + dy)
+                    let gap = (tile.center - point).length
+                    if let held = best, held.gap <= gap { continue }
+                    if open(tile) { best = (gap, tile) }
+                }
+            }
+            if let best { sites.append(best.tile) }
+        }
+        if let cove = rim.cove { add(near: cove.spot(on: rim, out: -2.6, along: 0.8)) }
+        if let jetty = river?.jetty, let first = jetty.tiles.first {
+            let across = Vec2(x: -jetty.along.y, y: jetty.along.x)
+            add(near: first.center - jetty.along * 2.5 + across * 2)
+        }
+        if let mountain = rim.mountain {
+            let inward = (rim.centre - mountain.centre).normalized()
+            var out = 5.0
+            while out < 14, mountain.room(at: mountain.centre + inward * out) < 1.8 { out += 0.25 }
+            add(near: mountain.centre + inward * out)
+        }
+        return sites
+    }
+
+    /// The ruined fort, as near the middle as there is room, then the windmill
+    /// and the towers out between the bases. Marks their stone into the map.
     fileprivate static func placePOIs(in map: inout TileMap,
                                       avoiding claims: [TeamID: BaseClaim],
                                       river: Set<GridPoint>,
@@ -539,7 +712,8 @@ extension MapFactory {
 
         /// Room for a footprint of `size` at `origin`: all floor with a ring of
         /// `margin` round it, well off every base and every other place.
-        func fits(_ origin: GridPoint, size: Int, margin: Int, spacing: Double) -> Bool {
+        func fits(_ origin: GridPoint, size: Int, margin: Int, spacing: Double,
+                  clearance: Double = GameConfig.POIs.claimClearance) -> Bool {
             for row in (origin.row - margin)...(origin.row + size - 1 + margin) {
                 for col in (origin.col - margin)...(origin.col + size - 1 + margin) {
                     let tile = GridPoint(col: col, row: row)
@@ -553,30 +727,20 @@ extension MapFactory {
                 let home = Box(lower: Vec2(x: Double(claim.origin.col), y: Double(claim.origin.row)),
                                upper: Vec2(x: Double(claim.origin.col + claim.size),
                                            y: Double(claim.origin.row + claim.size)))
-                if home.expanded(by: GameConfig.POIs.claimClearance).intersects(box) { return false }
+                if home.expanded(by: clearance).intersects(box) { return false }
             }
             let centre = Vec2(x: Double(origin.col) + Double(size) / 2, y: Double(origin.row) + Double(size) / 2)
             for other in placed where (other.centre - centre).length < spacing { return false }
+            // Not on the beach spot: that is a place already.
+            if let rim = map.rim, let cove = rim.cove,
+               (cove.spot(on: rim, out: -1, along: 0) - centre).length < 7.5 { return false }
             return true
         }
 
-        // The fort: the nearest spot to the middle that fits, from a few
-        // offsets tried in a fixed order.
+        // The fort: the nearest spot to the middle that fits. The river has
+        // already looked for it, so it leaves the room - see RiverFactory.
         let size = GameConfig.POIs.fortSize
-        let mid = GridPoint(col: map.width / 2 - size / 2, row: map.height / 2 - size / 2)
-        var fortAt: GridPoint?
-        search: for radius in 0...10 {
-            for dRow in -radius...radius {
-                for dCol in -radius...radius where max(abs(dCol), abs(dRow)) == radius {
-                    let origin = GridPoint(col: mid.col + dCol, row: mid.row + dRow)
-                    if fits(origin, size: size, margin: 1, spacing: 0) {
-                        fortAt = origin
-                        break search
-                    }
-                }
-            }
-        }
-        if let origin = fortAt {
+        if let origin = fortSpot(in: map, bases: Array(claims.values), river: river) {
             // The ring, open in the middle of every side, and fallen in at one
             // more spot on each side (never a corner).
             var stones: [GridPoint] = []
@@ -608,24 +772,52 @@ extension MapFactory {
             placed.append(POI(kind: .fort, origin: origin, size: size, stones: stones, lookout: nil))
         }
 
-        // The towers: anywhere that fits, well apart.
-        var towers = 0
-        for _ in 0..<400 {
-            guard towers < GameConfig.POIs.towerCount else { break }
-            let col = Int.random(in: 3...(map.width - 6), using: &rng)
-            let row = Int.random(in: 4...(map.height - 5), using: &rng)
-            let origin = GridPoint(col: col, row: row)
-            // The footings and the lookout below them (lower row = nearer the
-            // camera, so the ladder faces you).
-            guard fits(GridPoint(col: col, row: row - 1), size: 2, margin: 1,
-                       spacing: GameConfig.POIs.spacing),
-                  fits(origin, size: 2, margin: 1, spacing: GameConfig.POIs.spacing) else { continue }
-            let stones = [origin, GridPoint(col: col + 1, row: row),
-                          GridPoint(col: col, row: row + 1), GridPoint(col: col + 1, row: row + 1)]
+        // The windmill: one a map, so every spot is looked at, and if there is
+        // none with the usual room round it, a little less will do.
+        let mill = GameConfig.POIs.windmillSize
+        for (clearance, spacing) in [(GameConfig.POIs.claimClearance, GameConfig.POIs.spacing), (4.0, 10.0), (3.0, 9.0), (2.0, 8.0)] {
+            var spots: [GridPoint] = []
+            for row in 4...(map.height - mill - 3) {
+                for col in 3...(map.width - mill - 3) {
+                    let origin = GridPoint(col: col, row: row)
+                    if fits(origin, size: mill, margin: 1, spacing: spacing, clearance: clearance) { spots.append(origin) }
+                }
+            }
+            guard let origin = spots.randomElement(using: &rng) else { continue }
+            var stones: [GridPoint] = []
+            for row in 0..<mill {
+                for col in 0..<mill { stones.append(GridPoint(col: origin.col + col, row: origin.row + row)) }
+            }
             for tile in stones { map[tile] = .stone }
-            placed.append(POI(kind: .tower, origin: origin, size: 2, stones: stones,
-                              lookout: GridPoint(col: col, row: row - 1)))
-            towers += 1
+            placed.append(POI(kind: .windmill, origin: origin, size: mill, stones: stones,
+                              lookout: GridPoint(col: origin.col + mill / 2, row: origin.row - 1)))
+            break
+        }
+
+        // The towers: well apart, and like the windmill a little closer in if
+        // that is what it takes to have them all (Dec 2026: "maybe a couple more
+        // kiosks and watch towers").
+        for _ in 0..<GameConfig.POIs.towerCount {
+            for (clearance, spacing) in [(GameConfig.POIs.claimClearance, GameConfig.POIs.spacing), (4.0, 10.0), (3.0, 9.0)] {
+                var spots: [GridPoint] = []
+                for row in 4...(map.height - 5) {
+                    for col in 3...(map.width - 6) {
+                        // The footings and the lookout below them (lower row =
+                        // nearer the camera).
+                        let origin = GridPoint(col: col, row: row), below = GridPoint(col: col, row: row - 1)
+                        if fits(origin, size: 2, margin: 1, spacing: spacing, clearance: clearance),
+                           fits(below, size: 2, margin: 1, spacing: spacing, clearance: clearance) { spots.append(origin) }
+                    }
+                }
+                guard let origin = spots.randomElement(using: &rng) else { continue }
+                let col = origin.col, row = origin.row
+                let stones = [origin, GridPoint(col: col + 1, row: row),
+                              GridPoint(col: col, row: row + 1), GridPoint(col: col + 1, row: row + 1)]
+                for tile in stones { map[tile] = .stone }
+                placed.append(POI(kind: .tower, origin: origin, size: 2, stones: stones,
+                                  lookout: GridPoint(col: col, row: row - 1)))
+                break
+            }
         }
         return placed
     }
@@ -650,7 +842,7 @@ extension MapFactory {
             let tile = GridPoint(col: Int.random(in: 1...(map.width - 2), using: &rng),
                                  row: Int.random(in: 1...(map.height - 2), using: &rng))
 
-            guard map[tile] == .floor else { continue }
+            guard map[tile] == .floor, map.room(at: tile.center) >= TileMap.crateRoom else { continue }
 
             // Not inside anyone's base - the whole point is that you go out for
             // loot - and not hard up against one (Dec 2026).

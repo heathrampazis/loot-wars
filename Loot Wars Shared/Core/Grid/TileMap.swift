@@ -12,6 +12,8 @@ struct TileMap {
     let width: Int
     let height: Int
     private var tiles: [TileType]
+    /// The edge of a round map (Dec 2026) - see MapRim. Nil for a square one.
+    var rim: MapRim?
 
     init(width: Int, height: Int, filledWith fill: TileType = .floor) {
         self.width = width
@@ -34,6 +36,17 @@ struct TileMap {
             guard contains(point) else { return }
             tiles[point.row * width + point.col] = newValue
         }
+    }
+
+    /// Every tile with somebody's block on it, in row order. Read straight off
+    /// the array, for the places that go over the whole map each time a wall
+    /// changes (Dec 2026, performance).
+    var blocks: [(index: Int, owner: TeamID)] {
+        var found: [(index: Int, owner: TeamID)] = []
+        for index in tiles.indices {
+            if case .block(let owner) = tiles[index] { found.append((index, owner)) }
+        }
+        return found
     }
 
     /// Whether a tile stops a particular team from moving through it.
@@ -61,6 +74,10 @@ struct TileMap {
     /// that is not floor - except water, which they carry over (Dec 2026).
     func stopsShots(_ point: GridPoint) -> Bool {
         let tile = self[point]
+        // A round map's edge (Dec 2026): you stand right up to the circle, so
+        // you may be on a tile that is mostly mist. A shot goes on until the
+        // whole tile is past the edge, or it would stop in the barrel.
+        if tile == .stone, let rim, isRim(point) { return rim.room(at: point.center) < -0.75 }
         return tile != .floor && tile != .water
     }
 }

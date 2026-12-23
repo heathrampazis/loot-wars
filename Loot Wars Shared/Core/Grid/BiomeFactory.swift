@@ -1,11 +1,13 @@
 // Splits a map into a handful of wobbly biome regions, the same way every time for a seed.
 
+import Foundation
+
 enum BiomeFactory {
     static func generate(width: Int, height: Int, seed: UInt64,
-                         around claims: [TeamID: BaseClaim]) -> BiomeMap {
+                         around claims: [TeamID: BaseClaim], rim: MapRim? = nil) -> BiomeMap {
         // Its own generator, so adding biomes never shifts the rest of the map's random draws.
         var rng = SeededRandom(seed: seed ^ 0xB10E_5EED_CAFE_F00D)
-        let sites = placeSites(width: width, height: height, using: &rng)
+        let sites = placeSites(width: width, height: height, rim: rim, using: &rng)
         let warp = WarpField(width: width, height: height, using: &rng)
 
         func region(col: Int, row: Int) -> Biome {
@@ -58,6 +60,73 @@ enum BiomeFactory {
         }
     }
 
+    // MARK: - Snow
+
+    /// How far snow keeps from the edge of a round map, in tiles.
+    private static let snowShore: Double = 6
+
+    /// On a round map the snow is one patch well inland (Dec 2026: "snow should
+    /// never be in the edges as it looks weird near the beach"), and never at
+    /// the river or under a base. Whatever snow the regions had turns to
+    /// plains, and a new patch goes where there is the most room for one.
+    static func laySnow(_ biomes: inout BiomeMap, rim: MapRim, claims: [BaseClaim],
+                        off wet: Set<GridPoint>, seed: UInt64) {
+        for row in 0..<biomes.height {
+            for col in 0..<biomes.width where biomes[GridPoint(col: col, row: row)] == .snow {
+                biomes[GridPoint(col: col, row: row)] = .plains
+            }
+        }
+
+        var rng = SeededRandom(seed: seed ^ 0x5203_F1A4_E0C7_9B3D)
+        let turn = Double.random(in: 0...(2 * Double.pi), using: &rng)
+        /// How far out the patch goes in each direction: about eight tiles.
+        func reach(_ away: Vec2) -> Double {
+            let a = away.angle
+            let two: Double = 0.9 * sin(2 * a + turn), three: Double = 0.6 * sin(3 * a + turn * 2)
+            return 8 + two + three
+        }
+        func open(_ tile: GridPoint) -> Bool {
+            if rim.radius - (tile.center - rim.centre).length < snowShore { return false }
+            if wet.contains(tile) { return false }
+            return !claims.contains(where: { $0.isNear(tile, within: 1) })
+        }
+        /// The open ground round a point, all joined up - so never both banks.
+        func patch(round middle: Vec2) -> Set<GridPoint> {
+            let start = GridPoint(containing: middle)
+            guard open(start) else { return [] }
+            var found: Set<GridPoint> = [start]
+            var frontier = [start]
+            while let tile = frontier.popLast() {
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let next = GridPoint(col: tile.col + dx, row: tile.row + dy)
+                    let away = next.center - middle
+                    if found.contains(next) || away.length > reach(away) || !open(next) { continue }
+                    found.insert(next)
+                    frontier.append(next)
+                }
+            }
+            return found
+        }
+
+        var best: Set<GridPoint> = []
+        for out in [0.0, 4, 8, 12, 16] {
+            for step in 0..<12 {
+                let angle = turn + Double(step) / 12 * 2 * Double.pi
+                let found = patch(round: rim.centre + Vec2.fromAngle(angle) * out)
+                if found.count > best.count { best = found }
+                if out == 0 { break }
+            }
+        }
+        for tile in best {
+            // Thin bits and single tiles poking out are left off.
+            var beside = 0
+            for dy in -1...1 {
+                for dx in -1...1 where best.contains(GridPoint(col: tile.col + dx, row: tile.row + dy)) { beside += 1 }
+            }
+            if beside >= 6 { biomes[tile] = .snow }
+        }
+    }
+
     // MARK: - Regions
 
     private struct Site {
@@ -66,7 +135,7 @@ enum BiomeFactory {
     }
 
     // Every biome appears at least once; the extra regions lean towards plains.
-    private static func placeSites(width: Int, height: Int,
+    private static func placeSites(width: Int, height: Int, rim: MapRim?,
                                    using rng: inout SeededRandom) -> [Site] {
         var kinds = Biome.allCases
         let extras = max(0, GameConfig.Biomes.regionCount - kinds.count)
@@ -86,6 +155,8 @@ enum BiomeFactory {
                 for _ in 0..<60 {
                     let spot = Vec2(x: Double.random(in: margin...(Double(width) - margin), using: &rng),
                                     y: Double.random(in: margin...(Double(height) - margin), using: &rng))
+                    // On the ground, not out in the mist, or a biome could go missing.
+                    if let rim, rim.room(at: spot) < 2 { continue }
                     if sites.allSatisfy({ ($0.position - spot).length >= spacing }) {
                         placed = spot
                         break

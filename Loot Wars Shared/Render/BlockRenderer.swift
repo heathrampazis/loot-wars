@@ -86,47 +86,44 @@ final class BlockRenderer {
         var seen: Set<GridPoint> = []
         seen.reserveCapacity(walls.count)
 
-        for row in 0..<map.height {
-            for col in 0..<map.width {
-                let point = GridPoint(col: col, row: row)
-                guard let owner = map[point].blockOwner else { continue }
+        for (index, owner) in map.blocks {
+            let point = GridPoint(col: index % map.width, row: index / map.width)
 
-                seen.insert(point)
+            seen.insert(point)
 
-                let shape = mask(at: point, owner: owner, in: map)
+            let shape = mask(at: point, owner: owner, in: map)
 
-                // Already drawn, and drawn correctly. The common case by far - a
-                // block laid on one side of a base leaves every wall on the other
-                // three sides exactly as it was.
-                if let existing = walls[point], existing.owner == owner {
-                    guard existing.mask != shape else { continue }
+            // Already drawn, and drawn correctly. The common case by far - a
+            // block laid on one side of a base leaves every wall on the other
+            // three sides exactly as it was.
+            if let existing = walls[point], existing.owner == owner {
+                guard existing.mask != shape else { continue }
 
-                    existing.sprite.texture = texture(for: TextureKey(mask: shape, team: owner))
-                    walls[point]?.mask = shape
-                    continue
-                }
+                existing.sprite.texture = texture(for: TextureKey(mask: shape, team: owner))
+                walls[point]?.mask = shape
+                continue
+            }
 
-                // Changed hands, which means the old sprite is the wrong colour.
-                walls[point]?.sprite.removeFromParent()
+            // Changed hands, which means the old sprite is the wrong colour.
+            walls[point]?.sprite.removeFromParent()
 
-                let sprite = SKSpriteNode(texture: texture(for: TextureKey(mask: shape,
-                                                                          team: owner)),
-                                          size: size)
-                sprite.position = GridGeometry.pointAtCentre(of: point)
-                sprite.zPosition = BlockRenderer.wallZ
+            let sprite = SKSpriteNode(texture: texture(for: TextureKey(mask: shape,
+                                                                      team: owner)),
+                                      size: size)
+            sprite.position = GridGeometry.pointAtCentre(of: point)
+            sprite.zPosition = BlockRenderer.wallZ
 
-                node.addChild(sprite)
-                walls[point] = Wall(sprite: sprite, owner: owner, mask: shape)
+            node.addChild(sprite)
+            walls[point] = Wall(sprite: sprite, owner: owner, mask: shape)
 
-                // A new wall grows up out of the ground rather than appearing
-                // whole: small, a little past full size, then settled.
-                if drawnOnce {
-                    sprite.setScale(0.2)
-                    let grow = SKAction.scale(to: 1.1, duration: 0.16)
-                    grow.timingMode = .easeOut
-                    sprite.run(.sequence([grow, .scale(to: 1, duration: 0.1)]))
-                    onWallBuilt?(point)
-                }
+            // A new wall grows up out of the ground rather than appearing
+            // whole: small, a little past full size, then settled.
+            if drawnOnce {
+                sprite.setScale(0.2)
+                let grow = SKAction.scale(to: 1.1, duration: 0.16)
+                grow.timingMode = .easeOut
+                sprite.run(.sequence([grow, .scale(to: 1, duration: 0.1)]))
+                onWallBuilt?(point)
             }
         }
         drawnOnce = true

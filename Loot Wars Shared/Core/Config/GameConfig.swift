@@ -985,8 +985,14 @@ enum GameConfig {
         /// 52 -> 48 (Dec 2026): "make the map a tad smaller now that there is
         /// less players" - six teams rather than eight (TeamID.count).
         /// 48 -> 46 (Dec 2026): "make the map a tad tad smaller".
-        static let width = 46
-        static let height = 46
+        /// 46 square -> a circle 56 across (Dec 2026): "utilise a circular map".
+        /// The grid is two tiles bigger than the circle. A circle that only
+        /// just held the old square's ground had no room for the mountain, the
+        /// lake and the fort as well as six bases, so there is about a tenth
+        /// more ground to walk on than there was.
+        static let radius: Double = 28
+        static let width = 58
+        static let height = 58
 
         /// How many tree clumps to try to place. Placement can fail when a spot is
         /// already taken, so treat this as a target rather than a guarantee.
@@ -995,7 +1001,8 @@ enum GameConfig {
         /// 35 -> 30 (Dec 2026) with the 52-tile map, the same density again.
         /// 30 -> 26 (Dec 2026) with the 48-tile map.
         /// 26 -> 24 (Dec 2026) with the 46-tile map.
-        static let treePatchCount = 24
+        /// 24 -> 27 (Dec 2026) with the round map, the same density.
+        static let treePatchCount = 27
 
         /// Clumps are square, and either of these sizes.
         static let treePatchSizes = [2, 3]
@@ -1039,7 +1046,9 @@ enum GameConfig {
         /// one-tile overshoot of claimMargin, and neighbours about fifteen tiles
         /// apart at the inner edge (six sectors, not eight).
         /// 14...18 (Dec 2026) with the 46-tile map, the same overshoot.
-        static let claimRadius: ClosedRange<Double> = 14...18
+        /// 16...20 (Dec 2026) on the round map. Every corner is checked against
+        /// the mist, the mountain and the river's pool - see standsClear.
+        static let claimRadius: ClosedRange<Double> = 16...20
 
         /// How far round its own eighth of the map a claim may wander, as a share
         /// of that sector.
@@ -3108,7 +3117,10 @@ enum GameConfig {
         static let lookout = false
         /// The fort's side, in tiles: a courtyard of size - 2 inside the ring.
         static let fortSize = 7
-        static let towerCount = 2
+        static let towerCount = 3   // 2 -> 3 (Dec 2026: "maybe a couple more kiosks and watch towers")
+        /// The windmill's side, in tiles (Dec 2026: "I want to also add the
+        /// windmill").
+        static let windmillSize = 3
         /// Tiles kept between a place and any base. 3 -> 5 (Dec 2026: "dont
         /// spawn too close to bases so there is enough room and space").
         static let claimClearance: Double = 5
@@ -3913,10 +3925,14 @@ enum GameConfig {
         /// 20 / 10 / 45...65 -> 10 / 5 / 25...35 (Nov 2026, 3x faster) ->
         /// 30 / 15 / 60...90 (Nov 2026): "rare lootboxes are spawning too
         /// often". And never more than rareSiteCap standing at once.
-        static let rareSiteFirst: Double = 30
-        static let rareSiteStagger: Double = 15
-        static let rareSiteRespawn: ClosedRange<Double> = 60...90
-        static let rareSiteCap = 1
+        /// 30 / 15 / 60...90, one at once -> 20 / 8 / 40...60, three at once
+        /// (Dec 2026): "at these interesting locations, spawn rare lootboxes
+        /// commonly". There are about seven sites now - see
+        /// MapFactory.rareSpots.
+        static let rareSiteFirst: Double = 20
+        static let rareSiteStagger: Double = 8
+        static let rareSiteRespawn: ClosedRange<Double> = 40...60
+        static let rareSiteCap = 3
 
         /// How many rungs a rare crate lifts the gear it rolls (Nov 2026). Was
         /// one; two makes a rare crate the best thing on the map rather than a
@@ -4207,7 +4223,9 @@ enum GameConfig {
         /// 20 -> 18 (Dec 2026) with the 52-tile map, density held.
         /// 18 -> 15 (Dec 2026) with the 48-tile map and six players.
         /// 15 -> 14 (Dec 2026) with the 46-tile map.
-        static let lootboxCount = 28   // 14 -> 20 -> 28 (Dec 2026: "spawn more lootboxes")
+        /// 14 -> 20 -> 28 (Dec 2026: "spawn more lootboxes").
+        /// 28 -> 31 (Dec 2026) with the round map, density held.
+        static let lootboxCount = 31
 
         /// Minimum distance between two lootboxes, in tiles, so they do not cluster.
         static let lootboxSpacing: Double = 3.0   // 3.5 -> 3.0 so 28 fit
@@ -4610,7 +4628,11 @@ enum GameConfig {
         /// Six (Dec 2026: "I want there to be some more shops around the map"):
         /// in the 3D world these are the shop kiosks, and four left whole
         /// stretches of the map a long walk from one.
-        static let count = 9   // 6 -> 9 (Dec 2026: "add more shops around the place")
+        ///
+        /// Seven (Dec 2026: "maybe a couple more kiosks"). It said nine, but on the
+        /// round map only none to two ever found room; now all seven do - see
+        /// nearer.
+        static let count = 7
 
         /// Footprint in tiles. The art measures 496 x 808 opaque pixels - a ratio
         /// of 0.61 against the 0.67 of a 2 x 3 block, close enough to sit on the
@@ -4894,6 +4916,9 @@ enum GameConfig {
 
         /// Minimum gap between two machines, in tiles.
         static let spacing: Double = 12   // 16 -> 12 so nine fit
+        /// When that leaves too few on a round map: how far the rest keep from a
+        /// base, and from each other, tried in turn (Dec 2026).
+        static let nearer: [(clearance: Double, spacing: Double)] = [(4, 10), (3, 8)]
 
         /// How far a machine keeps from any claim. Tokens are supposed to be worth
         /// leaving home for.

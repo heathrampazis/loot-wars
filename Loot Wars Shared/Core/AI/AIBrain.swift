@@ -2951,11 +2951,25 @@ enum AIBrain {
             return
         }
         guard river.crosses(from: actor.position, to: target) else { return }
+        let here = river.bank(at: actor.position)
+        // The same side as the target, with a bend of the river or the lake in
+        // the way (Dec 2026): no bridge helps, so lean off the water and walk
+        // round.
+        if let here, river.bank(at: target) == here {
+            let round = (target - actor.position).normalized() + river.awayFromWater(at: actor.position) * 0.9
+            if round.length > 0.05 { state.desiredHeading = round.normalized() }
+            return
+        }
         var best: (cost: Double, entry: Vec2)?
         for bridge in river.bridges {
             let (a, b) = bridge.ends
             // In at the end on this side, out at the other.
-            let near = river.crosses(from: actor.position, to: a) ? b : a
+            let near: Vec2
+            if let here, let sideA = river.bank(at: a) {
+                near = sideA == here ? a : b
+            } else {
+                near = river.crosses(from: actor.position, to: a) ? b : a
+            }
             let away = near == a ? b : a
             let cost = (near - actor.position).length + bridge.length + (target - away).length
             if best == nil || cost < best!.cost { best = (cost, near) }
@@ -4700,8 +4714,9 @@ enum AIBrain {
         let width = Double(world.map.width)
         let height = Double(world.map.height)
 
-        // 0 while comfortably inside, rising to 1 at the very edge.
-        let closeness = max(
+        // 0 while comfortably inside, rising to 1 at the very edge - the mist
+        // or the mountain on a round map (Dec 2026).
+        let closeness = world.map.rim.map { (margin - $0.room(at: actor.position)) / margin } ?? max(
             max(margin - actor.position.x, actor.position.x - (width - margin)),
             max(margin - actor.position.y, actor.position.y - (height - margin))
         ) / margin
