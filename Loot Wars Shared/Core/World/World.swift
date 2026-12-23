@@ -423,7 +423,7 @@ final class World {
     func atLookout(_ actor: Actor) -> Bool {
         guard GameConfig.POIs.lookout else { return false }
         return pois.contains { poi in
-            guard let spot = poi.lookout else { return false }
+            guard poi.kind == .tower, let spot = poi.lookout else { return false }
             return (spot.center - actor.position).length <= GameConfig.POIs.lookoutReach
         }
     }
@@ -1064,27 +1064,37 @@ final class World {
     private func freshCrateTile(leaving old: GridPoint) -> GridPoint? {
         let spacing = GameConfig.Loot.lootboxSpacing
         let size = Bodies.solid ? Bodies.lootboxSize : GameConfig.Loot.lootboxSize
+        func fits(_ tile: GridPoint) -> Bool {
+            guard map[tile] == .floor, !treeTiles.contains(tile), !structureOccupies(tile) else { return false }
+            let centre = tile.center
+            if (centre - old.center).length < GameConfig.Loot.respawnMoveAway { return false }
+            // Back from the bases too (Dec 2026).
+            if claims.values.contains(where: { $0.isNear(tile, within: BaseClaim.crateGap) }) { return false }
+            if lootboxes.values.contains(where: { ($0.position - centre).length < spacing }) { return false }
+            if rareSites.contains(where: { ($0.center - centre).length < spacing }) { return false }
+            guard map.room(at: centre) >= TileMap.crateRoom else { return false }
+
+            let boxed = Box(tile: tile)
+            if arcades.values.contains(where: { $0.hitbox.expanded(by: 1).intersects(boxed) }) { return false }
+
+            let footprint = Box(centre: centre, size: size)
+            return !actors.values.contains(where: { $0.isAlive && $0.hitbox.intersects(footprint) })
+        }
+
+        // Tiles picked blind until one fits (Dec 2026, lag spikes): as fair as
+        // drawing one from the list of all that do, without testing the whole
+        // map - thousands of tiles - in the one frame a crate comes back.
+        for _ in 0..<300 {
+            let tile = GridPoint(col: Int.random(in: 1..<(map.width - 1), using: &rng),
+                                 row: Int.random(in: 1..<(map.height - 1), using: &rng))
+            if fits(tile) { return tile }
+        }
+
+        // Hardly anywhere left: look at all of it.
         var candidates: [GridPoint] = []
-
         for row in 1..<(map.height - 1) {
-            for col in 1..<(map.width - 1) {
-                let tile = GridPoint(col: col, row: row)
-                guard map[tile] == .floor, !treeTiles.contains(tile), !structureOccupies(tile) else { continue }
-                // Back from the bases too (Dec 2026).
-                if claims.values.contains(where: { $0.isNear(tile, within: BaseClaim.crateGap) }) { continue }
-
-                let centre = tile.center
-                if (centre - old.center).length < GameConfig.Loot.respawnMoveAway { continue }
-                if lootboxes.values.contains(where: { ($0.position - centre).length < spacing }) { continue }
-                if rareSites.contains(where: { ($0.center - centre).length < spacing }) { continue }
-
-                let boxed = Box(tile: tile)
-                if arcades.values.contains(where: { $0.hitbox.expanded(by: 1).intersects(boxed) }) { continue }
-
-                let footprint = Box(centre: centre, size: size)
-                if actors.values.contains(where: { $0.isAlive && $0.hitbox.intersects(footprint) }) { continue }
-
-                candidates.append(tile)
+            for col in 1..<(map.width - 1) where fits(GridPoint(col: col, row: row)) {
+                candidates.append(GridPoint(col: col, row: row))
             }
         }
 

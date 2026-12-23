@@ -52,7 +52,9 @@ final class TileMapRenderer {
     }
 
     // One pixel per tile, including the overhang.
-    func bakeImage(of map: TileMap, biomes: BiomeMap) -> UIImage {
+    // sand: which tiles are beach instead of their biome - see ToonIsland.Shore.
+    // plain: no darkening past the edge - the 3D world has mist there instead (Dec 2026).
+    func bakeImage(of map: TileMap, biomes: BiomeMap, plain: Bool = false, sand: ((GridPoint) -> Bool)? = nil) -> UIImage {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
@@ -69,7 +71,10 @@ final class TileMapRenderer {
 
             for row in -reach..<(map.height + reach) {
                 for col in -reach..<(map.width + reach) {
-                    cgContext.setFillColor(colour(col: col, row: row, in: map, biomes: biomes).cgColor)
+                    let beach = sand?(GridPoint(col: col, row: row)) ?? false
+                    let tone = beach ? TileMapRenderer.sandTone(col + row)
+                        : colour(col: col, row: row, in: map, biomes: biomes, plain: plain)
+                    cgContext.setFillColor(tone.cgColor)
 
                     // Images run top-down, tile space runs bottom-up, so flip the row.
                     cgContext.fill(CGRect(x: CGFloat(col + reach),
@@ -81,10 +86,16 @@ final class TileMapRenderer {
         }
     }
 
-    private func colour(col: Int, row: Int, in map: TileMap, biomes: BiomeMap) -> SKColor {
+    /// The beach's two checker tones.
+    private static func sandTone(_ sum: Int) -> SKColor {
+        sum % 2 == 0 ? SKColor(red: 0.965, green: 0.895, blue: 0.69, alpha: 1)
+            : SKColor(red: 0.94, green: 0.865, blue: 0.65, alpha: 1)
+    }
+
+    private func colour(col: Int, row: Int, in map: TileMap, biomes: BiomeMap, plain: Bool) -> SKColor {
         // Blocks get plain ground baked underneath them; they are drawn as sprites on top.
         let ground = checker(biomes[GridPoint(col: col, row: row)], col: col, row: row)
-        guard map[GridPoint(col: col, row: row)] == .stone else { return ground }
+        guard !plain, map[GridPoint(col: col, row: row)] == .stone else { return ground }
 
         // The edge ring and everything past it is the same ground, darkening the further out it is.
         let out = max(1 - col, col - (map.width - 2), 1 - row, row - (map.height - 2), 1)

@@ -152,4 +152,59 @@ extension ToonModels {
             g.add(roof, Toon.X(F3(0, deck + 1.05, 0)), towerRoof, 1)
         }
     }
+
+    /// The mockup's windmill: a cream tower on a stone foot, a coral cap, a
+    /// green door with a round window over it, and four sails on a hub of their
+    /// own so they can turn. Its square of ground is solid, so its corners have
+    /// things stood in them: sacks, a barrel, hay.
+    static func windmill() -> (node: SCNNode, sails: SCNNode) {
+        let size: Float = 0.72
+        let cream = Toon.h("#F8E8C6"), beam = Toon.h("#A9713F"), dark = Toon.h("#8A5834")
+        let body = cached("poi-windmill", scale: 1, shadow: false) { whole in
+            let g = whole.sub(Toon.X(F3(0, 0, 0), F3(0, 0, 0), size))
+            let tower: [F2] = [F2(0, 0), F2(1.75, 0), F2(1.79, 0.2), F2(1.72, 1), F2(1.5, 2.4), F2(1.34, 3.5),
+                               F2(1.2, 4.45), F2(1.1, 4.7), F2(0, 4.7)]
+            g.add(Toon.lathe(tower, 56), Toon.X(), cream, 1)
+            g.add(Toon.rcyl(1.98, 0.6, 0.12, 56, 5), Toon.X(F3(0, 0.3, 0)), Toon.h("#B9C1CC"), 1)
+            let cap: [F2] = [F2(0, 0), F2(1.38, 0), F2(1.54, 0.12), F2(1.44, 0.45), F2(1.2, 0.8), F2(0.76, 1.24),
+                             F2(0.36, 1.44), F2(0, 1.5)]
+            g.add(Toon.lathe(cap, 56), Toon.X(F3(0, 4.6, 0)), Toon.h("#EC7A5E"), 1)
+            // The door, a step, and the round window.
+            g.add(Toon.rbox(1.12, 1.75, 0.3, 0.1, 5), Toon.X(F3(0, 1.0, 1.72), F3(-5, 0, 0)), dark, 1)
+            g.add(Toon.rbox(0.82, 1.45, 0.2, 0.08, 5), Toon.X(F3(0, 0.94, 1.86), F3(-5, 0, 0)), Toon.h("#3DA27E"), 1)
+            g.add(Toon.sphere(0.07, 12), Toon.X(F3(0.26, 0.95, 1.98)), Toon.h("#FFC24A"), 0)
+            g.add(Toon.rcyl(0.36, 0.16, 0.05, 32, 4), Toon.X(F3(0, 3.02, 1.42), F3(82, 0, 0)), beam, 1)
+            g.add(Toon.rcyl(0.25, 0.2, 0.04, 28, 4), Toon.X(F3(0, 3.02, 1.45), F3(82, 0, 0)), Toon.h("#A9DDEB"), 0)
+            g.add(Toon.rcyl(0.16, 1.1, 0.05, 20, 3), Toon.X(F3(0, 5, 1.5), F3(90, 0, 0)), dark, 1)
+
+            let sack = Toon.h("#E9D3A4"), hay = Toon.h("#F0CB62")
+            for (x, z, r) in [(-1.2, 1.18, 0.26), (-1.24, 0.72, 0.22), (-0.8, 1.27, 0.2)] as [(Float, Float, Float)] {
+                whole.add(Toon.sphere(r, 24), Toon.X(F3(x, r * 0.95, z), F3(0, 0, 0), F3(1, 1.15, 0.95)), sack, 1)
+                whole.add(Toon.rcyl(r * 0.36, 0.1, 0.03, 16, 3), Toon.X(F3(x, r * 2.12, z)), sack, 1)
+            }
+            whole.add(Toon.rcyl(0.27, 0.56, 0.07, 28, 4), Toon.X(F3(1.2, 0.28, 1.18)), beam, 1)
+            for y in [0.15, 0.41] as [Float] {
+                whole.add(Toon.rcyl(0.285, 0.06, 0.02, 28, 3), Toon.X(F3(1.2, y, 1.18)), Toon.h("#5B6472"), 0)
+            }
+            for x in [-1.18, 1.18] as [Float] {
+                whole.add(Toon.rcyl(0.3, 0.55, 0.06, 28, 4), Toon.X(F3(x, 0.3, -1.18), F3(0, 0, 90)), hay, 1)
+            }
+        }
+        let sails = cached("poi-windmill-sails", scale: 1, shadow: false) { whole in
+            for k in 0..<4 {
+                let g = whole.sub(Toon.X(F3(0, 0, 0), F3(0, 0, Float(k) * 90), size))
+                g.add(Toon.rbox(0.18, 3.3, 0.16, 0.05, 4), Toon.X(F3(0, 1.65, 0)), beam, 1)
+                g.add(Toon.rbox(0.85, 2.3, 0.09, 0.04, 4), Toon.X(F3(0.46, 2, 0)), Toon.h("#FFF3D6"), 1)
+                for j in 0..<3 {
+                    g.add(Toon.rbox(0.86, 0.08, 0.05, 0.02, 2), Toon.X(F3(0.46, 1.3 + Float(j) * 0.65, 0.06)), beam, 0)
+                }
+            }
+            whole.add(Toon.sphere(0.26 * size, 20), Toon.X(F3(0, 0, 0.1)), Toon.h("#FFD34D"), 1)
+        }
+        sails.position = SCNVector3(0, 5 * size, 2.05 * size)
+        let node = SCNNode()
+        node.addChildNode(body)
+        node.addChildNode(sails)
+        return (node, sails)
+    }
 }

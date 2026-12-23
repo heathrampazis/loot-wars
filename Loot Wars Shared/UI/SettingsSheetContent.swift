@@ -62,7 +62,8 @@ final class SettingsSheetContent: MenuSheetContent {
     private enum Row: Int, CaseIterable {
         // No time of day: each match rolls its own (Dec 2026) - see Stage3D.
         // Difficulty under vibration, and no dev mode (Dec 2026).
-        case sound, vibration, difficulty, leftHanded, tips, about
+        // Ocean or fog round the map under difficulty (Dec 2026).
+        case sound, vibration, difficulty, surround, leftHanded, tips, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -85,6 +86,10 @@ final class SettingsSheetContent: MenuSheetContent {
     private var difficultyLabel: SKLabelNode?
     private var difficultyDetailLabel: SKLabelNode?
 
+    // What is round the map - see Prefs.ocean.
+    private var surroundButton: SKShapeNode?
+    private var surroundLabel: SKLabelNode?
+
     /// What the chosen difficulty means, in a few words.
     private var difficultyDetail: String {
         switch Prefs.difficulty {
@@ -103,9 +108,9 @@ final class SettingsSheetContent: MenuSheetContent {
     func layOut(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
         self.width = width
         node.removeAllChildren()
-        // Down to 37 rather than 44 on the shortest screen, so every row still
-        // fit on an SE.
-        rowHeight = max(37, min(SettingsSheetContent.rowHeight,
+        // Down to 32 rather than 44 on the shortest screen, so every row still
+        // fits on an SE.
+        rowHeight = max(32, min(SettingsSheetContent.rowHeight,
                                 (maxHeight / CGFloat(Row.allCases.count)).rounded(.down)))
 
         for row in Row.allCases {
@@ -141,6 +146,10 @@ final class SettingsSheetContent: MenuSheetContent {
             case .difficulty:
                 difficultyDetailLabel = addLabels("Difficulty", detail: difficultyDetail, y: centreY)
                 addDifficultyButton(y: centreY)
+
+            case .surround:
+                addLabels("Around the map", detail: "From your next match", y: centreY)
+                addSurroundButton(y: centreY)
 
             case .tips:
                 addLabels("Tips", detail: "Hints while you play", y: centreY)
@@ -190,6 +199,13 @@ final class SettingsSheetContent: MenuSheetContent {
             paintDifficultyButton()
             difficultyButton?.run(.sequence([.scale(to: 0.9, duration: 0.05),
                                              .scale(to: 1, duration: 0.12)]))
+
+        case .surround:
+            Prefs.ocean.toggle()
+            SoundPlayer.shared.play(.select)
+            paintSurroundButton()
+            surroundButton?.run(.sequence([.scale(to: 0.9, duration: 0.05),
+                                           .scale(to: 1, duration: 0.12)]))
 
         case .tips:
             Prefs.tipsOn.toggle()
@@ -265,7 +281,30 @@ final class SettingsSheetContent: MenuSheetContent {
     /// Easy, Medium, Hard or Hardcore, on a pill. Tapping the row steps to the
     /// next one round; the next match is played on whichever it shows.
     private func addDifficultyButton(y: CGFloat) {
-        let size = CGSize(width: 92, height: 30)
+        let made = pill(y: y)
+        difficultyButton = made.button
+        difficultyLabel = made.label
+        paintDifficultyButton()
+    }
+
+    /// Ocean or Fog, on the same pill.
+    private func addSurroundButton(y: CGFloat) {
+        let made = pill(y: y)
+        surroundButton = made.button
+        surroundLabel = made.label
+        paintSurroundButton()
+    }
+
+    private func paintSurroundButton() {
+        let tone = Prefs.ocean ? RenderPalette.menuInfo : RenderPalette.menuSettings
+        surroundButton?.fillColor = tone.face
+        surroundButton?.strokeColor = tone.edge
+        surroundLabel?.attributedText = Sheet.text(Prefs.ocean ? "Ocean" : "Fog", size: 13, weight: .bold,
+                                                   colour: .white)
+    }
+
+    private func pill(y: CGFloat) -> (button: SKShapeNode, label: SKLabelNode) {
+        let size = CGSize(width: 92, height: min(30, rowHeight - 5))
         let button = SKShapeNode(rect: CGRect(x: -size.width / 2, y: -size.height / 2,
                                               width: size.width, height: size.height),
                                  cornerRadius: size.height / 2)
@@ -278,10 +317,7 @@ final class SettingsSheetContent: MenuSheetContent {
         label.horizontalAlignmentMode = .center
         label.zPosition = 1
         button.addChild(label)
-
-        difficultyButton = button
-        difficultyLabel = label
-        paintDifficultyButton()
+        return (button, label)
     }
 
     private func paintDifficultyButton() {

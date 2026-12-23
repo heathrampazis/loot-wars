@@ -60,6 +60,9 @@ enum ToonModels {
 
     static func clearCache() { cache.removeAll() }
 
+    /// Every model made so far.
+    static var built: [SCNNode] { Array(cache.values) }
+
     // MARK: - Small helpers shared by the items
 
     private static func capX(_ g: TG, _ len: Float, _ r: Float, _ M: float4x4, _ col: Col, _ o: Float = 1) {
@@ -217,7 +220,7 @@ enum ToonModels {
     }
 
     /// An outline with every corner rounded. Anticlockwise.
-    private static func fillet(_ pts: [F2], _ radii: [Float], _ k: Int) -> [F2] {
+    static func fillet(_ pts: [F2], _ radii: [Float], _ k: Int) -> [F2] {
         var out: [F2] = []
         let n = pts.count
         for i in 0..<n {
@@ -287,7 +290,7 @@ enum ToonModels {
     }
 
     /// The outline extruded `depth` along z, its edges rounded by `bevel`.
-    private static func slab(_ pts: [F2], _ depth: Float, _ bevel: Float, _ k: Int) -> Mesh {
+    static func slab(_ pts: [F2], _ depth: Float, _ bevel: Float, _ k: Int) -> Mesh {
         var m = Mesh()
         let n = pts.count
         let normals: [F2] = (0..<n).map { i in
@@ -2368,10 +2371,15 @@ enum ToonModels {
     /// What stands on a tree patch in 3D. Leafy trees on the plains, pines in
     /// the forest and the snow, cacti in the desert - and a rock now and then
     /// anywhere. Built a patch's radius of 1 across; shown at its radius.
-    enum Scenery { case tree, shrub, pine, snowPine, cactus, rock, sandRock, grass, flowers, igloo }
+    enum Scenery { case tree, shrub, pine, snowPine, cactus, rock, sandRock, grass, flowers, igloo, palm }
 
     static func scenery(_ kind: Scenery) -> SCNNode {
-        cached("scenery-\(kind)", scale: 1.1) { g in
+        cached("scenery-\(kind)", scale: 1.1) { addScenery(kind, to: $0) }
+    }
+
+    /// The same, built into a bigger model - the pines on the mountain.
+    static func addScenery(_ kind: Scenery, to g: TG) {
+        do {
             let trunk = Toon.h("#8A5A40")
             switch kind {
             case .tree:
@@ -2446,6 +2454,8 @@ enum ToonModels {
                               Toon.X(F3(0, tier.y + tier.h * 0.45, 0)), snow)
                     }
                 }
+            case .palm:
+                ToonIsland.addPalm(to: g)
             case .cactus:
                 let green = Toon.h("#5FB36A")
                 g.add(Toon.rcyl(0.3, 1.5, 0.3, 32, 10), Toon.X(F3(0, 0.75, 0)), green)

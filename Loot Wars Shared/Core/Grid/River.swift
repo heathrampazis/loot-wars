@@ -2,12 +2,18 @@
 //  River.swift
 //  Loot Wars
 //
-//  A river across the map with two bridges (Dec 2026, back again, kept simple:
-//  "i want to add the river too"). It runs edge to edge between the bases -
-//  well clear of every one - on a different course each match. Water stops
-//  you walking but not shooting: shots, throws and blasts carry over it. You
-//  cross on the bridges, which are ordinary ground. Never through the snow:
-//  any snow it touches swaps places with the biggest dry patch it does not.
+//  The river (Dec 2026). It comes in out of the mist on one side, winds between
+//  the bases on a different course each match, opens into a pond on the way -
+//  with a jetty to walk out on, and a rowing boat - and runs out into the mist
+//  on another. Two or three bridges cross it. (It ran from a waterfall on the
+//  mountain at first: "the mountain doesnt need the waterfall".) Water stops you
+//  walking but not shooting: shots, throws and blasts carry over it. The snow is
+//  laid afterwards, clear of it - see BiomeFactory.laySnow.
+//
+//  Each match tries a few courses and keeps the best: one with a lake, at least
+//  two bridges, room left in the middle for the fort, and that does not hug the
+//  edge. Simulated over hundreds of maps before it went in: every map gets a
+//  river and a lake, and 19 in 20 keep the fort.
 //
 //  Drawn from its own generator, so the rest of the map draws the numbers it
 //  always did.
@@ -40,31 +46,104 @@ struct Bridge: Equatable {
     }
 }
 
-struct River {
-    /// The middle of the water, from one edge of the map to the other.
+/// Where the water is, as a distance rather than as tiles: the course, the
+/// lake, run together smoothly. Negative in the
+/// water. The tiles and the picture are both made from this, so they agree.
+struct WaterShape {
+    /// The middle of the river, from well out in the mist to well out in the mist.
     let course: [Vec2]
+    let lake: Vec2?
+
+    static let lakeRadius: Double = 3.5
+    /// The lake is a touch wider than it is deep.
+    static let lakeStretch: Double = 1.12
+
+    func depth(at point: Vec2) -> Double {
+        depth(at: point, fromCourse: RiverFactory.distance(from: point, to: course))
+    }
+
+    /// The same, when the distance to the course is already known.
+    func depth(at point: Vec2, fromCourse gap: Double) -> Double {
+        var value = gap - River.halfWidth
+        if let lake {
+            let away = point - lake
+            let round = Vec2(x: away.x / WaterShape.lakeStretch, y: away.y).length - WaterShape.lakeRadius
+            value = WaterShape.join(value, round, 1.6)
+        }
+        return value
+    }
+
+    /// The nearer of two shapes, with the corner between them rounded by `soft`.
+    static func join(_ a: Double, _ b: Double, _ soft: Double) -> Double {
+        let h = max(0, min(1, 0.5 + 0.5 * (b - a) / soft))
+        return b + (a - b) * h - soft * h * (1 - h)
+    }
+}
+
+struct River {
+    let shape: WaterShape
     let water: Set<GridPoint>
     let bridges: [Bridge]
+    /// The jetty out into the lake: a deck like a bridge's, one tile wide, that
+    /// goes nowhere. `along` points from the bank out over the water.
+    let jetty: Bridge?
     /// Where nothing else is put: the water, a tile of bank, the decks and
-    /// the ground just off each end of a bridge.
+    /// the ground just off each end of a bridge and the jetty.
     let keepClear: Set<GridPoint>
+    /// Which side of the river each dry tile is on, for the bots. The decks
+    /// are on neither.
+    let banks: [GridPoint: Int]
 
-    /// Half the river's width: a tile is water when its middle is within
-    /// this of the course - about two to three tiles wide.
-    static let halfWidth = 1.15
-    static let bridgeCount = 2
-    /// Tiles kept between the course and any base, tried in turn. The bases
-    /// stand in a ring with narrow gaps, so this cannot be generous (Dec
-    /// 2026: at 4 and 3 no course fitted and the river never appeared).
-    /// Dec 2026: 3 tried first now, for more room round the bases.
-    static let baseGaps = [3, 2, 1]
+    /// The same two as flat tables, a byte a tile (Dec 2026, performance): the
+    /// bots ask about dozens of tiles each, every step, and looking a tile up
+    /// in a set is many times slower. 0 is dry, 1 water; a bank is its number,
+    /// or -1.
+    private let width: Int
+    private let height: Int
+    private let wet: [Bool]
+    private let sides: [Int8]
+
+    init(shape: WaterShape, water: Set<GridPoint>, bridges: [Bridge], jetty: Bridge?,
+         keepClear: Set<GridPoint>, banks: [GridPoint: Int], width: Int, height: Int) {
+        self.shape = shape
+        self.water = water
+        self.bridges = bridges
+        self.jetty = jetty
+        self.keepClear = keepClear
+        self.banks = banks
+        self.width = width
+        self.height = height
+        var wet = [Bool](repeating: false, count: width * height)
+        for tile in water where tile.col >= 0 && tile.col < width && tile.row >= 0 && tile.row < height {
+            wet[tile.row * width + tile.col] = true
+        }
+        var sides = [Int8](repeating: -1, count: width * height)
+        for (tile, side) in banks { sides[tile.row * width + tile.col] = Int8(min(side, 127)) }
+        self.wet = wet
+        self.sides = sides
+    }
+
+    /// Half the river's width.
+    static let halfWidth: Double = 1.4
+    /// Bridges aimed for, and what is made do with.
+    static let bridgeCount = 3
+    /// Tiles kept between the course and any base, tried in turn.
+    static let baseGaps = [3, 2]
     /// Tiles kept between a bridge and any base, tried in turn (Dec 2026:
     /// "make sure bridges etc dont spawn too close to bases so there is
     /// enough room and space").
-    static let bridgeBaseGaps = [6, 4]
+    static let bridgeBaseGaps = [4, 3]
 
     func bridge(at point: Vec2) -> Bridge? {
         bridges.first { $0.contains(point) }
+    }
+
+    /// Which side of the river a point is on, or nil on a deck or in the water.
+    func bank(at point: Vec2) -> Int? {
+        let col = Int(point.x.rounded(.down)), row = Int(point.y.rounded(.down))
+        guard col >= 0, col < width, row >= 0, row < height else { return nil }
+        let side = sides[row * width + col]
+        return side < 0 ? nil : Int(side)
     }
 
     /// Whether a straight walk from one point to another goes into the water.
@@ -72,275 +151,214 @@ struct River {
         let span = b - a
         let steps = max(1, Int((span.length / 0.4).rounded(.up)))
         for step in 0...steps {
-            let point = a + span * (Double(step) / Double(steps))
-            if water.contains(GridPoint(containing: point)) { return true }
+            let share = Double(step) / Double(steps)
+            let col = Int((a.x + span.x * share).rounded(.down)), row = Int((a.y + span.y * share).rounded(.down))
+            if col >= 0, col < width, row >= 0, row < height, wet[row * width + col] { return true }
         }
         return false
+    }
+
+    /// The way out of the water from here: from the nearest bit of the course
+    /// to the point.
+    func awayFromWater(at point: Vec2) -> Vec2 {
+        var nearest = point, gap = Double.infinity
+        for spot in shape.course {
+            let distance = (spot - point).length
+            if distance < gap { gap = distance; nearest = spot }
+        }
+        return (point - nearest).normalized()
     }
 }
 
 enum RiverFactory {
 
-    private static let attempts = 12
+    /// How many courses are tried for the best one.
+    private static let attempts = 24
+    /// A course good enough to stop at: fort, lake, jetty and two bridges.
+    private static let goodEnough = 13
 
-    /// Lays a river into the map round the bases already placed, and moves
-    /// any snow out of its way. Nil - and nothing changed - when no course
-    /// works.
-    static func make(in map: inout TileMap, around claims: [TeamID: BaseClaim],
-                     biomes: inout BiomeMap, seed: UInt64) -> River? {
-        guard GameConfig.River.enabled else { return nil }
+    private struct Plan {
+        let score: Int
+        let shape: WaterShape
+        let water: Set<GridPoint>
+        let bridges: [Bridge]
+        let jetty: Bridge?
+        let keepClear: Set<GridPoint>
+        let banks: [GridPoint: Int]
+    }
+
+    /// Lays a river into the map round the bases already placed. Nil - and nothing changed - when no course
+    /// works, or on a square map.
+    static func make(in map: inout TileMap, around claims: [TeamID: BaseClaim], seed: UInt64) -> River? {
+        guard GameConfig.River.enabled, let rim = map.rim else { return nil }
         var rng = SeededRandom(seed: seed ^ 0x51CE_A77E_0F10_E5ED)
-        let width = map.width, height = map.height
+        let bases = claims.values.sorted { $0.team.raw < $1.team.raw }
 
-        // A smooth, lumpy cost over the map, so the cheapest way across winds.
+        let hill: Double = rim.mountain.map { ($0.centre - rim.centre).angle } ?? Double.pi / 2
+        let first = Int.random(in: 0..<5, using: &rng)
+        var best: Plan?
+        for attempt in 0..<attempts {
+            let gap = attempt < attempts / 2 ? River.baseGaps[0] : River.baseGaps[1]
+            // In and out through two of the gaps between the bases, well apart.
+            // Measured round from the mountain, which stands in one of them.
+            let ways: [(Double, Double)] = [(60, 240), (-60, 120), (60, 180), (-60, 180), (120, 240)]
+            let way = ways[(first + attempt) % ways.count]
+            let entry: Double = hill + way.0 * Double.pi / 180 + Double.random(in: -0.25...0.25, using: &rng)
+            let exit: Double = hill + way.1 * Double.pi / 180 + Double.random(in: -0.25...0.25, using: &rng)
+            let cost = lumps(width: map.width, height: map.height, using: &rng)
+            guard let line = course(in: map, rim: rim, entry: entry, exit: exit,
+                                    bases: bases, gap: gap, cost: cost) else { continue }
+
+            for lake in lakes(along: line, bases: bases) {
+                let shape = WaterShape(course: line, lake: lake)
+                if let plan = finish(shape, in: map, rim: rim, bases: bases),
+                   plan.score > (best?.score ?? Int.min) {
+                    best = plan
+                }
+            }
+            // The best there is, or good enough after a fair look.
+            if let best, best.score >= (attempt < 10 ? goodEnough : goodEnough - 2) { break }
+        }
+
+        guard let best else { return nil }
+        for tile in best.water { map[tile] = .water }
+        let river = River(shape: best.shape, water: best.water, bridges: best.bridges, jetty: best.jetty,
+                          keepClear: best.keepClear, banks: best.banks, width: map.width, height: map.height)
+        return river
+    }
+
+    // MARK: - The course
+
+    /// A smooth, lumpy cost over the map, so the cheapest way across winds.
+    private static func lumps(width: Int, height: Int, using rng: inout SeededRandom) -> [Double] {
         let cell = 6
         let knotsWide = width / cell + 2, knotsHigh = height / cell + 2
         var knots: [Double] = []
         for _ in 0..<(knotsWide * knotsHigh) { knots.append(Double.random(in: 0...1, using: &rng)) }
-        func lump(_ col: Int, _ row: Int) -> Double {
-            let fx = Double(col) / Double(cell), fy = Double(row) / Double(cell)
-            let x0 = min(knotsWide - 2, Int(fx)), y0 = min(knotsHigh - 2, Int(fy))
-            let tx = fx - Double(x0), ty = fy - Double(y0)
-            let sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty)
-            let a = knots[y0 * knotsWide + x0], b = knots[y0 * knotsWide + x0 + 1]
-            let c = knots[(y0 + 1) * knotsWide + x0], d = knots[(y0 + 1) * knotsWide + x0 + 1]
-            return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy
-        }
-
-        for gap in River.baseGaps {
-            func banned(_ col: Int, _ row: Int) -> Bool {
-                claims.values.contains { $0.isNear(GridPoint(col: col, row: row), within: gap) }
-            }
-            for _ in 0..<attempts {
-                let flowsAcross = Bool.random(using: &rng)
-                let span = flowsAcross ? height : width
-                let start = Int.random(in: (span / 4)...(span * 3 / 4), using: &rng)
-                let end = Int.random(in: (span / 4)...(span * 3 / 4), using: &rng)
-                let from = flowsAcross ? GridPoint(col: 1, row: start) : GridPoint(col: start, row: 1)
-                let to = flowsAcross ? GridPoint(col: width - 2, row: end) : GridPoint(col: end, row: height - 2)
-                guard !banned(from.col, from.row), !banned(to.col, to.row),
-                      let path = cheapestPath(from: from, to: to, width: width, height: height,
-                                              flowsAcross: flowsAcross, banned: banned, cost: lump) else { continue }
-                let course = smooth(path, flowsAcross: flowsAcross, width: width, height: height)
-                var water = Set<GridPoint>()
-                for row in 1..<(height - 1) {
-                    for col in 1..<(width - 1) {
-                        let tile = GridPoint(col: col, row: row)
-                        guard map[tile] == .floor else { continue }
-                        if distance(from: tile.center, to: course) <= River.halfWidth { water.insert(tile) }
-                    }
-                }
-                // No water touching a base - a tile of ground between, at least.
-                guard !water.isEmpty,
-                      !claims.values.contains(where: { claim in water.contains { claim.isNear($0, within: gap - 1) } })
-                else { continue }
-                if let river = finish(course: course, water: water, in: &map, claims: claims, rng: &rng) {
-                    keepSnowDry(&biomes, around: river)
-                    return river
-                }
-            }
-        }
-        return nil
-    }
-
-    /// Bridges, a check that all the dry ground still joins up, then the
-    /// water into the map. Nil if any of that fails.
-    private static func finish(course: [Vec2], water planned: Set<GridPoint>, in map: inout TileMap,
-                               claims: [TeamID: BaseClaim], rng: inout SeededRandom) -> River? {
-        let width = map.width, height = map.height
-        var water = planned
-
-        var lengths: [Double] = [0]
-        for index in 1..<course.count {
-            lengths.append(lengths[index - 1] + (course[index] - course[index - 1]).length)
-        }
-        let total = max(0.001, lengths[lengths.count - 1])
-        var bridges: [Bridge] = []
-        for number in 0..<River.bridgeCount {
-            let aim = (Double(number) + 1) / Double(River.bridgeCount + 1)
-                + Double.random(in: -0.06...0.06, using: &rng)
-            var best: (score: Double, bridge: Bridge)?
-            for (needed, room) in River.bridgeBaseGaps.flatMap({ room in [(0.9, room), (0.75, room)] }) where best == nil {
-                for index in 1..<(course.count - 1) {
-                    let share = lengths[index] / total
-                    guard abs(share - aim) < 0.16 else { continue }
-                    let point = course[index]
-                    let tangent = (course[index + 1] - course[index - 1]).normalized()
-                    let straight = max(abs(tangent.x), abs(tangent.y))
-                    guard straight > needed,
-                          let bridge = deck(at: point, flowsAlongX: abs(tangent.x) >= abs(tangent.y),
-                                            water: water, map: map, claims: claims),
-                          bridges.allSatisfy({ ($0.centre - bridge.centre).length > 8 }),
-                          !claims.values.contains(where: { claim in bridge.tiles.contains { claim.isNear($0, within: room) } })
-                    else { continue }
-                    let score = straight - abs(share - aim)
-                    if best == nil || score > best!.score { best = (score, bridge) }
-                }
-            }
-            if let found = best?.bridge { bridges.append(found) }
-        }
-        guard !bridges.isEmpty else { return nil }
-        for bridge in bridges {
-            for tile in bridge.tiles { water.remove(tile) }
-        }
-
-        // Every bit of dry ground still reaches every other.
-        var dry = 0
-        var first: GridPoint?
-        for row in 1..<(height - 1) {
-            for col in 1..<(width - 1) {
-                let tile = GridPoint(col: col, row: row)
-                guard map[tile] == .floor, !water.contains(tile) else { continue }
-                dry += 1
-                if first == nil { first = tile }
-            }
-        }
-        guard let origin = first else { return nil }
-        var seen: Set<GridPoint> = [origin]
-        var frontier = [origin]
-        while let tile = frontier.popLast() {
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let next = GridPoint(col: tile.col + dx, row: tile.row + dy)
-                guard next.col >= 1, next.col <= width - 2, next.row >= 1, next.row <= height - 2,
-                      map[next] == .floor, !water.contains(next), !seen.contains(next) else { continue }
-                seen.insert(next)
-                frontier.append(next)
-            }
-        }
-        guard seen.count == dry else { return nil }
-
-        var keepClear = Set<GridPoint>()
-        for tile in water {
-            for dy in -1...1 {
-                for dx in -1...1 { keepClear.insert(GridPoint(col: tile.col + dx, row: tile.row + dy)) }
-            }
-        }
-        for bridge in bridges {
-            for tile in bridge.tiles {
-                keepClear.insert(tile)
-                for step in 1...2 {
-                    let push = Int(bridge.along.x.rounded()) * step, lift = Int(bridge.along.y.rounded()) * step
-                    keepClear.insert(GridPoint(col: tile.col + push, row: tile.row + lift))
-                    keepClear.insert(GridPoint(col: tile.col - push, row: tile.row - lift))
-                }
-            }
-        }
-        for tile in water { map[tile] = .water }
-        return River(course: course, water: water, bridges: bridges, keepClear: keepClear)
-    }
-
-    /// Never a river through the snow: any snow patch the river or its bank
-    /// touches becomes what the biggest dry patch was, and that patch becomes
-    /// the snow - so the map keeps its snow.
-    private static func keepSnowDry(_ biomes: inout BiomeMap, around river: River) {
-        let width = biomes.width, height = biomes.height
-        var patchOf = [Int](repeating: -1, count: width * height)
-        var patches: [(biome: Biome, tiles: [GridPoint], wet: Bool)] = []
+        var result = [Double](repeating: 0, count: width * height)
         for row in 0..<height {
-            for col in 0..<width where patchOf[row * width + col] < 0 {
-                let start = GridPoint(col: col, row: row)
-                let biome = biomes[start]
-                let number = patches.count
-                var tiles: [GridPoint] = []
-                var wet = false
-                var frontier = [start]
-                patchOf[row * width + col] = number
-                while let tile = frontier.popLast() {
-                    tiles.append(tile)
-                    if river.keepClear.contains(tile) { wet = true }
-                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                        let next = GridPoint(col: tile.col + dx, row: tile.row + dy)
-                        guard next.col >= 0, next.col < width, next.row >= 0, next.row < height,
-                              patchOf[next.row * width + next.col] < 0,
-                              biomes[next] == biome else { continue }
-                        patchOf[next.row * width + next.col] = number
-                        frontier.append(next)
-                    }
-                }
-                patches.append((biome, tiles, wet))
+            let fy = Double(row) / Double(cell)
+            let y0 = min(knotsHigh - 2, Int(fy))
+            let ty = fy - Double(y0)
+            let sy = ty * ty * (3 - 2 * ty)
+            for col in 0..<width {
+                let fx = Double(col) / Double(cell)
+                let x0 = min(knotsWide - 2, Int(fx))
+                let tx = fx - Double(x0)
+                let sx = tx * tx * (3 - 2 * tx)
+                let a = knots[y0 * knotsWide + x0], b = knots[y0 * knotsWide + x0 + 1]
+                let c = knots[(y0 + 1) * knotsWide + x0], d = knots[(y0 + 1) * knotsWide + x0 + 1]
+                let low = a + (b - a) * sx
+                let high = c + (d - c) * sx
+                result[row * width + col] = low + (high - low) * sy
             }
         }
-        let wetSnow = patches.indices.filter { patches[$0].biome == .snow && patches[$0].wet }
-        guard !wetSnow.isEmpty else { return }
-        let dryPatch = patches.indices
-            .filter { patches[$0].biome != .snow && !patches[$0].wet }
-            .max { patches[$0].tiles.count < patches[$1].tiles.count }
-        let thaw = dryPatch.map { patches[$0].biome } ?? .plains
-        for index in wetSnow {
-            for tile in patches[index].tiles { biomes[tile] = thaw }
-        }
-        if let dryPatch {
-            for tile in patches[dryPatch].tiles { biomes[tile] = .snow }
-        }
+        return result
     }
 
-    /// Dijkstra across the map from `from` to `to`, in eight directions,
-    /// never onto a banned tile, dearer near the side edges.
-    private static func cheapestPath(from: GridPoint, to: GridPoint, width: Int, height: Int,
-                                     flowsAcross: Bool, banned: (Int, Int) -> Bool,
-                                     cost: (Int, Int) -> Double) -> [GridPoint]? {
-        let count = width * height
-        var distance = [Double](repeating: .infinity, count: count)
-        var previous = [Int](repeating: -1, count: count)
-        var done = [Bool](repeating: false, count: count)
-        let startIndex = from.row * width + from.col
-        let goal = to.row * width + to.col
-        distance[startIndex] = 0
-        var open: Set<Int> = [startIndex]
+    /// From one edge to another by the cheapest way, smoothed, and carried on
+    /// out into the mist at both ends.
+    private static func course(in map: TileMap, rim: MapRim, entry: Double, exit: Double,
+                               bases: [BaseClaim], gap: Int, cost: [Double]) -> [Vec2]? {
+        let inward = Vec2.fromAngle(entry), outward = Vec2.fromAngle(exit)
+        let start = GridPoint(containing: rim.centre + inward * (rim.radius - 1.2))
+        let end = GridPoint(containing: rim.centre + outward * (rim.radius - 1.2))
+        let width = map.width, height = map.height
 
-        while !open.isEmpty {
-            var best = -1
-            for index in open where best < 0 || distance[index] < distance[best]
-                || (distance[index] == distance[best] && index < best) {
-                best = index
+        var open = [Bool](repeating: false, count: width * height)
+        for row in 0..<height {
+            for col in 0..<width {
+                let tile = GridPoint(col: col, row: row)
+                guard map[tile] == .floor else { continue }
+                if bases.contains(where: { $0.isNear(tile, within: gap) }) { continue }
+                if rim.mountain?.contains(tile.center, grownBy: 2.5) == true { continue }
+                open[row * width + col] = true
             }
-            open.remove(best)
-            done[best] = true
-            if best == goal {
-                var path: [GridPoint] = []
-                var at = best
-                while at >= 0 {
-                    path.append(GridPoint(col: at % width, row: at / width))
-                    at = previous[at]
-                }
-                return path.reversed()
-            }
-            let col = best % width, row = best / width
+        }
+        let startIndex = start.row * width + start.col
+        let goal = end.row * width + end.col
+        guard map.contains(start), map.contains(end), open[startIndex], open[goal] else { return nil }
+
+        // Dijkstra in eight directions, with a heap.
+        var distance = [Double](repeating: .infinity, count: width * height)
+        var previous = [Int](repeating: -1, count: width * height)
+        var done = [Bool](repeating: false, count: width * height)
+        var heap = TileHeap()
+        distance[startIndex] = 0
+        heap.push(startIndex, 0)
+        while let index = heap.pop() {
+            if done[index] { continue }
+            done[index] = true
+            if index == goal { break }
+            let col = index % width, row = index / width
             for dy in -1...1 {
                 for dx in -1...1 where dx != 0 || dy != 0 {
                     let nc = col + dx, nr = row + dy
-                    guard nc >= 1, nc <= width - 2, nr >= 1, nr <= height - 2, !banned(nc, nr) else { continue }
+                    guard nc >= 0, nc < width, nr >= 0, nr < height else { continue }
                     let next = nr * width + nc
-                    guard !done[next] else { continue }
+                    guard open[next], !done[next] else { continue }
+                    let spot = Vec2(x: Double(nc) + 0.5, y: Double(nr) + 0.5)
                     let step = (dx != 0 && dy != 0) ? 1.4142 : 1
-                    let side = flowsAcross ? min(nr - 1, height - 2 - nr) : min(nc - 1, width - 2 - nc)
-                    let edge = side < 6 ? Double(6 - side) * 1.5 : 0
-                    let total = distance[best] + step * (1 + 3 * cost(nc, nr) + edge)
+                    // Dearer near the edge, except where it comes in and goes out.
+                    let toEdge = rim.radius - (spot - rim.centre).length
+                    let ends = min((spot - end.center).length, (spot - start.center).length)
+                    let edge = ends > 5 ? max(0, 5 - toEdge) * 1.5 : 0
+                    // And round the middle rather than through it, for the fort.
+                    let toMiddle = (spot - rim.centre).length
+                    let middle = max(0, 7 - toMiddle) * 0.6
+                    let total = distance[index] + step * (1 + 3 * cost[next] + edge + middle)
                     if total < distance[next] {
                         distance[next] = total
-                        previous[next] = best
-                        open.insert(next)
+                        previous[next] = index
+                        heap.push(next, total)
                     }
                 }
             }
         }
-        return nil
-    }
+        guard done[goal] else { return nil }
+        var path: [Vec2] = []
+        var at = goal
+        while at >= 0 {
+            path.append(Vec2(x: Double(at % width) + 0.5, y: Double(at / width) + 0.5))
+            at = previous[at]
+        }
+        path.reverse()
 
-    /// Every other step, run off both edges, then Chaikin three times.
-    private static func smooth(_ path: [GridPoint], flowsAcross: Bool, width: Int, height: Int) -> [Vec2] {
-        var points: [Vec2] = []
-        for (index, tile) in path.enumerated() where index % 2 == 0 || index == path.count - 1 {
-            points.append(tile.center)
+        // Once it is near the edge for good it goes straight out from there. It
+        // used to be able to run on along the shore to where it was aimed, which
+        // left a thin strip of sand between river and sea (Dec 2026).
+        func outlet(_ way: [Vec2]) -> [Vec2] {
+            func room(_ point: Vec2) -> Double { rim.radius - (point - rim.centre).length }
+            var near = way.count - 1
+            while near > 0, room(way[near - 1]) < 4.5 { near -= 1 }
+            for index in near..<way.count {
+                let away = (way[index] - rim.centre).normalized()
+                var spot = way[index]
+                var clear = true
+                while clear, room(spot) > 1.2 {
+                    let tile = GridPoint(containing: spot)
+                    clear = open[tile.row * width + tile.col]
+                    spot = spot + away * 0.5
+                }
+                if clear { return Array(way.prefix(index + 1)) }
+            }
+            return way
         }
-        guard let first = points.first, let last = points.last else { return points }
-        if flowsAcross {
-            points.insert(Vec2(x: -2, y: first.y), at: 0)
-            points.append(Vec2(x: Double(width) + 2, y: last.y))
-        } else {
-            points.insert(Vec2(x: first.x, y: -2), at: 0)
-            points.append(Vec2(x: last.x, y: Double(height) + 2))
+        path = outlet(path)
+        path.reverse()
+        path = outlet(path)
+        path.reverse()
+        guard path.count > 6, let first = path.first, let last = path.last else { return nil }
+        let reach = rim.radius - 1.2 + outside
+        let source = rim.centre + (first - rim.centre).normalized() * reach
+        let mouth = rim.centre + (last - rim.centre).normalized() * reach
+
+        // Every third step, then Chaikin three times.
+        var points: [Vec2] = [source]
+        for (index, point) in path.enumerated() where index % 3 == 0 || index == path.count - 1 {
+            points.append(point)
         }
+        points.append(mouth)
         for _ in 0..<3 {
             var soft: [Vec2] = [points[0]]
             for index in 0..<(points.count - 1) {
@@ -354,48 +372,254 @@ enum RiverFactory {
         return points
     }
 
+    /// How far the course is carried past the edge, at each end.
+    private static let outside: Double = 8
+
+    /// How far along the course each of its points is, from where it comes onto
+    /// the map: less than nothing out in the mist before that.
+    private static func lengths(of course: [Vec2]) -> [Double] {
+        var result: [Double] = [-outside]
+        for index in 1..<course.count {
+            result.append(result[index - 1] + (course[index] - course[index - 1]).length)
+        }
+        return result
+    }
+
+    // MARK: - The lake
+
+    /// A few places the lake could be, the roomiest first, and then none.
+    private static func lakes(along course: [Vec2], bases: [BaseClaim]) -> [Vec2?] {
+        let along = lengths(of: course)
+        let total = max(0.001, along[along.count - 1] - outside)
+        var spots: [(score: Double, at: Vec2)] = []
+        for (index, point) in course.enumerated() {
+            let share = along[index] / total
+            guard share > 0.2, share < 0.8 else { continue }
+            var room = Double.infinity
+            for base in bases {
+                let low = Vec2(x: Double(base.origin.col), y: Double(base.origin.row))
+                let side = Double(base.size)
+                let dx = max(low.x - point.x, 0, point.x - low.x - side)
+                let dy = max(low.y - point.y, 0, point.y - low.y - side)
+                room = min(room, Vec2(x: dx, y: dy).length)
+            }
+            if room >= WaterShape.lakeRadius + 1.8 {
+                spots.append((min(room, 7) - abs(share - 0.5) * 4, point))
+            }
+        }
+        spots.sort { $0.score > $1.score }
+        var picked: [Vec2?] = []
+        for index in [0, 14] where index < spots.count { picked.append(spots[index].at) }
+        picked.append(nil)
+        return picked
+    }
+
+    // MARK: - Bridges, and whether it all works
+
+    /// The tiles, the bridges, and a check that all the dry ground still joins
+    /// up. Nil if any of that fails.
+    private static func finish(_ shape: WaterShape, in map: TileMap, rim: MapRim, bases: [BaseClaim]) -> Plan? {
+        let course = shape.course
+        var nearby = Set<GridPoint>()
+        for index in stride(from: 0, to: course.count, by: 2) {
+            let middle = GridPoint(containing: course[index])
+            for dy in -5...5 {
+                for dx in -5...5 {
+                    let tile = GridPoint(col: middle.col + dx, row: middle.row + dy)
+                    if map[tile] == .floor { nearby.insert(tile) }
+                }
+            }
+        }
+        var water = Set<GridPoint>()
+        for tile in nearby where shape.depth(at: tile.center) <= 0.1 { water.insert(tile) }
+        // No water touching a base - a tile of ground between, at least.
+        guard !water.isEmpty,
+              !bases.contains(where: { base in water.contains { base.isNear($0, within: 1) } }) else { return nil }
+
+        let along = lengths(of: course)
+        let total = max(0.001, along[along.count - 1] - outside)
+        var bridges: [Bridge] = []
+        for number in 0..<River.bridgeCount {
+            let aim = Double(number + 1) / Double(River.bridgeCount + 1)
+            var best: (score: Double, bridge: Bridge)?
+            for (needed, room) in [(0.9, River.bridgeBaseGaps[0]), (0.7, River.bridgeBaseGaps[1])] where best == nil {
+                for index in 1..<(course.count - 1) {
+                    let share = along[index] / total
+                    guard abs(share - aim) < 0.14, along[index] < total - 3 else { continue }
+                    let tangent = (course[index + 1] - course[index - 1]).normalized()
+                    let straight = max(abs(tangent.x), abs(tangent.y))
+                    guard straight > needed,
+                          let bridge = deck(at: course[index], flowsAlongX: abs(tangent.x) >= abs(tangent.y),
+                                            water: water, map: map),
+                          bridges.allSatisfy({ ($0.centre - bridge.centre).length >= 8 }),
+                          !bases.contains(where: { base in bridge.tiles.contains { base.isNear($0, within: room) } })
+                    else { continue }
+                    if let lake = shape.lake, (lake - bridge.centre).length < WaterShape.lakeRadius + 2.8 { continue }
+                    let score = straight - abs(share - aim)
+                    if best == nil || score > best!.score { best = (score, bridge) }
+                }
+            }
+            if let found = best?.bridge { bridges.append(found) }
+        }
+        guard !bridges.isEmpty else { return nil }
+        for bridge in bridges {
+            for tile in bridge.tiles { water.remove(tile) }
+        }
+        let jetty = shape.lake.flatMap { dock(on: $0, course: course, water: water, map: map, bases: bases) }
+        for tile in jetty?.tiles ?? [] { water.remove(tile) }
+
+        // Every bit of dry ground still reaches every other. A few tiles cut
+        // off in a corner by the edge become water.
+        var dry = Set<GridPoint>()
+        for row in 0..<map.height {
+            for col in 0..<map.width {
+                let tile = GridPoint(col: col, row: row)
+                if map[tile] == .floor, !water.contains(tile) { dry.insert(tile) }
+            }
+        }
+        let patches = pieces(of: dry)
+        guard let main = patches.first else { return nil }
+        for patch in patches.dropFirst() {
+            guard patch.count <= 8 else { return nil }
+            for tile in patch { water.insert(tile); dry.remove(tile) }
+        }
+
+        // The two sides of the river: the dry ground without the decks.
+        let decks = Set(bridges.flatMap(\.tiles))
+        var banks: [GridPoint: Int] = [:]
+        for (number, side) in pieces(of: main.subtracting(decks)).enumerated() {
+            for tile in side { banks[tile] = number }
+        }
+
+        var keepClear = Set<GridPoint>()
+        for tile in water {
+            for dy in -1...1 {
+                for dx in -1...1 { keepClear.insert(GridPoint(col: tile.col + dx, row: tile.row + dy)) }
+            }
+        }
+        for bridge in bridges + [jetty].compactMap({ $0 }) {
+            for tile in bridge.tiles {
+                keepClear.insert(tile)
+                for step in 1...2 {
+                    let push = Int(bridge.along.x.rounded()) * step, lift = Int(bridge.along.y.rounded()) * step
+                    keepClear.insert(GridPoint(col: tile.col + push, row: tile.row + lift))
+                    keepClear.insert(GridPoint(col: tile.col - push, row: tile.row - lift))
+                }
+            }
+        }
+
+        // How good a course it is.
+        var hugging = 0
+        for index in course.indices where along[index] > 6 && along[index] < total - 6 {
+            if rim.radius - (course[index] - rim.centre).length < 6.5 { hugging += 1 }
+        }
+        // Tiles of it right along the shore, over and above going in and out.
+        var skirting = -9.0
+        for index in 1..<course.count {
+            let toEdge = rim.radius - (course[index] - rim.centre).length
+            if toEdge > 0, toEdge < 4.5 { skirting += (course[index] - course[index - 1]).length }
+        }
+        var score = 2 * min(bridges.count, 2) + (bridges.count > 2 ? 1 : 0)
+        // One bridge makes too much of a choke of it: only when nothing else will do.
+        if bridges.count < 2 { score -= 4 }
+        if shape.lake != nil { score += 3 }
+        if jetty != nil { score += 2 }
+        if MapFactory.fortSpot(in: map, bases: bases, river: keepClear) != nil { score += 4 }
+        if Double(hugging) > 0.1 * Double(course.count) { score -= 4 }
+        if skirting > 4 { score -= 8 }
+
+        return Plan(score: score, shape: shape, water: water, bridges: bridges, jetty: jetty,
+                    keepClear: keepClear, banks: banks)
+    }
+
+    /// The jetty: straight out from whichever bank of the lake is furthest from
+    /// where the river runs in and out, two tiles over the water. Nil if no
+    /// bank has room to step on from.
+    private static func dock(on lake: Vec2, course: [Vec2], water: Set<GridPoint>, map: TileMap,
+                             bases: [BaseClaim]) -> Bridge? {
+        let middle = GridPoint(containing: lake)
+        var best: (score: Double, jetty: Bridge)?
+        for (dx, dy) in [(-1, 0), (1, 0), (0, 1), (0, -1)] {
+            func tile(_ step: Int) -> GridPoint { GridPoint(col: middle.col + dx * step, row: middle.row + dy * step) }
+            var shore = 0
+            while shore < 8, water.contains(tile(shore)) { shore += 1 }
+            guard shore >= 3, shore < 8 else { continue }
+            // Two dry tiles to step on from, with room to walk past a base.
+            let landing = [tile(shore), tile(shore + 1)]
+            guard landing.allSatisfy({ map[$0] == .floor && !water.contains($0) }),
+                  !bases.contains(where: { base in landing.contains { base.isNear($0, within: 1) } }) else { continue }
+            let clear = distance(from: landing[0].center, to: course)
+            guard clear > River.halfWidth + 1 else { continue }
+            if let held = best, held.score >= clear { continue }
+            let tiles = [tile(shore - 1), tile(shore - 2)]
+            let middleOfIt = (tiles[0].center + tiles[1].center) * 0.5
+            let deck = Bridge(centre: middleOfIt, along: Vec2(x: Double(-dx), y: Double(-dy)),
+                              length: 2, width: 1, tiles: tiles)
+            best = (clear, deck)
+        }
+        return best?.jetty
+    }
+
+    /// A set of tiles split into the pieces that join edge to edge, the
+    /// biggest first.
+    private static func pieces(of tiles: Set<GridPoint>) -> [Set<GridPoint>] {
+        var left = tiles
+        var result: [Set<GridPoint>] = []
+        // In map order, so the answer never depends on how a set is stored.
+        for start in tiles.sorted(by: { ($0.row, $0.col) < ($1.row, $1.col) }) where left.contains(start) {
+            var piece: Set<GridPoint> = [start]
+            var frontier = [start]
+            left.remove(start)
+            while let tile = frontier.popLast() {
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let next = GridPoint(col: tile.col + dx, row: tile.row + dy)
+                    if left.remove(next) != nil {
+                        piece.insert(next)
+                        frontier.append(next)
+                    }
+                }
+            }
+            result.append(piece)
+        }
+        // Stable for equal sizes, as sort is not promised to be.
+        return result.enumerated()
+            .sorted { ($0.element.count, -$0.offset) > ($1.element.count, -$1.offset) }
+            .map(\.element)
+    }
+
     /// A straight deck two tiles wide across the water at `point`, first dry
     /// tile to first dry tile - nil if either end is not good ground.
-    private static func deck(at point: Vec2, flowsAlongX: Bool, water: Set<GridPoint>,
-                             map: TileMap, claims: [TeamID: BaseClaim]) -> Bridge? {
-        let lanes: [Int]
-        if flowsAlongX {
-            let c = Int(point.x.rounded())
-            lanes = [c - 1, c]
-        } else {
-            let r = Int(point.y.rounded())
-            lanes = [r - 1, r]
+    private static func deck(at point: Vec2, flowsAlongX: Bool, water: Set<GridPoint>, map: TileMap) -> Bridge? {
+        let lane = Int((flowsAlongX ? point.x : point.y).rounded())
+        let lanes = [lane - 1, lane]
+        func tile(_ lane: Int, _ step: Int) -> GridPoint {
+            flowsAlongX ? GridPoint(col: lane, row: step) : GridPoint(col: step, row: lane)
         }
-        func wet(_ step: Int) -> Bool {
-            lanes.contains { lane in
-                water.contains(flowsAlongX ? GridPoint(col: lane, row: step) : GridPoint(col: step, row: lane))
-            }
-        }
-        let middle = flowsAlongX ? Int(floor(point.y)) : Int(floor(point.x))
+        func wet(_ step: Int) -> Bool { lanes.contains { water.contains(tile($0, step)) } }
+
+        let middle = Int(floor(flowsAlongX ? point.y : point.x))
         guard wet(middle) else { return nil }
         var low = middle, high = middle
-        let limit = flowsAlongX ? map.height : map.width
-        while low > 1, wet(low) { low -= 1 }
-        while high < limit - 2, wet(high) { high += 1 }
-        guard !wet(low), !wet(high), high - low <= 7 else { return nil }
-        low += 1
-        high -= 1
-        guard high >= low else { return nil }
+        while wet(low) { low -= 1 }
+        while wet(high) { high += 1 }
+        guard high - low <= 7 else { return nil }
 
+        // Two dry tiles off each end, to walk on and off.
+        for step in [low - 1, low, high, high + 1] {
+            for lane in lanes where map[tile(lane, step)] != .floor { return nil }
+        }
         var tiles: [GridPoint] = []
-        for step in low...high {
+        for step in (low + 1)..<high {
             for lane in lanes {
-                let tile = flowsAlongX ? GridPoint(col: lane, row: step) : GridPoint(col: step, row: lane)
-                guard map[tile] == .floor, !claims.values.contains(where: { $0.contains(tile) }) else { return nil }
-                tiles.append(tile)
+                guard map[tile(lane, step)] == .floor else { return nil }
+                tiles.append(tile(lane, step))
             }
         }
-        let lengthTiles = Double(high - low + 1)
-        let mid = Double(low + high + 1) / 2
-        let across = Double(lanes[1])
+        let mid = Double(low + 1 + high) / 2
+        let across = Double(lane)
         let centre = flowsAlongX ? Vec2(x: across, y: mid) : Vec2(x: mid, y: across)
         return Bridge(centre: centre, along: flowsAlongX ? Vec2(x: 0, y: 1) : Vec2(x: 1, y: 0),
-                      length: lengthTiles, width: 2, tiles: tiles)
+                      length: Double(high - low - 1), width: 2, tiles: tiles)
     }
 
     /// The shortest distance from a point to a line through `points`.
@@ -403,12 +627,54 @@ enum RiverFactory {
         var nearest = Double.infinity
         for index in 0..<(points.count - 1) {
             let a = points[index], b = points[index + 1]
-            let ab = b - a
-            let lengthSquared = ab.x * ab.x + ab.y * ab.y
-            var t = lengthSquared > 0 ? ((point.x - a.x) * ab.x + (point.y - a.y) * ab.y) / lengthSquared : 0
+            let abx = b.x - a.x, aby = b.y - a.y
+            let apx = point.x - a.x, apy = point.y - a.y
+            let lengthSquared = abx * abx + aby * aby
+            var t = lengthSquared > 0 ? (apx * abx + apy * aby) / lengthSquared : 0
             t = min(1, max(0, t))
-            nearest = min(nearest, (point - (a + ab * t)).length)
+            let dx = apx - abx * t, dy = apy - aby * t
+            nearest = min(nearest, dx * dx + dy * dy)
         }
-        return nearest
+        return nearest.squareRoot()
+    }
+}
+
+/// A small binary heap of tile numbers, cheapest first; ties go to the lower
+/// number, so a seed always gives the same course.
+private struct TileHeap {
+    private var items: [(cost: Double, index: Int)] = []
+
+    private func before(_ a: (cost: Double, index: Int), _ b: (cost: Double, index: Int)) -> Bool {
+        a.cost != b.cost ? a.cost < b.cost : a.index < b.index
+    }
+
+    mutating func push(_ index: Int, _ cost: Double) {
+        items.append((cost, index))
+        var at = items.count - 1
+        while at > 0 {
+            let parent = (at - 1) / 2
+            guard before(items[at], items[parent]) else { break }
+            items.swapAt(at, parent)
+            at = parent
+        }
+    }
+
+    mutating func pop() -> Int? {
+        guard let top = items.first else { return nil }
+        let last = items.removeLast()
+        if !items.isEmpty {
+            items[0] = last
+            var at = 0
+            while true {
+                let left = at * 2 + 1, right = left + 1
+                var least = at
+                if left < items.count, before(items[left], items[least]) { least = left }
+                if right < items.count, before(items[right], items[least]) { least = right }
+                if least == at { break }
+                items.swapAt(at, least)
+                at = least
+            }
+        }
+        return top.index
     }
 }

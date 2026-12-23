@@ -361,15 +361,12 @@ final class Stage3D {
     static let fortMoss = false
     /// The gold ring on each tower's lookout spot.
     private var lookoutRings: [SCNNode] = []
+    /// The windmill's sails, turning (Dec 2026).
+    private var mills: [SCNNode] = []
 
-    /// The river's course, how far along each point is, and the streaks
-    /// drifting down it (Dec 2026) - see buildRiver.
-    private var riverCourse: [Vec2] = []
-    private var riverLengths: [Double] = []
-    private var riverHalfWidth: Double = 1
-    private var riverStreaks: [(node: SCNNode, along: Double, side: Double, born: Double, life: Double)] = []
-    /// The water's shader, whose flowTime is set each frame.
-    private var riverMaterial: SCNMaterial?
+    /// The water, mist and mountain of a round map (Dec 2026) - see
+    /// WorldDressing.
+    private let dressing = WorldDressing()
 
     /// How many How to Play pictures are alive - while any are, items are
     /// pictured in 3D there too (ItemArt).
@@ -562,15 +559,35 @@ final class Stage3D {
         inMenu = menu
         frost(menu)
         reset()
-        content.addChildNode(ground(map: map, biomes: biomes, claims: claims))
-        plant(trees, biomes: biomes)
+        var shore: ToonIsland.Shore?
+        if Prefs.ocean, let rim = map.rim, let cove = rim.cove { shore = ToonIsland.Shore(rim: rim, cove: cove) }
+        content.addChildNode(ground(map: map, biomes: biomes, claims: claims, shore: shore))
+        plant(trees, biomes: biomes, shore: shore)
         buildPOIs(pois, mapSize: (map.width, map.height))
-        buildRiver(river)
+        buildBridges(river)
+        dressing.build(map: map, river: river, shore: shore, shade: { Stage3D.contactShade() })
+        content.addChildNode(dressing.root)
         Stage3D.prepareModels()
         isActive = true
         time = 0
         view?.isHidden = false
         applyTime()
+        readyToDraw()
+    }
+
+    private static var readied = false
+
+    /// Everything handed to the GPU now, under the black intro cover (Dec 2026,
+    /// lag spikes). SceneKit otherwise leaves a model's upload, and building
+    /// the shader for a kind of material, until the first frame it is on the
+    /// screen - so the first walk up to the mountain, the beach or a new
+    /// pickup was a hitch each.
+    private func readyToDraw() {
+        guard let view else { return }
+        _ = view.prepare(content, shouldAbortBlock: nil)
+        guard !Stage3D.readied else { return }
+        Stage3D.readied = true
+        for model in ToonModels.built { _ = view.prepare(model, shouldAbortBlock: nil) }
     }
 
     func end(by owner: AnyObject? = nil) {
@@ -623,6 +640,7 @@ final class Stage3D {
         ticketSpurt.removeAll()
         spikes.removeAll()
         scenery.removeAll()
+        dressing.clear()
         kiosks.removeAll()
         guideNode = nil
         guide = nil
@@ -650,19 +668,28 @@ final class Stage3D {
 
     /// The 2D map picture - one pixel a tile, the checker, the darker edge -
     /// with each base's claim tint laid on, as one nearest-filtered plane.
-    private func ground(map: TileMap, biomes: BiomeMap, claims: [TeamID: BaseClaim]) -> SCNNode {
+    private func ground(map: TileMap, biomes: BiomeMap, claims: [TeamID: BaseClaim], shore: ToonIsland.Shore?) -> SCNNode {
         let o = TileMapRenderer.overhang
         let width = map.width + o * 2, height = map.height + o * 2
-        let base = TileMapRenderer().bakeImage(of: map, biomes: biomes)
         if Stage3D.smoothGround,
-           let smooth = Stage3D.smoothGround(base, map: map, claims: claims, width: width, height: height) {
+           let smooth = Stage3D.smoothGround(TileMapRenderer().bakeImage(of: map, biomes: biomes, plain: map.rim != nil), map: map, claims: claims, width: width, height: height) {
             return groundPlane(smooth, map: map, width: width, height: height, smooth: true)
         }
+        return groundPlane(groundPicture(map: map, biomes: biomes, claims: claims, shore: shore),
+                           map: map, width: width, height: height, smooth: false)
+    }
 
+    /// The picture on the ground: the biomes, the beach and each base's colour.
+    private func groundPicture(map: TileMap, biomes: BiomeMap, claims: [TeamID: BaseClaim],
+                               shore: ToonIsland.Shore?) -> UIImage {
+        let o = TileMapRenderer.overhang
+        let width = map.width + o * 2, height = map.height + o * 2
+        let base = TileMapRenderer().bakeImage(of: map, biomes: biomes, plain: map.rim != nil,
+                                                 sand: shore?.isSand)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
-        let picture = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
             context.cgContext.interpolationQuality = .none
             base.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
             for (team, claim) in claims {
@@ -673,8 +700,6 @@ final class Stage3D {
                                               width: claim.size, height: claim.size))
             }
         }
-
-        return groundPlane(picture, map: map, width: width, height: height, smooth: false)
     }
 
     /// Dec 2026 ("move from the pixel grid look ... into a more 3d friendly
@@ -1020,13 +1045,7 @@ final class Stage3D {
         if world.mapRevision != wallsDrawnFor {
             wallsDrawnFor = world.mapRevision
             var owned: [TeamID: [Int]] = [:]
-            for row in 0..<map.height {
-                for col in 0..<width {
-                    if let owner = map[GridPoint(col: col, row: row)].blockOwner {
-                        owned[owner, default: []].append(row * width + col)
-                    }
-                }
-            }
+            for block in map.blocks { owned[block.owner, default: []].append(block.index) }
             for team in TeamID.all {
                 let signature = owned[team] ?? []
                 guard wallSignatures[team] != signature else { continue }
@@ -1639,7 +1658,12 @@ final class Stage3D {
                     }
                 }
             }
-            rig.holder.position = Stage3D.spot(actor.feet)
+            // Up on the planks when crossing a bridge; the circle round the feet
+            // a moment before the feet, so its edge never slides under them.
+            let planks = deck(at: actor.feet)
+            rig.holder.position = Stage3D.spot(actor.feet, planks)
+            let circle = 0.012 + deck(at: actor.feet, round: 0.6, ramp: 0.3) - planks
+            if rig.floor.position.y != circle { rig.floor.position.y = circle }
 
             let moved = rig.lastPosition.map { (actor.position - $0).length } ?? 0
             rig.lastPosition = actor.position
@@ -2555,7 +2579,7 @@ final class Stage3D {
                     landed(rig.holder, at: item.position)
                 }
             }
-            rig.holder.position = Stage3D.spot(item.position)
+            rig.holder.position = Stage3D.spot(item.position, deck(at: item.position, round: 0.3))
             rig.holder.isHidden = !inView(item.position)
             if rig.holder.isHidden { continue }
             let t = time + rig.phase
@@ -3969,6 +3993,7 @@ final class Stage3D {
     /// The ruined fort and the watchtowers - see POI and ToonPOIs.
     private func buildPOIs(_ pois: [POI], mapSize: (width: Int, height: Int)) {
         lookoutRings = []
+        mills = []
         for poi in pois {
             let holder = SCNNode()
             switch poi.kind {
@@ -4014,6 +4039,16 @@ final class Stage3D {
                 paving.position = Stage3D.spot(poi.centre)
                 holder.addChildNode(paving)
                 scenery.append(Planted(node: holder, centre: poi.centre, radius: Double(poi.size)))
+            case .windmill:
+                let mill = ToonModels.windmill()
+                mill.node.position = Stage3D.spot(poi.centre)
+                holder.addChildNode(mill.node)
+                mills.append(mill.sails)
+                let pool = Stage3D.contactShade()
+                pool.scale = SCNVector3(2.6, 1, 2.4)
+                pool.position = SCNVector3(Float(poi.centre.x) + 0.8, 0.012, -Float(poi.centre.y) - 0.9)
+                holder.addChildNode(pool)
+                scenery.append(Planted(node: holder, centre: poi.centre, radius: 7))
             case .tower:
                 let tower = ToonModels.watchtower()
                 tower.position = Stage3D.spot(poi.centre)
@@ -4053,84 +4088,13 @@ final class Stage3D {
         }
     }
 
-    // MARK: The river (Dec 2026)
+    // MARK: The river's bridges (Dec 2026)
 
-    /// The river's bands, its bridges and its streaks - see ToonRiver.
-    private func buildRiver(_ river: River?) {
-        riverCourse = []
-        riverLengths = []
-        riverStreaks = []
-        riverMaterial = nil
-        guard let river else { return }
-        // Carried on well past the map's edge, over the ground that runs on
-        // beyond it, and faded out there (Dec 2026: "the water on the river
-        // abruptly ends at the world border").
-        var course = river.course
-        if course.count > 1 {
-            let reach = Double(TileMapRenderer.overhang)
-            let startDir = (course[0] - course[1]).normalized()
-            let endDir = (course[course.count - 1] - course[course.count - 2]).normalized()
-            let first = course[0], last = course[course.count - 1]
-            let steps = stride(from: 1.0, through: reach, by: 1.0)
-            let before = steps.reversed().map { first + startDir * $0 }
-            let after = steps.map { last + endDir * $0 }
-            course = before + course + after
-        }
-        riverCourse = course
-        riverHalfWidth = River.halfWidth
-        var lengths: [Double] = [0]
-        for index in 1..<course.count {
-            lengths.append(lengths[index - 1] + (course[index] - course[index - 1]).length)
-        }
-        riverLengths = lengths
-        content.addChildNode(ToonModels.riverBed(course, halfWidth: River.halfWidth))
-        // Where along the course each bridge stands, so the water lies calm
-        // under it rather than lapping over the planks.
-        let bridgesAlong = river.bridges.map { bridge -> Double in
-            var best = 0, bestDistance = Double.infinity
-            for index in course.indices {
-                let gap = (course[index] - bridge.centre).length
-                if gap < bestDistance { bestDistance = gap; best = index }
-            }
-            return lengths[best]
-        }
-        let water = ToonModels.riverWater(course, lengths: lengths, halfWidth: River.halfWidth,
-                                          bridgesAlong: bridgesAlong)
-        content.addChildNode(water.node)
-        riverMaterial = water.material
-
-        // Rocks standing out of the water near the banks and stones on the
-        // bed seen through it (Dec 2026, from Heath's reference pictures),
-        // kept clear of the bridges. Looks only - water blocks walking anyway.
-        if let total = lengths.last {
-            func roll(_ n: Double) -> Double { let x = sin(n * 12.9898) * 43758.5453; return x - floor(x) }
-            var along = 2.0, index = 0
-            while along < total - 2 {
-                index += 1
-                defer { along += 2.6 + roll(Double(index) * 3.1) * 2.4 }
-                guard let found = riverPoint(along),
-                      !river.bridges.contains(where: { ($0.centre - found.0).length < 2.8 }) else { continue }
-                let (point, direction) = found
-                let normal = Vec2(x: -direction.y, y: direction.x)
-                let pick = roll(Double(index) * 7.7)
-                let flip = roll(Double(index) * 5.3) < 0.5 ? -1.0 : 1.0
-                let node: SCNNode
-                let at: Vec2
-                if pick < 0.3 {
-                    at = point + normal * (flip * River.halfWidth * (0.6 + 0.25 * roll(Double(index) * 2.9)))
-                    node = ToonModels.riverRock(index)
-                } else if pick < 0.75 {
-                    at = point + normal * ((roll(Double(index) * 4.1) * 2 - 1) * River.halfWidth * 0.55)
-                    node = ToonModels.riverStone(index)
-                } else { continue }
-                node.position = Stage3D.spot(at, 0)
-                node.eulerAngles = SCNVector3(0, Float(roll(Double(index) * 9.3)) * 2 * Float.pi, 0)
-                content.addChildNode(node)
-                scenery.append(Planted(node: node, centre: at, radius: 1.5))
-            }
-        }
-
-        for bridge in river.bridges {
+    /// The water itself, with the mist and the mountain, is WorldDressing's.
+    private func buildBridges(_ river: River?) {
+        decks = (river?.bridges ?? []).map { (deck: $0, wide: ToonModels.bridgeWidth) }
+        if let jetty = river?.jetty { decks.append((deck: jetty, wide: ToonModels.jettyWidth)) }
+        for bridge in river?.bridges ?? [] {
             let model = ToonModels.bridge(length: bridge.length)
             // Laid along x; turned when the crossing runs along the map's y.
             if abs(bridge.along.y) > 0.5 { model.eulerAngles = SCNVector3(0, Float.pi / 2, 0) }
@@ -4139,64 +4103,35 @@ final class Stage3D {
         }
     }
 
-    /// The point `along` the course, and its direction there.
-    private func riverPoint(_ along: Double) -> (Vec2, Vec2)? {
-        guard riverCourse.count > 1, let total = riverLengths.last, total > 0 else { return nil }
-        let s = min(max(0, along), total)
-        var low = 0, high = riverLengths.count - 1
-        while high - low > 1 {
-            let mid = (low + high) / 2
-            if riverLengths[mid] <= s { low = mid } else { high = mid }
-        }
-        let a = riverCourse[low], b = riverCourse[high]
-        let span = max(0.0001, riverLengths[high] - riverLengths[low])
-        let t = (s - riverLengths[low]) / span
-        return (a + (b - a) * t, (b - a).normalized())
-    }
+    /// The bridges and the jetty, and how wide each is drawn.
+    private var decks: [(deck: Bridge, wide: Float)] = []
 
-    /// The streaks drift downstream, swell in, fade out and start again
-    /// somewhere else.
-    private func syncRiver() {
-        // The current runs on the game's clock - the view is not playing, so
-        // the shader's own time would stand still.
-        riverMaterial?.setValue(Float(time.truncatingRemainder(dividingBy: 1000)), forKey: "flowTime")
-        guard !riverStreaks.isEmpty, let total = riverLengths.last else { return }
-        for index in riverStreaks.indices {
-            var streak = riverStreaks[index]
-            var age = time - streak.born
-            if age >= streak.life {
-                streak.along = Double.random(in: 0..<total)
-                streak.side = Double.random(in: -0.6...0.6)
-                streak.born = time
-                streak.life = Double.random(in: 2.0...3.2)
-                age = 0
-            }
-            let along = streak.along + age * 0.75
-            guard let found = riverPoint(along), inView(found.0, pad: 1) else {
-                streak.node.isHidden = true
-                riverStreaks[index] = streak
-                continue
-            }
-            let (point, direction) = found
-            streak.node.isHidden = false
-            let normal = Vec2(x: -direction.y, y: direction.x)
-            let at = point + normal * (streak.side * riverHalfWidth)
-            streak.node.position = Stage3D.spot(at)
-            streak.node.eulerAngles = SCNVector3(0, Float(atan2(direction.y, direction.x)), 0)
-            streak.node.opacity = CGFloat(0.55 * sin(Double.pi * age / streak.life))
-            riverStreaks[index] = streak
+    /// How high the planks are under a point: nothing off a bridge, rising
+    /// over the last `ramp` tiles before one. Anything on the ground is put
+    /// down at this, or a bridge hides it (Dec 2026: "the player's player
+    /// indicator hides a bit when walking over the bridge"). `round` is how
+    /// wide the thing is, so a circle clears the planks before it meets them.
+    private func deck(at point: Vec2, round: Double = 0, ramp: Double = 0.4) -> Float {
+        for (bridge, wide) in decks {
+            let d = point - bridge.centre
+            let on = abs(d.x * bridge.along.x + d.y * bridge.along.y) - (bridge.length + Double(ToonModels.bridgeSpare)) / 2
+            let side = abs(d.y * bridge.along.x - d.x * bridge.along.y) - Double(wide) / 2
+            let out = max(on, side) - round
+            if out < ramp { return ToonModels.bridgeTop * Float(1 - Stage3D.smoothstep(0, ramp, out)) }
         }
+        return 0
     }
 
     // MARK: Trees, cacti and rocks
 
     /// One model per tree patch, chosen by its biome - and now and then a rock
     /// instead, picked from where the patch is so it is the same every time.
-    private func plant(_ patches: [TreePatch], biomes: BiomeMap) {
+    /// On a beach they are palms.
+    private func plant(_ patches: [TreePatch], biomes: BiomeMap, shore: ToonIsland.Shore?) {
         for patch in patches {
             let biome = biomes.biome(at: patch.centre)
             let roll = (((patch.origin.col &* 73_856_093) ^ (patch.origin.row &* 19_349_663)) & 0x7FFF_FFFF) % 100
-            let kind: ToonModels.Scenery
+            var kind: ToonModels.Scenery
             switch biome {
             // The plains: big trees, the odd rock. No berry bushes (Dec 2026).
             case .plains: kind = roll < 12 ? .rock : .tree
@@ -4206,13 +4141,16 @@ final class Stage3D {
             case .snow: kind = roll < 25 ? .rock : .snowPine
             case .desert: kind = roll < 35 ? .sandRock : .cactus
             }
+            if let shore, kind == .tree || kind == .pine || kind == .cactus, shore.isSand(GridPoint(containing: patch.centre)) { kind = .palm }
             let model = ToonModels.scenery(kind)
             let s = Float(patch.radius) * (kind == .tree ? 1.1 : 1)
             model.scale = SCNVector3(s, s, s)
-            model.eulerAngles = SCNVector3(0, Float(patch.initialRotation), 0)
+            // Palms all lean much the same way - see ToonIsland.addPalm.
+            let turn = kind == .palm ? 0.6 * sin(patch.initialRotation) : patch.initialRotation
+            model.eulerAngles = SCNVector3(0, Float(turn), 0)
             let holder = SCNNode()
             holder.addChildNode(model)
-            if kind == .tree || kind == .pine || kind == .snowPine {
+            if kind == .tree || kind == .pine || kind == .snowPine || kind == .palm {
                 // Dec 2026 ("improve the shadows on big trees"): the crown is
                 // tall, so its real shadow landed well off to one side, a big
                 // blocky blob detached from the trunk. Now it casts none and
@@ -4224,7 +4162,7 @@ final class Stage3D {
                 // thrown further (they are tall and thin), instead of their
                 // hard-edged real shadows.
                 model.enumerateHierarchy { node, _ in node.castsShadow = false }
-                let pine = kind != .tree
+                let pine = kind == .pine || kind == .snowPine
                 let shade = Stage3D.treeShade()
                 let w = s * (pine ? 0.78 : 1.2)
                 shade.scale = SCNVector3(w, 1, w * (pine ? 1.05 : 0.95))
@@ -4324,8 +4262,9 @@ final class Stage3D {
     /// Far ones hidden. Never faded (Dec 2026): a tree is somewhere to hide,
     /// and it hides you whoever's screen it is.
     private func syncScenery(_ world: World) {
-        syncRiver()
+        dressing.sync(time: time)
         // The lookout spots breathe, and brighten while you stand on one.
+        for sails in mills { sails.eulerAngles = SCNVector3(-0.1, 0, -Float((time * 0.55).truncatingRemainder(dividingBy: 2 * .pi))) }
         for ring in lookoutRings {
             ring.opacity = lookout ? 1 : CGFloat(0.6 + 0.3 * sin(time * 2.4))
         }
@@ -4337,7 +4276,7 @@ final class Stage3D {
             guard !hidden else { continue }
             let t = time + planted.phase
             switch planted.kind {
-            case .tree, .pine, .snowPine:
+            case .tree, .pine, .snowPine, .palm:
                 // A slow sway in the breeze, from the foot (Dec 2026).
                 planted.node.eulerAngles = SCNVector3(Float(0.012 * sin(t * 0.9)), 0, Float(0.022 * sin(t * 1.3)))
             default:
@@ -4518,7 +4457,21 @@ final class Stage3D {
         }
         sun.light?.color = scaled(sunBase)
         ambient.light?.color = scaled(ambientBase)
-        view?.backgroundColor = scaled(RenderPalette.background)
+        // Nothing but mist past the edge of a round map (Dec 2026). It keeps
+        // paler than the ground at sunset, or it goes to mud, and greyer at
+        // night, or it glows.
+        let mist: F3
+        switch when {
+        case .day: mist = t
+        case .sunset: mist = F3(1.04, 0.87, 0.85)
+        case .night: mist = F3(0.47, 0.54, 0.74)
+        }
+        dressing.setLight(t, mist: mist)
+        if dressing.isOn {
+            view?.backgroundColor = dressing.backdrop(t, mist: mist)
+        } else {
+            view?.backgroundColor = scaled(RenderPalette.background)
+        }
         shadeGas(t)
         resetAtmosphere()
     }
@@ -5393,8 +5346,9 @@ final class Stage3D {
             }
 
             let feet = actor.feet
-            guard let head = project(F3(Float(feet.x), headY + rig.lift.position.y, -Float(feet.y))),
-                  let side = project(F3(Float(feet.x) + 1, headY + rig.lift.position.y, -Float(feet.y))) else {
+            let up = headY + rig.lift.position.y + rig.holder.position.y
+            guard let head = project(F3(Float(feet.x), up, -Float(feet.y))),
+                  let side = project(F3(Float(feet.x) + 1, up, -Float(feet.y))) else {
                 rig.tag.isHidden = true
                 continue
             }

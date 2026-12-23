@@ -1,0 +1,158 @@
+//
+//  ToonFlora.swift
+//  Loot Wars
+//
+//  Flowers, grass, mushrooms and reeds (Dec 2026). Heath: "I want you to add
+//  the flowers around the map." The cosy mockup's: fat five-petalled heads in
+//  white, gold, pink and lilac, lavender, tufts of round-tipped grass, and red
+//  mushrooms in the woods. Looks only - you walk straight through them.
+//
+//  Cut very coarse, because there are hundreds, and gathered into one model for
+//  every few tiles of ground so a whole meadow is two draw calls.
+//
+
+import SceneKit
+import simd
+
+enum ToonFlora {
+
+    enum Kind: CaseIterable {
+        case white, gold, pink, lilac, lavender, tuft, mushroom
+    }
+
+    // MARK: - Shapes
+
+    /// A coarse ball.
+    static func bead(_ r: Float, _ around: Int = 6, _ up: Int = 4) -> Mesh {
+        Toon.grid(around, up) { u, v in
+            let a = u * 2 * Float.pi, b = v * Float.pi
+            let n = F3(sin(b) * cos(a), cos(b), sin(b) * sin(a))
+            return (n * r, n)
+        }
+    }
+
+    /// A thin stalk standing on the ground.
+    static func post(_ r: Float, _ h: Float) -> Mesh {
+        Toon.grid(5, 1) { u, v in
+            let a = u * 2 * Float.pi
+            let n = F3(cos(a), 0, sin(a))
+            return (F3(n.x * r, v * h, n.z * r), n)
+        }
+    }
+
+    /// A fat leaf with a round tip, growing up and leaning over towards +z.
+    static func leaf(_ length: Float, _ width: Float, lean: Float) -> Mesh {
+        Toon.grid(6, 5) { u, v in
+            let a = u * 2 * Float.pi
+            // Narrow at the foot, widest two thirds up, round at the tip.
+            var w: Float = width
+            if v < 0.62 {
+                let up: Float = sin(Float.pi / 2 * v / 0.62)
+                w *= 0.35 + 0.65 * up
+            } else {
+                let up: Float = (v - 0.62) / 0.38
+                w *= max(0, 1 - up * up).squareRoot()
+            }
+            let out: Float = lean * v * v * length
+            let p = F3(cos(a) * w, v * length, sin(a) * w * 0.5 + out)
+            return (p, Toon.norm(F3(cos(a), 0.25, sin(a) * 1.4)))
+        }
+    }
+
+    // MARK: - Plants
+
+    private static func flower(_ g: TG, _ petals: Col, _ x: Float, _ z: Float, _ h: Float) {
+        g.add(post(0.02, h), Toon.X(F3(x, 0, z)), Toon.h("#5FA64C"), 0)
+        for k in 0..<5 {
+            let a = Float(k) * 2 * Float.pi / 5 + x * 9
+            g.add(bead(0.07, 6, 3), Toon.X(F3(x + cos(a) * 0.076, h, z + sin(a) * 0.076), F3(0, 0, 0), F3(1, 0.7, 1)), petals, 1)
+        }
+        g.add(bead(0.048, 6, 4), Toon.X(F3(x, h + 0.034, z)), Toon.h("#FFD34D"), 0)
+    }
+
+    private static func add(_ kind: Kind, to g: TG) {
+        switch kind {
+        case .white, .gold, .pink, .lilac:
+            let petals: Col
+            switch kind {
+            case .gold: petals = Toon.h("#FFC24A")
+            case .pink: petals = Toon.h("#FF8FB8")
+            case .lilac: petals = Toon.h("#B79BFF")
+            default: petals = Toon.h("#FFFFFF")
+            }
+            flower(g, petals, -0.22, 0.02, 0.23)
+            flower(g, petals, 0.17, 0.18, 0.2)
+            flower(g, petals, 0.13, -0.2, 0.25)
+        case .lavender:
+            g.add(bead(0.24, 7, 4), Toon.X(F3(0, 0.12, 0), F3(0, 0, 0), F3(1, 0.65, 1)), Toon.h("#7DB765"), 1)
+            for k in 0..<6 {
+                let a = Float(k) * 1.2, r: Float = k == 0 ? 0 : 0.15
+                g.add(bead(1, 6, 4), Toon.X(F3(cos(a) * r, 0.42 - 0.025 * Float(k % 3), sin(a) * r),
+                                            F3(sin(a) * 14, 0, -cos(a) * 14), F3(0.072, 0.17, 0.072)),
+                      k % 2 == 0 ? Toon.h("#C0A6F5") : Toon.h("#A98BEA"), 1)
+            }
+        case .tuft:
+            // No line round these: so small and so many, it was all you saw.
+            for k in 0..<5 {
+                g.add(leaf(0.34, 0.085, lean: 0.75), Toon.X(F3(0, 0, 0), F3(0, Float(k) * 72 + 23, 0)),
+                      k % 2 == 0 ? Toon.h("#79B44E") : Toon.h("#8CC45A"), 0)
+            }
+        case .mushroom:
+            for (x, z, s) in [(0, 0, 1), (0.24, 0.12, 0.68)] as [(Float, Float, Float)] {
+                g.add(post(0.07 * s, 0.17 * s), Toon.X(F3(x, 0, z)), Toon.h("#FFF3D6"), 1)
+                g.add(bead(0.16 * s, 8, 5), Toon.X(F3(x, 0.19 * s, z), F3(0, 0, 0), F3(1, 0.75, 1)), Toon.h("#F0475A"), 1)
+                for (dx, dz) in [(0.06, 0.09), (-0.085, 0.045), (0.02, -0.075)] as [(Float, Float)] {
+                    g.add(bead(0.03 * s, 5, 3), Toon.X(F3(x + dx * s, 0.29 * s, z + dz * s), F3(0, 0, 0), F3(1, 0.6, 1)),
+                          Toon.h("#FFF3D6"), 0)
+                }
+            }
+        }
+    }
+
+    // MARK: - Planting
+
+    private static var made: [String: ToonBuilder] = [:]
+
+    private static func plant(_ name: String, _ build: (TG) -> Void) -> ToonBuilder {
+        if let held = made[name] { return held }
+        // A finer line than usual: these are small.
+        let builder = ToonBuilder(scale: 1.9)
+        build(builder.root)
+        made[name] = builder
+        return builder
+    }
+
+    static func plant(_ kind: Kind) -> ToonBuilder { plant("\(kind)") { add(kind, to: $0) } }
+    static var reeds: ToonBuilder { plant("reeds") { ToonModels.addReeds(to: $0) } }
+    static var lily: ToonBuilder { plant("lily") { ToonModels.addLily(to: $0) } }
+
+    /// Gathers plants into one model for every patch of ground.
+    final class Beds {
+        private var patches: [GridPoint: ToonBuilder] = [:]
+        private static let size = 9
+
+        func add(_ plant: ToonBuilder, at spot: Vec2, turn: Float, size: Float) {
+            let key = GridPoint(col: Int((spot.x / Double(Beds.size)).rounded(.down)),
+                                row: Int((spot.y / Double(Beds.size)).rounded(.down)))
+            let into: ToonBuilder
+            if let held = patches[key] {
+                into = held
+            } else {
+                into = ToonBuilder(scale: 1.9)
+                patches[key] = into
+            }
+            into.stamp(plant, at: F3(Float(spot.x), 0, -Float(spot.y)), turn: turn, size: size)
+        }
+
+        /// The finished models and the middle of each one's ground.
+        func finish() -> [(node: SCNNode, centre: Vec2)] {
+            patches.map { key, builder in
+                let half = Double(Beds.size) / 2
+                return (builder.node(castsShadow: false),
+                        Vec2(x: Double(key.col * Beds.size) + half, y: Double(key.row * Beds.size) + half))
+            }
+        }
+
+        static var reach: Float { Float(size) * 0.75 }
+    }
+}

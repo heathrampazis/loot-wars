@@ -7,19 +7,22 @@
 //  to explore ... the POIs are more like the watch tower or like a ruined fort
 //  etc. Nothing crazy, lets start simple."
 //
-//  Two kinds, both made of stone tiles (indestructible, like the map edge):
+//  Three kinds, all made of stone tiles (indestructible, like the map edge):
 //    fort  - a ruined square of wall round a small courtyard near the middle,
 //            gaps where it has fallen in, and a rare crate in the courtyard
 //            that comes back now and then (it is one of the rare sites).
 //    tower - a wooden watchtower on stone footings; stand on the spot at its
 //            foot (the ladder) and the camera draws back so you see much
 //            further - see World.atLookout.
+//    windmill - one a map, solid, its sails turning; the lookout is the tile
+//            at its door, where its rare crate comes.
 //
 
 struct POI {
     enum Kind: Equatable {
         case fort
         case tower
+        case windmill
     }
 
     let kind: Kind
@@ -29,7 +32,8 @@ struct POI {
     let size: Int
     /// The tiles that are stone: the fort's standing wall, the tower's footings.
     let stones: [GridPoint]
-    /// The tower's lookout spot - the tile at the foot of its ladder.
+    /// The tower's lookout spot - the tile at the foot of its ladder - or the
+    /// windmill's doorstep.
     let lookout: GridPoint?
 
     var centre: Vec2 {

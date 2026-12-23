@@ -37,6 +37,7 @@ enum Prefs {
         static let soundOn = "soundOn"
         static let render3D = "render3D"
         static let timeOfDay = "timeOfDay"
+        static let ocean = "ocean"
         static let tutorialDone = "tutorialDone"
         static let vibrationOn = "vibrationOn"
         static let tipsOn = "tipsOn"
@@ -164,6 +165,14 @@ enum Prefs {
     static var timeOfDay: String {
         get { store.string(forKey: Key.timeOfDay) ?? "day" }
         set { store.set(newValue, forKey: Key.timeOfDay) }
+    }
+
+    /// What is round the map (Dec 2026): the sea, with a beach and a lighthouse,
+    /// or fog. Looks only. Read when a match starts, so it applies from the
+    /// next one.
+    static var ocean: Bool {
+        get { store.object(forKey: Key.ocean) as? Bool ?? true }
+        set { store.set(newValue, forKey: Key.ocean) }
     }
 
     /// Whether the tutorial match has been played through to its free part

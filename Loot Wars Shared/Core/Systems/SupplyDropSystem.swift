@@ -63,33 +63,36 @@ enum SupplyDropSystem {
     ///
     /// "In the open" means the tile and all eight around it are walkable, so a
     /// drop never lands wedged against a tree where only one side can reach it.
-    /// Candidates are gathered in row order and one is drawn with the world's own
-    /// generator, so a seed always drops them in the same places.
+    /// Tiles are drawn with the world's own generator, so a seed always drops them
+    /// in the same places.
     static func landingSpot(in world: World) -> GridPoint? {
         let map = world.map
         let middle = Vec2(x: Double(map.width) / 2, y: Double(map.height) / 2)
         let reach = GameConfig.SupplyDrop.spread * Double(min(map.width, map.height)) / 2
         let waiting = world.supplyDrops.map(\.position)
 
+        func fits(_ tile: GridPoint) -> Bool {
+            guard (tile.center - middle).length <= reach,
+                  isOpen(around: tile, in: world), clearOfBases(tile, in: world),
+                  !world.awaitsCrate(near: tile) else { return false }
+            guard !waiting.contains(where: {
+                ($0 - tile.center).length < GameConfig.SupplyDrop.dropSpacing
+            }) else { return false }
+            let box = Box(centre: tile.center, size: GameConfig.Loot.lootboxSize)
+            return !world.actors.values.contains(where: { $0.isAlive && $0.hitbox.intersects(box) })
+        }
+
+        // Picked blind first - see World.freshCrateTile.
+        for _ in 0..<300 {
+            let tile = GridPoint(col: Int.random(in: 0..<map.width, using: &world.rng),
+                                 row: Int.random(in: 0..<map.height, using: &world.rng))
+            if fits(tile) { return tile }
+        }
+
         var candidates: [GridPoint] = []
-
         for row in 0..<map.height {
-            for col in 0..<map.width {
-                let tile = GridPoint(col: col, row: row)
-                guard (tile.center - middle).length <= reach else { continue }
-                guard isOpen(around: tile, in: world) else { continue }
-                guard clearOfBases(tile, in: world) else { continue }
-                guard !world.awaitsCrate(near: tile) else { continue }
-                guard !waiting.contains(where: {
-                    ($0 - tile.center).length < GameConfig.SupplyDrop.dropSpacing
-                }) else { continue }
-
-                let box = Box(centre: tile.center, size: GameConfig.Loot.lootboxSize)
-                guard !world.actors.values.contains(where: {
-                    $0.isAlive && $0.hitbox.intersects(box)
-                }) else { continue }
-
-                candidates.append(tile)
+            for col in 0..<map.width where fits(GridPoint(col: col, row: row)) {
+                candidates.append(GridPoint(col: col, row: row))
             }
         }
 

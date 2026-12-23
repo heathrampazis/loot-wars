@@ -31,6 +31,10 @@ enum MovementSystem {
             actor.position.y += step.y
             resolve(&actor, in: world.map, along: .vertical, delta: step.y)
 
+            // A round map's edge and its mountain (Dec 2026): curves, so they
+            // push straight back out and you slide along them - see MapRim.
+            actor.position = world.map.keptInside(actor.position, by: GameConfig.Player.halfWidth)
+
             // Trees are circles, so they are resolved after the grid, by pushing
             // straight back out along the surface normal. That is what gives you
             // the smooth slide around a clump instead of catching on a corner.
@@ -50,6 +54,7 @@ enum MovementSystem {
             if pinned { actor.position = start }
 
             resolveStructures(&actor, in: world)
+            actor.position = world.map.keptInside(actor.position, by: GameConfig.Player.halfWidth)
 
             world.actors[id] = actor
         }
@@ -211,7 +216,8 @@ enum MovementSystem {
 
         for col in minCol...maxCol {
             for row in minRow...maxRow where
-                map.blocksMovement(at: GridPoint(col: col, row: row), for: team) {
+                map.blocksMovement(at: GridPoint(col: col, row: row), for: team)
+                    && !map.isRim(GridPoint(col: col, row: row)) {
                 return true
             }
         }
@@ -260,7 +266,8 @@ enum MovementSystem {
         for col in minCol...maxCol {
             for row in minRow...maxRow {
                 let point = GridPoint(col: col, row: row)
-                guard map.blocksMovement(at: point, for: actor.team) else { continue }
+                // The round edge is a curve, not tiles - see MapRim.
+                guard map.blocksMovement(at: point, for: actor.team), !map.isRim(point) else { continue }
 
                 switch axis {
                 case .horizontal:

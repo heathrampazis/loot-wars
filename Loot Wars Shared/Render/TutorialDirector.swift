@@ -689,8 +689,8 @@ final class TutorialDirector {
         }) else { return }
         raidTeam = claim.team
         let out = claim.centreTile.center + (claim.centreTile.center - me.position).normalized() * 9
-        raidAway = Vec2(x: min(max(out.x, 3), Double(world.map.width) - 3),
-                        y: min(max(out.y, 3), Double(world.map.height) - 3))
+        raidAway = world.map.keptInside(Vec2(x: min(max(out.x, 3), Double(world.map.width) - 3),
+                                             y: min(max(out.y, 3), Double(world.map.height) - 3)), by: 2)
         keepOwnersAway(world)
     }
 
