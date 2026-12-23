@@ -76,6 +76,52 @@ enum Glyphs {
         return SKTexture(image: image)
     }
 
+    /// Two of the figures side by side, for the menu's Party button (Dec 2026).
+    static let friends: SKTexture = makeFriends()
+
+    private static func makeFriends() -> SKTexture {
+        let side: CGFloat = 128
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+
+        let image = UIGraphicsImageRenderer(
+            size: CGSize(width: side, height: side),
+            format: format
+        ).image { context in
+            func figure(left: CGFloat, top: CGFloat, width: CGFloat) -> UIBezierPath {
+                let radius = width / 2
+                let body = UIBezierPath()
+                body.move(to: CGPoint(x: left, y: side * 0.9))
+                body.addLine(to: CGPoint(x: left, y: top + radius))
+                body.addArc(withCenter: CGPoint(x: left + radius, y: top + radius), radius: radius,
+                            startAngle: .pi, endAngle: 0, clockwise: true)
+                body.addLine(to: CGPoint(x: left + width, y: side * 0.9))
+                body.close()
+                return body
+            }
+            func eyes(middle: CGFloat, y: CGFloat, size: CGFloat) {
+                for x in [middle - size * 0.95, middle + size * 0.95] {
+                    UIBezierPath(ovalIn: CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size)).fill()
+                }
+            }
+            let ground = context.cgContext
+            SKColor.white.setFill()
+            figure(left: side * 0.53, top: side * 0.12, width: side * 0.41).fill()
+            // A gap round the one in front, then the one in front.
+            ground.setBlendMode(.clear)
+            eyes(middle: side * 0.79, y: side * 0.35, size: side * 0.09)
+            let front = figure(left: side * 0.08, top: side * 0.22, width: side * 0.47)
+            front.lineWidth = side * 0.12
+            front.stroke()
+            front.fill()
+            ground.setBlendMode(.normal)
+            front.fill()
+            ground.setBlendMode(.clear)
+            eyes(middle: side * 0.335, y: side * 0.48, size: side * 0.11)
+        }
+        return SKTexture(image: image)
+    }
+
     /// A small flag on a pole, white so it can be tinted - the leaderboard's
     /// "flag still standing" mark (Nov 2026).
     static let flag: SKTexture = makeFlag()

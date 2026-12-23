@@ -9,7 +9,7 @@
 //  stays a later addition; break it and it becomes a rewrite.
 //
 
-enum Command {
+enum Command: Codable {
     case move(Vec2)
     case placeBlock(GridPoint)
     /// Take one of your own walls back down.

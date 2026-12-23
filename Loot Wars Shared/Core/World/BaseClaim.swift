@@ -8,7 +8,7 @@
 //  Square and odd-sized on purpose, so it has a true centre tile to spawn on.
 //
 
-struct BaseClaim {
+struct BaseClaim: Codable {
     let team: TeamID
     /// Bottom-left tile of the claim.
     let origin: GridPoint

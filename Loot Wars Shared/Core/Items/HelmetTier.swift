@@ -12,7 +12,7 @@
 
 import Foundation
 
-enum HelmetTier: Int, CaseIterable, Comparable {
+enum HelmetTier: Int, CaseIterable, Comparable, Codable {
     case none = 0
     case common
     case epic

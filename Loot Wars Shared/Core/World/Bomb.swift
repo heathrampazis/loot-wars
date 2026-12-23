@@ -10,7 +10,7 @@
 //  "except when it is the other kind" clause.
 //
 
-struct BombID: Hashable {
+struct BombID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {
@@ -18,7 +18,7 @@ struct BombID: Hashable {
     }
 }
 
-struct Bomb {
+struct Bomb: Codable {
     /// What happens when it stops.
     ///
     /// One type with a kind rather than two types, because everything BEFORE the
@@ -26,7 +26,7 @@ struct Bomb {
     /// by the same walls - and only the last instant differs. Two structs would
     /// have meant two copies of the flight code drifting apart, and the flight is
     /// the part with the interesting bugs in it.
-    enum Kind {
+    enum Kind: Codable {
         /// Takes a piece of the map with it.
         case blast
         /// Leaves a cloud of gas standing where it landed.

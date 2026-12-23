@@ -13,7 +13,7 @@
 //  three shots, and a starter blaster needs thirty against a Cosmic.
 //
 
-enum BlasterTier: Int, CaseIterable, Comparable {
+enum BlasterTier: Int, CaseIterable, Comparable, Codable {
     case one = 1
     case two, three, four, five, six
 

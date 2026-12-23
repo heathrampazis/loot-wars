@@ -22,7 +22,7 @@
 //  raiding - which is the one failure the raid loop was rebuilt to prevent.
 //
 
-struct TurretID: Hashable {
+struct TurretID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {
@@ -30,7 +30,7 @@ struct TurretID: Hashable {
     }
 }
 
-struct Turret {
+struct Turret: Codable {
     let id: TurretID
 
     /// Bottom-left tile of the footprint. It extends right and up, like a machine.

@@ -8,7 +8,7 @@
 
 import Foundation
 
-struct TileMap {
+struct TileMap: Codable {
     let width: Int
     let height: Int
     private var tiles: [TileType]

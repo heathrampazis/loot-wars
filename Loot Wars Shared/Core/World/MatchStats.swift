@@ -7,7 +7,7 @@
 //  cannot change how a match plays out - see World.tally.
 //
 
-struct MatchStats {
+struct MatchStats: Codable {
     var kills = 0
     var deaths = 0
 

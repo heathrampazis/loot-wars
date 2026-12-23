@@ -248,3 +248,12 @@ struct AIState {
     /// its mind. Perfect aim is what makes bots unbeatable and unfun.
     var aimNoise: Double = 0
 }
+
+// A bot's thinking stays on the host's phone (party mode, Dec 2026): a friend's
+// copy only needs to know that there is some, which says this is a bot.
+extension AIState: Codable {
+    init(from decoder: Decoder) throws {
+        self.init(heading: .zero, desiredHeading: .zero, decisionTimer: 1, turnPreference: 1)
+    }
+    func encode(to encoder: Encoder) throws {}
+}

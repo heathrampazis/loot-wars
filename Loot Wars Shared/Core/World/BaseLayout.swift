@@ -24,7 +24,7 @@
 //  below would take them unchanged.
 //
 
-struct BaseLayout {
+struct BaseLayout: Codable {
     /// Every wall tile, in the order it should be laid. World coordinates.
     let tiles: [GridPoint]
 

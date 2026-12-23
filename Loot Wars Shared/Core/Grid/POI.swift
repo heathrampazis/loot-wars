@@ -18,8 +18,8 @@
 //            at its door, where its rare crate comes.
 //
 
-struct POI {
-    enum Kind: Equatable {
+struct POI: Codable {
+    enum Kind: Equatable, Codable {
         case fort
         case tower
         case windmill

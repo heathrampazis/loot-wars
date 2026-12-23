@@ -20,7 +20,7 @@ import Foundation
 /// The big mountain, standing on the edge somewhere in the northern half: an
 /// oval you cannot walk through. North on purpose - the camera looks north from above, so it
 /// rises away from the fighting and never stands in front of it.
-struct Mountain: Equatable {
+struct Mountain: Equatable, Codable {
     let centre: Vec2
 
     /// Half its width and depth at the foot, in tiles.
@@ -63,7 +63,7 @@ struct Mountain: Equatable {
 /// from the middle of the map. Picked for its room - away from the mountain, the
 /// river's mouths and every base. Here rather than with the look because a rare
 /// crate comes there, fog or sea.
-struct Cove: Equatable {
+struct Cove: Equatable, Codable {
     let angle: Double
     /// Which side of it the lighthouse is on: 1 is anticlockwise.
     let side: Double
@@ -111,7 +111,7 @@ struct Cove: Equatable {
     }
 }
 
-struct MapRim: Equatable {
+struct MapRim: Equatable, Codable {
     let centre: Vec2
     let radius: Double
     let mountain: Mountain?

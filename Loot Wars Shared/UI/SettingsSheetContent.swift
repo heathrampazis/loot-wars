@@ -41,6 +41,11 @@ protocol MenuSheetContent: AnyObject {
     func dragBegan(at point: CGPoint)
     func dragMoved(to point: CGPoint)
     func dragEnded(at point: CGPoint)
+
+    /// Whether a tap beside the card is ignored rather than shutting it.
+    var holdsOpen: Bool { get }
+    /// The card has been shut with this on it.
+    func closed()
 }
 
 extension MenuSheetContent {
@@ -48,6 +53,8 @@ extension MenuSheetContent {
     func dragBegan(at point: CGPoint) {}
     func dragMoved(to point: CGPoint) {}
     func dragEnded(at point: CGPoint) {}
+    var holdsOpen: Bool { false }
+    func closed() {}
 }
 
 // MARK: - Settings

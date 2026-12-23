@@ -22,7 +22,7 @@
 import Foundation
 
 /// How much of a wall's shot-health has been taken, and how long ago.
-struct WallDamage {
+struct WallDamage: Codable {
     var taken: Int
     var sinceHit: Double
     /// Counts down to the next heal of a bomb crack - see WallSystem.mendCracks.

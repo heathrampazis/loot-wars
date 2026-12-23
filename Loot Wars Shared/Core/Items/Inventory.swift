@@ -101,3 +101,24 @@ struct Inventory: Equatable {
         return taken
     }
 }
+
+// Sent between phones in a party match - see Wire. By hand, because Wire does
+// not take an array of optionals: how many in each slot, then what.
+extension Inventory: Codable {
+    init(from decoder: Decoder) throws {
+        let list = try decoder.singleValueContainer()
+        for index in slots.indices {
+            let count = try list.decode(Int.self)
+            guard count > 0 else { continue }
+            slots[index] = ItemStack(type: try list.decode(ItemType.self), count: count)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var list = encoder.singleValueContainer()
+        for slot in slots {
+            try list.encode(slot?.count ?? 0)
+            if let slot { try list.encode(slot.type) }
+        }
+    }
+}

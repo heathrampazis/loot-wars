@@ -8,7 +8,7 @@
 
 import Foundation
 
-struct GridPoint: Hashable {
+struct GridPoint: Hashable, Codable {
     var col: Int
     var row: Int
 

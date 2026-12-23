@@ -22,7 +22,7 @@
 import Foundation
 
 /// A straight deck across the water, bank to bank, two tiles wide.
-struct Bridge: Equatable {
+struct Bridge: Equatable, Codable {
     let centre: Vec2
     /// The way across, a unit step along x or y.
     let along: Vec2
@@ -49,7 +49,7 @@ struct Bridge: Equatable {
 /// Where the water is, as a distance rather than as tiles: the course, the
 /// lake, run together smoothly. Negative in the
 /// water. The tiles and the picture are both made from this, so they agree.
-struct WaterShape {
+struct WaterShape: Codable {
     /// The middle of the river, from well out in the mist to well out in the mist.
     let course: [Vec2]
     let lake: Vec2?
@@ -80,7 +80,7 @@ struct WaterShape {
     }
 }
 
-struct River {
+struct River: Codable {
     let shape: WaterShape
     let water: Set<GridPoint>
     let bridges: [Bridge]

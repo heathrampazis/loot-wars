@@ -278,7 +278,7 @@ enum GameConfig {
     /// was written for eight-minute matches and would buy nine of them, which makes
     /// the arcades a vending machine rather than a choice.
     enum Shop {
-        struct Item {
+        struct Item: Codable {
             let type: ItemType
             let price: Int
             /// The price before a sale, when it is on one (Dec 2026).
@@ -2143,7 +2143,7 @@ enum GameConfig {
         /// be as intense but still challenging").
         static let playerRaidersCap = 2
         static func raiders(on team: TeamID, in world: World) -> Int {
-            team == world.localPlayer?.team ? min(raidersPerBase, playerRaidersCap) : raidersPerBase
+            world.isPersonsBase(team) ? min(raidersPerBase, playerRaidersCap) : raidersPerBase
         }
         /// And a breather once you have shut it again after a raid: no new
         /// raid on it for this long. Raids already under way carry on.

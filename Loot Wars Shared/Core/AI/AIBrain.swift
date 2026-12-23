@@ -1371,9 +1371,15 @@ enum AIBrain {
 
         // You, when you are near enough and not already being chased by a
         // couple of others (Dec 2026) - see AI.playerHuntRange.
-        if let me = world.localPlayer, me.isAlive, !me.isHidden, me.team != actor.team,
-           !world.sparesLocal,
-           (me.position - actor.position).length <= GameConfig.AI.playerHuntRange {
+        // In a party match, whichever player is nearest.
+        let near = world.sparesLocal ? [] : world.people.compactMap { world.actors[$0] }
+            .filter { $0.isAlive && !$0.isHidden && $0.team != actor.team
+                && ($0.position - actor.position).length <= GameConfig.AI.playerHuntRange }
+            .sorted { a, b in
+                let toA = (a.position - actor.position).length, toB = (b.position - actor.position).length
+                return toA != toB ? toA < toB : a.id.raw < b.id.raw
+            }
+        for me in near {
             let chasing = world.actors.values.filter { other in
                 guard other.id != actor.id, let goal = other.ai?.goal else { return false }
                 if case .hunt(let id) = goal { return id == me.id }
@@ -1429,7 +1435,6 @@ enum AIBrain {
         let final = world.finalBattle
         let health = Double(actor.health) / Double(max(1, actor.maxHealth))
         guard health >= GameConfig.AI.endgameFightFitAt else { return nil }
-        let you = world.localPlayer?.team
 
         // Flags first - normally already answered higher up the list, see
         // endgameFlagRaid.
@@ -1440,7 +1445,7 @@ enum AIBrain {
             guard let other = world.actors[id], other.isAlive, other.team != actor.team else { continue }
             var felt = (other.position - actor.position).length
             if world.flagLost(other.team) { felt *= GameConfig.AI.endgameFlaglessPull }
-            if other.team == you {
+            if world.isPerson(other.id) {
                 felt *= final ? GameConfig.AI.finalPlayerPull : GameConfig.AI.endgamePlayerPull
             }
             let crowd = gang(on: other, except: actor.id, in: world)
@@ -1467,7 +1472,6 @@ enum AIBrain {
         guard world.inEndgame || world.finalBattle, !world.isOpening else { return nil }
         let health = Double(actor.health) / Double(max(1, actor.maxHealth))
         guard health >= GameConfig.AI.endgameFightFitAt else { return nil }
-        let you = world.localPlayer?.team
         let crowd = world.finalBattle ? GameConfig.AI.finalGang : GameConfig.AI.endgameGang
 
         var best: (goal: AIGoal, score: Double)?
@@ -1476,14 +1480,14 @@ enum AIBrain {
             && !world.isKnockedOut(team) {
             let distance = (claim.centreTile.center - actor.position).length
             var score = GameConfig.AI.endgameFlagRaidReach - distance
-            if team == you { score += GameConfig.AI.endgamePlayerBaseBonus }
+            if world.isPersonsBase(team) { score += GameConfig.AI.endgamePlayerBaseBonus }
             guard score > 0, score > (best?.score ?? 0) else { continue }
 
             let goal: AIGoal?
             let room = roomToRaid(team, cap: crowd, except: actor.id, in: world)
             if world.baseIsBreached(team) {
                 goal = room ? .capture(team) : nil
-            } else if team == you, !room {
+            } else if world.isPersonsBase(team), !room {
                 // The player's base already has its raiders (Dec 2026).
                 goal = nil
             } else if let wall = breachTile(into: team, for: actor, in: world),
@@ -2006,7 +2010,7 @@ enum AIBrain {
             if world.baseIsBreached(team),
                !roomToRaid(team, cap: GameConfig.AI.raiders(on: team, in: world), except: actor.id, in: world) {
                 goal = nil
-            } else if team == world.localPlayer?.team,
+            } else if world.isPersonsBase(team),
                       !roomToRaid(team, cap: GameConfig.AI.raiders(on: team, in: world), except: actor.id, in: world) {
                 // The player's base already has its raiders (Dec 2026).
                 goal = nil
@@ -2509,7 +2513,7 @@ enum AIBrain {
             // base in a raid".
             // The player's base, only while nobody else is at it (Dec 2026) -
             // see AI.playerThirdPartyRaiders.
-            let cap = team == world.localPlayer?.team ? GameConfig.AI.playerThirdPartyRaiders
+            let cap = world.isPersonsBase(team) ? GameConfig.AI.playerThirdPartyRaiders
                                                       : GameConfig.AI.raidersPerBase
             guard distance <= GameConfig.AI.thirdPartyRange,
                   roomToRaid(team, cap: cap, except: actor.id, in: world),
@@ -2527,7 +2531,7 @@ enum AIBrain {
     private static func roomToRaid(_ team: TeamID, cap: Int, except id: ActorID,
                                    in world: World) -> Bool {
         var limit = cap
-        if team == world.localPlayer?.team {
+        if world.isPersonsBase(team) {
             limit = min(cap, world.finalBattle ? GameConfig.AI.finalPlayerBaseRaiders
                                                : GameConfig.AI.playerBaseRaiders)
         }
@@ -3141,10 +3145,10 @@ enum AIBrain {
     private static func canOpenFire(on target: Actor,
                                     from actor: Actor,
                                     in world: World) -> Bool {
-        guard target.id == world.localPlayerID else { return true }
+        guard world.isPerson(target.id) else { return true }
 
         let away = actor.position - target.position
-        let half = world.visibleHalfExtent
+        let half = world.screen(of: target.id)
 
         return abs(away.x) <= half.x * GameConfig.AI.visibleMargin
             && abs(away.y) <= half.y * GameConfig.AI.visibleMargin

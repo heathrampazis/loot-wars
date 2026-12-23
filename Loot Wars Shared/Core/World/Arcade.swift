@@ -10,7 +10,7 @@
 //  everything that needs the ground around it asks `surroundingTiles`.
 //
 
-struct ArcadeID: Hashable {
+struct ArcadeID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {
@@ -18,7 +18,7 @@ struct ArcadeID: Hashable {
     }
 }
 
-struct Arcade {
+struct Arcade: Codable {
     let id: ArcadeID
 
     /// Which size of machine this is, and with it everything that differs between
