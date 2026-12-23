@@ -11,7 +11,7 @@
 //  where a bandage is two, and mid-fight that is the whole difference.
 //
 
-enum ItemType: Hashable {
+enum ItemType: Hashable, Codable {
     case bandage
     case medkit
     case bomb

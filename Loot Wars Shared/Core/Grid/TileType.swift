@@ -5,7 +5,7 @@
 //  Note there is no tree here. Trees are round obstacles, not tiles - see TreePatch.
 //
 
-enum TileType: Equatable {
+enum TileType: Equatable, Codable {
     case floor
     /// The map edge. Never destroyed, never placed.
     case stone

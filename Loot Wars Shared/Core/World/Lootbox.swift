@@ -3,7 +3,7 @@
 //  Loot Wars
 //
 
-struct LootboxID: Hashable {
+struct LootboxID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {
@@ -11,7 +11,7 @@ struct LootboxID: Hashable {
     }
 }
 
-struct Lootbox {
+struct Lootbox: Codable {
     let id: LootboxID
     let tile: GridPoint
 

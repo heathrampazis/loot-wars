@@ -52,6 +52,8 @@ enum ShopSystem {
         refreshShelf(world)
         let key = world.reachableKiosk(for: actor)?.id.raw ?? -1
         if let drawn = world.shopShelves[key] { return drawn }
+        // Not here yet: the host's is on its way.
+        if world.isMirror { return [] }
         let drawn = drawShelf(in: world, key: key)
         world.shopShelves[key] = drawn
         return drawn
@@ -62,9 +64,18 @@ enum ShopSystem {
         guard GameConfig.Shop.rotating else { return }
         // And once more when bombs come in, so the bomb is there from then.
         let minute = Int(world.elapsed / GameConfig.Shop.rotateEvery) * 2 + (world.bombsAllowed ? 1 : 0)
-        guard minute != world.shopShelfMinute else { return }
-        world.shopShelfMinute = minute
-        world.shopShelves = [:]
+        guard !world.isMirror else { return }
+        if minute != world.shopShelfMinute {
+            world.shopShelfMinute = minute
+            world.shopShelves = [:]
+        }
+        // With friends, every shelf is drawn on the host's phone before anybody
+        // gets to it, and sent out, so everybody sees the same shop at the same
+        // price - see World.isParty.
+        guard world.isParty else { return }
+        for key in [-1] + world.arcades.keys.map(\.raw) where world.shopShelves[key] == nil {
+            world.shopShelves[key] = drawShelf(in: world, key: key)
+        }
     }
 
     /// One shop's shelf for this minute, from the seed, the minute and the
@@ -91,7 +102,8 @@ enum ShopSystem {
         // Leans to what you need when the shelf is drawn (Dec 2026: "work out
         // what the player needs at each moment") - the same reading crates
         // use, a little softer.
-        if let you = world.localPlayer, !world.sparesLocal {
+        // Not in a party match: the shop is everybody's.
+        if let you = world.localPlayer, !world.sparesLocal, !world.isParty {
             let need = LootSystem.needs(of: you, in: world)
             let defence = LootSystem.defenceNeeds(of: you, in: world)
             left = left.map { pooled in

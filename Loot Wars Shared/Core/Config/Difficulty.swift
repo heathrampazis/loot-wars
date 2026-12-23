@@ -28,7 +28,7 @@
 //  Your health, damage, loot, prices and the scoring are the same on all four.
 //
 
-enum Difficulty: Int, CaseIterable {
+enum Difficulty: Int, CaseIterable, Codable {
     // Declared easiest first, which is the order Settings cycles through. The
     // raw values are what Prefs saves: Easy and Hard kept the numbers they
     // shipped with, so a saved choice still means the same thing.

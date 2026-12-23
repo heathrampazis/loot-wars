@@ -11,7 +11,7 @@
 //  shortcut here - it is the reason no item can be lost in transit.
 //
 
-struct ChestID: Hashable {
+struct ChestID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {
@@ -19,7 +19,7 @@ struct ChestID: Hashable {
     }
 }
 
-struct Chest {
+struct Chest: Codable {
     let id: ChestID
     let tile: GridPoint
 

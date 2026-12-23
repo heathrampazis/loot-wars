@@ -14,7 +14,7 @@
 //  has somewhere to go instead of being left in the grass.
 //
 
-enum Pickup: Hashable {
+enum Pickup: Hashable, Codable {
     case item(ItemType)
     /// Currency. Goes straight to a running total rather than a hotbar slot, so
     /// picking one up can never cost you a bandage you were carrying.

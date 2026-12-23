@@ -16,7 +16,7 @@ import Foundation
 /// Claims, trees, crates and even which team you play are all part of the map's
 /// identity rather than things bolted on afterwards, so they all come out of the
 /// same seeded pass. One number rebuilds an identical match.
-struct GeneratedMap {
+struct GeneratedMap: Codable {
     let map: TileMap
     let claims: [TeamID: BaseClaim]
     let trees: [TreePatch]
@@ -28,7 +28,8 @@ struct GeneratedMap {
     let baseLayouts: [TeamID: BaseLayout]
     /// Which team this device plays. Random per seed, so your colour and your
     /// corner of the map change every game.
-    let localTeam: TeamID
+    /// Whose match this is - a friend's phone sets its own (PartyGuest).
+    var localTeam: TeamID
     /// Kept so the world can start its own generator from the same number.
     let seed: UInt64
 

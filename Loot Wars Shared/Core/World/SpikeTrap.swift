@@ -8,7 +8,7 @@
 //  and cause a lot of damage, making raiding riskier and more difficult."
 //
 
-struct SpikeTrap {
+struct SpikeTrap: Codable {
     /// The bottom-left of the floor it is set into - two by two (Nov 2026:
     /// "spikes should be 2x2"). The key it is stored under in World.spikes.
     var tile: GridPoint   // var: a trap can be carried (3D, Dec 2026)

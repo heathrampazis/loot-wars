@@ -8,7 +8,7 @@
 
 import Foundation
 
-struct Vec2: Equatable {
+struct Vec2: Equatable, Codable {
     var x: Double
     var y: Double
 

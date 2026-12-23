@@ -7,7 +7,7 @@
 //  player later without touching any of the systems.
 //
 
-struct ActorID: Hashable {
+struct ActorID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {

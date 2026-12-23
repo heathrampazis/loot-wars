@@ -1,13 +1,13 @@
 // The four kinds of ground a map is split into, and which one each tile belongs to.
 
-enum Biome: CaseIterable {
+enum Biome: CaseIterable, Codable {
     case plains
     case forest
     case snow
     case desert
 }
 
-struct BiomeMap {
+struct BiomeMap: Codable {
     let width: Int
     let height: Int
     private var tiles: [Biome]

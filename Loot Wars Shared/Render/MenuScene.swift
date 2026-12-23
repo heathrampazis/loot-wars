@@ -124,6 +124,8 @@ final class MenuScene: SKScene {
     private var infoButton: MenuButtonNode?
     private var skinsButton: MenuButtonNode?
     private var settingsButton: MenuButtonNode?
+    /// Play with friends (Dec 2026) - see Party.
+    private var friendsButton: MenuButtonNode?
 
     /// Your nickname, above Play. The box is drawn in SpriteKit; the words in it
     /// are a real system text field laid over it - see placeNameInput.
@@ -151,6 +153,7 @@ final class MenuScene: SKScene {
     private let rankPage = RankSheetContent()
     /// The skins picker, behind the Skins button (Dec 2026).
     private let skins = SkinsSheetContent()
+    private let partyCard = PartySheetContent()
     private let featureDetail = FeatureDetailContent()
 
     /// Set once the scene has handed the game over, so a second tap on a button
@@ -216,6 +219,8 @@ final class MenuScene: SKScene {
         }
 
         // Before anything asks for a sound. See SoundPlayer.warm.
+        listenToParty()
+
         SoundPlayer.shared.warm()
 
         setUpNameInput(in: view)
@@ -230,6 +235,80 @@ final class MenuScene: SKScene {
         if scenery3D { Stage3D.shared.end(by: self) }
         nameInput.resignFirstResponder()
         nameInput.removeFromSuperview()
+        // The next screen has set its own by now, or will.
+        if Party.shared.stage != .match {
+            Party.shared.onChange = nil
+            Party.shared.onStart = nil
+        }
+    }
+
+    // MARK: - The party (Dec 2026)
+
+    /// Keeps the Party card up to date, and goes into the host's match when it
+    /// starts. Back from a match with a party still on, or one that ended while
+    /// it was being played, the card comes straight up.
+    private func listenToParty() {
+        partyCard.onResize = { [weak self] in
+            guard let self, self.sheet.isOpen else { return }
+            self.sheet.layOut(for: self.uiSize)
+        }
+        partyCard.onShare = { [weak self] words in
+            guard let view = self?.view, let screen = view.window?.rootViewController else { return }
+            let share = UIActivityViewController(activityItems: [words], applicationActivities: nil)
+            share.popoverPresentationController?.sourceView = view
+            share.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY,
+                                                                     width: 1, height: 1)
+            screen.present(share, animated: true)
+        }
+        partyCard.onStart = { [weak self] in
+            guard let self, !self.starting else { return }
+            SoundPlayer.shared.play(.play)
+            Party.shared.startMatch()
+            self.goToMatch(.host)
+        }
+
+        let party = Party.shared
+        party.returnToLobby()
+        party.onChange = { [weak self] in
+            guard let self, !self.starting else { return }
+            self.partyCard.refresh()
+        }
+        party.onStart = { [weak self] start in
+            guard let self, !self.starting else { return }
+            Party.shared.enterMatch()
+            self.goToMatch(.friend(start))
+        }
+        if party.stage != .none || party.farewell != nil {
+            // After the menu has been laid out.
+            run(.sequence([.wait(forDuration: 0.3), .run { [weak self] in self?.openParty() }]))
+        }
+    }
+
+    private func openParty() {
+        guard !sheet.isOpen, !starting else { return }
+        partyCard.begin()
+        sheet.open(title: "PARTY", content: partyCard, on: uiSize, lettered: true)
+    }
+
+    /// Into the dark, and out of it in a match.
+    private func goToMatch(_ party: GameScene.PartySeat?) {
+        starting = true
+        nameInput.resignFirstResponder()
+        let cover = SKSpriteNode(color: .black,
+                                 size: CGSize(width: size.width * 3, height: size.height * 3))
+        cover.position = CGPoint(x: frame.midX, y: frame.midY)
+        cover.zPosition = 10_000
+        cover.alpha = 0
+        addChild(cover)
+        cover.run(.sequence([
+            Motion.eased(.fadeIn(withDuration: 0.22), Motion.cubicIn),
+            // One more frame, so the black is actually on screen before the
+            // stall begins.
+            .wait(forDuration: 0.03),
+            .run { [weak self] in
+                self?.view?.presentScene(GameScene.newGameScene(party: party))
+            }
+        ]))
     }
 
     override func didChangeSize(_ oldSize: CGSize) {
@@ -566,7 +645,7 @@ final class MenuScene: SKScene {
                               playSize: CGSize,
                               squareSide: CGFloat,
                               squareRowY: CGFloat) {
-        for old in [playButton, infoButton, skinsButton, settingsButton] { old?.removeFromParent() }
+        for old in [playButton, infoButton, skinsButton, settingsButton, friendsButton] { old?.removeFromParent() }
 
         let play = MenuButtonNode(play: playSize.width, height: playSize.height,
                                   tone: RenderPalette.menuPlay)
@@ -600,7 +679,16 @@ final class MenuScene: SKScene {
             settings.position = CGPoint(x: playCentre.x + half, y: squareRowY)
         }
 
-        for button in (Skin.enabled ? [info, skins, settings] : [info, settings]) {
+        // The Party button has the middle, where Skins was (Dec 2026).
+        let friends = MenuButtonNode(glyph: Glyphs.friends, side: squareSide,
+                                     tone: RenderPalette.menuSkins)
+        friends.position = CGPoint(x: playCentre.x, y: squareRowY)
+        if !Skin.enabled {
+            info.position.x = playCentre.x - spread
+            settings.position.x = playCentre.x + spread
+        }
+
+        for button in (Skin.enabled ? [info, skins, settings] : [info, friends, settings]) {
             button.zPosition = 10
             addChild(button)
         }
@@ -614,6 +702,8 @@ final class MenuScene: SKScene {
 
         infoButton = info
         skinsButton = Skin.enabled ? skins : nil
+        friendsButton = Skin.enabled ? nil : friends
+        Motion.popIn(friends, delay: 0.33, from: 0.4)
         settingsButton = settings
 
         // Offset from the wordmark's float, so the two never nod together. Two
@@ -767,7 +857,7 @@ final class MenuScene: SKScene {
         // The three big buttons go down under the finger and act when it
         // lifts (Nov 2026 polish pass) - see MenuButtonNode.pressDown. The
         // click is on the way down, where the finger is.
-        for button in [playButton, infoButton, skinsButton, settingsButton].compactMap({ $0 }) {
+        for button in [playButton, infoButton, skinsButton, settingsButton, friendsButton].compactMap({ $0 }) {
             let local = CGPoint(x: point.x - button.position.x, y: point.y - button.position.y)
             guard button.contains(localPoint: local) else { continue }
             SoundPlayer.shared.play(button === playButton ? .play : .select)
@@ -788,7 +878,7 @@ final class MenuScene: SKScene {
             starting = true
             // Everything else stands down while Play springs back, then the
             // map fades in.
-            let leaving: [SKNode?] = [wordmark, nameField, infoButton, skinsButton, settingsButton,
+            let leaving: [SKNode?] = [wordmark, nameField, infoButton, skinsButton, settingsButton, friendsButton,
                                       badgeHolder, childNode(withName: "record")]
             for (index, node) in leaving.compactMap({ $0 }).enumerated() {
                 Motion.exit(node, delay: Double(index) * 0.02)
@@ -805,22 +895,7 @@ final class MenuScene: SKScene {
                 // began. Now the stall happens under the cover, and GameScene
                 // fades in from the same black - see GameScene.introCover.
                 Motion.exit(button)
-                let cover = SKSpriteNode(color: .black,
-                                         size: CGSize(width: self.size.width * 3,
-                                                      height: self.size.height * 3))
-                cover.position = CGPoint(x: self.frame.midX, y: self.frame.midY)
-                cover.zPosition = 10_000
-                cover.alpha = 0
-                self.addChild(cover)
-                cover.run(.sequence([
-                    Motion.eased(.fadeIn(withDuration: 0.22), Motion.cubicIn),
-                    // One more frame, so the black is actually on screen before
-                    // the stall begins.
-                    .wait(forDuration: 0.03),
-                    .run { [weak self] in
-                        self?.view?.presentScene(GameScene.newGameScene())
-                    }
-                ]))
+                self.goToMatch(nil)
             }
         } else if button === infoButton {
             button.release { [weak self] in
@@ -832,6 +907,8 @@ final class MenuScene: SKScene {
                 guard let self else { return }
                 self.sheet.open(title: "SKINS", content: self.skins, on: self.uiSize)
             }
+        } else if button === friendsButton {
+            button.release { [weak self] in self?.openParty() }
         } else if button === settingsButton {
             button.release { [weak self] in
                 guard let self else { return }

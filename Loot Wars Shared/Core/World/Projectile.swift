@@ -3,7 +3,7 @@
 //  Loot Wars
 //
 
-struct ProjectileID: Hashable {
+struct ProjectileID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {
@@ -11,7 +11,7 @@ struct ProjectileID: Hashable {
     }
 }
 
-struct Projectile {
+struct Projectile: Codable {
     let id: ProjectileID
     /// Who fired it. Kept so a bullet can never hit its own team later.
     let owner: ActorID

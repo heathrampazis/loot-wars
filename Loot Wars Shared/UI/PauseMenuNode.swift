@@ -82,6 +82,8 @@ final class PauseMenuNode: SKNode {
     private let scrim = SKShapeNode()
     private let card = SKShapeNode()
     private let detail = SKLabelNode()
+    private let title = SKLabelNode()
+    private let warning = SKLabelNode()
     private let resume: MenuButtonNode
     private let quit: MenuButtonNode
 
@@ -120,7 +122,6 @@ final class PauseMenuNode: SKNode {
 
         let top = size.height / 2
 
-        let title = SKLabelNode()
         let words = MenuButtonNode.text("PAUSED", size: 24, weight: .heavy, colour: PanelArt.title)
         title.attributedText = words
         title.verticalAlignmentMode = .center
@@ -141,7 +142,6 @@ final class PauseMenuNode: SKNode {
         quit.zPosition = 2
         card.addChild(quit)
 
-        let warning = SKLabelNode()
         warning.attributedText = PauseMenuNode.ink(Rank.enabled ? "Quitting gives no XP and counts as last place"
                                                                   : "Quitting ends the match with no XP",
                                                    size: 11, weight: .semibold, faint: true)
@@ -166,7 +166,13 @@ final class PauseMenuNode: SKNode {
 
     /// Up, with where the match stands: "5 PLAYERS LEFT · FLAG SAFE". No clock
     /// or place since flags (Nov 2026) - a match runs until one is left.
-    func show(flagStanding: Bool) {
+    /// `party`: with friends the match carries on behind it (Dec 2026).
+    func show(flagStanding: Bool, party: Bool = false) {
+        if party {
+            title.attributedText = MenuButtonNode.text("MENU", size: 24, weight: .heavy, colour: PanelArt.title)
+            warning.attributedText = PauseMenuNode.ink("The match carries on. Quitting leaves the party",
+                                                       size: 11, weight: .semibold, faint: true)
+        }
         chosen = false
         isHidden = false
 

@@ -11,7 +11,7 @@
 //  drifting away from what is drawn.
 //
 
-struct TreePatch {
+struct TreePatch: Codable {
     /// Bottom-left tile of the clump. Placement stays on the grid even though
     /// collision does not.
     let origin: GridPoint

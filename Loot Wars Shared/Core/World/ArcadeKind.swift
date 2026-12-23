@@ -29,7 +29,7 @@
 //  "what does this look like" answer in the game lives.
 //
 
-enum ArcadeKind: Hashable, CaseIterable {
+enum ArcadeKind: Hashable, CaseIterable, Codable {
 
     /// The cabinet. Two by three, and still the best thing in a base.
     case full

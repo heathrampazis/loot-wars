@@ -203,9 +203,9 @@ enum MovementSystem {
     ///
     /// The same test `resolve` uses, asked of a hypothetical position rather than
     /// of the actor's own - so the two can never disagree about what a wall is.
-    private static func overlapsWall(at position: Vec2,
-                                     for team: TeamID,
-                                     in map: TileMap) -> Bool {
+    static func overlapsWall(at position: Vec2,
+                             for team: TeamID,
+                             in map: TileMap) -> Bool {
         let halfWidth = GameConfig.Player.halfWidth
         let halfDepth = GameConfig.Player.halfDepth
 

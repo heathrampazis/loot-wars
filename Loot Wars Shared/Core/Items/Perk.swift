@@ -43,7 +43,7 @@
 //  with: every single would have granted all four powers.
 //
 
-enum Perk: Hashable, CaseIterable {
+enum Perk: Hashable, CaseIterable, Codable {
     /// Everything at once: health back, faster feet, harder shots, thicker skin.
     case overdrive
     /// The Mythical Disco Ball (Dec 2026): everything at once, and every one of

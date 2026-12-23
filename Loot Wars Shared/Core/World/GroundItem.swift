@@ -5,7 +5,7 @@
 //  An item lying on the map, waiting to be walked over.
 //
 
-struct GroundItemID: Hashable {
+struct GroundItemID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {
@@ -13,7 +13,7 @@ struct GroundItemID: Hashable {
     }
 }
 
-struct GroundItem {
+struct GroundItem: Codable {
     let id: GroundItemID
     let pickup: Pickup
     let position: Vec2

@@ -18,7 +18,7 @@
 //  you dont have to go into a seperate menu".
 //
 
-enum BaseUpgrade: Int, CaseIterable {
+enum BaseUpgrade: Int, CaseIterable, Codable {
     /// More tokens out of every arcade you own - see Upgrades.arcadeRate.
     case arcades
     /// Your turrets hit harder, fire faster and take more - see Upgrades.turret*.

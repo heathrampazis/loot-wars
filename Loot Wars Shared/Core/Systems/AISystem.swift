@@ -17,10 +17,11 @@ enum AISystem {
     static func contribute(to commands: inout [ActorID: [Command]], in world: World, dt: Double) {
         guard GameConfig.AI.enabled else { return }
 
-        // Note the player's first bomb - see World.raidable.
-        if world.playerFirstBombAt == nil,
-           (world.localPlayer?.inventory.count(of: .bomb) ?? 0) > 0 {
-            world.playerFirstBombAt = world.elapsed
+        // Note each player's first bomb - see World.raidable.
+        for id in world.people {
+            guard let person = world.actors[id], world.playerFirstBombAt[person.team] == nil,
+                  person.inventory.count(of: .bomb) > 0 else { continue }
+            world.playerFirstBombAt[person.team] = world.elapsed
         }
 
         // Fixed order. Brains draw from world.rng, so the order they run in decides

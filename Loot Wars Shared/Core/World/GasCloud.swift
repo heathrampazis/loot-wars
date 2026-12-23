@@ -15,7 +15,7 @@
 //  ignore at a price rather than a wall you cannot pass.
 //
 
-struct GasCloudID: Hashable {
+struct GasCloudID: Hashable, Codable {
     let raw: Int
 
     init(_ raw: Int) {
@@ -23,7 +23,7 @@ struct GasCloudID: Hashable {
     }
 }
 
-struct GasCloud {
+struct GasCloud: Codable {
     let id: GasCloudID
 
     /// Where it was thrown. Clouds do not drift: a cloud that moved would be a
@@ -39,7 +39,7 @@ struct GasCloud {
     var timeRemaining: Double
 
     /// Stink gas hurts; foam hides (Nov 2026) - see GameConfig.Foam.
-    enum Kind { case stink, foam }
+    enum Kind: Codable { case stink, foam }
     var kind: Kind = .stink
 
     /// Counts down to the next dose. Damage arrives in portions rather than as a

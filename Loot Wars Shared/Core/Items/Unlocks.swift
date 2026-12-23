@@ -16,7 +16,7 @@
 //
 
 /// One thing that can be unlocked.
-enum Feature: String, CaseIterable {
+enum Feature: String, CaseIterable, Codable {
     case strength
     case confettiPoppers
     case miniArcade
@@ -63,7 +63,7 @@ enum Feature: String, CaseIterable {
     }
 }
 
-struct Unlocks: Equatable {
+struct Unlocks: Equatable, Codable {
     var features: Set<Feature>
 
     /// The newest unlocks, which crates hand out more often for a while - so

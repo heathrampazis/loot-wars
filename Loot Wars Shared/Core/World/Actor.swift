@@ -6,7 +6,7 @@
 //  is who produces their Commands - a joystick, a brain, or a network packet.
 //
 
-struct Actor {
+struct Actor: Codable {
     let id: ActorID
     let team: TeamID
 

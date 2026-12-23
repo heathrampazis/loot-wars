@@ -258,6 +258,7 @@ final class MenuSheetNode: SKNode {
         guard isOpen else { return }
         isOpen = false
         onBack = nil
+        content?.closed()
 
         removeAllActions()
 
@@ -298,7 +299,7 @@ final class MenuSheetNode: SKNode {
         let onCard = abs(point.x) <= cardSize.width / 2
             && abs(point.y) <= cardSize.height / 2
 
-        return onClose || !onCard
+        return onClose || (!onCard && !(content?.holdsOpen ?? false))
     }
 
     /// A tap on the card that did not close it, handed to whatever it holds.

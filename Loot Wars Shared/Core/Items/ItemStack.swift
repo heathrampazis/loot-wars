@@ -3,7 +3,7 @@
 //  Loot Wars
 //
 
-struct ItemStack: Equatable {
+struct ItemStack: Equatable, Codable {
     let type: ItemType
     var count: Int
 }

@@ -101,7 +101,7 @@ final class World {
 
     /// The three parts of a match: a calm opening to loot and build, the raids,
     /// and a final stretch where points count double. See GameConfig.Match.
-    enum Phase: Equatable {
+    enum Phase: Equatable, Codable {
         case opening, raiding, finale
     }
 
@@ -171,13 +171,13 @@ final class World {
     /// advance" is a question about the app rather than about the world, and a
     /// networked host would answer it somewhere else again.
     var isOver: Bool {
-        (GameConfig.Match.timed && timeRemaining <= 0) || lastOneStanding || localOutLongEnough
+        (GameConfig.Match.timed && timeRemaining <= 0) || lastOneStanding || peopleOutLongEnough
     }
 
     // MARK: - Flags
 
     /// One flag per base, in the middle of it. See GameConfig.Flag.
-    struct FlagState {
+    struct FlagState: Codable {
         /// Whether it has gone up yet. A flag goes up the first time its base
         /// is sealed (Nov 2026) - or at Flag.placeBy if the base never is - and
         /// only that once: rebuilding after it is taken does not bring it back.
@@ -196,23 +196,52 @@ final class World {
     /// Whether flags can be taken yet - see Flag.safeFor.
     var flagsCapturable: Bool { elapsed >= max(GameConfig.Flag.safeFor, graceLength) }
 
-    /// When the player first had a bomb in their pocket - see
+    /// When each player first had a bomb in their pocket - see
     /// AI.playerRaidHeadStart. Noted by AISystem each frame.
-    var playerFirstBombAt: Double?
+    var playerFirstBombAt: [TeamID: Double] = [:]
 
     /// No new raid on your base before this (Dec 2026) - set when you shut it
     /// again after a raid. See AI.playerRaidRest.
-    var playerRaidRestUntil: Double = 0
+    var playerRaidRestUntil: [TeamID: Double] = [:]
 
-    /// Whether bots may raid this base yet. Every base but the player's is
-    /// fair game from the start; the player's waits - see AI.playerRaidBy.
+    // MARK: - People (party mode, Dec 2026)
+
+    /// Everybody in the match who is a person: you, or in a party match you and
+    /// your friends. Anything the game does for "the player" - bots going easy
+    /// on their base, their flag taking longer, nothing shooting them from off
+    /// their screen - it does for each of these.
+    var people: Set<ActorID>
+
+    /// A match with friends in it - see PartyHost and PartyGuest. Never paused
+    /// or slowed, and one person going out does not end it.
+    var isParty = false
+
+    /// This world is a copy of the one on the host's phone (see PartyGuest):
+    /// it never steps by itself, it is told.
+    var isMirror = false
+
+    /// How far each person can see, where that is not this device's own
+    /// visibleHalfExtent.
+    var screens: [ActorID: Vec2] = [:]
+
+    func isPerson(_ id: ActorID) -> Bool { people.contains(id) }
+
+    /// Whether this base belongs to a person rather than a bot.
+    func isPersonsBase(_ team: TeamID) -> Bool {
+        people.contains { actors[$0]?.team == team }
+    }
+
+    func screen(of id: ActorID) -> Vec2 { screens[id] ?? visibleHalfExtent }
+
+    /// Whether bots may raid this base yet. Every base but a player's is
+    /// fair game from the start; a player's waits - see AI.playerRaidBy.
     func raidable(_ team: TeamID) -> Bool {
-        guard team == localPlayer?.team else { return true }
+        guard isPersonsBase(team) else { return true }
         if sparesLocal { return false }
         // A breather after you shut it again (Dec 2026) - see AI.playerRaidRest.
-        if elapsed < playerRaidRestUntil { return false }
+        if elapsed < (playerRaidRestUntil[team] ?? 0) { return false }
         if elapsed >= GameConfig.AI.playerRaidBy { return true }
-        guard let at = playerFirstBombAt else { return false }
+        guard let at = playerFirstBombAt[team] else { return false }
         return elapsed >= at + GameConfig.AI.playerRaidHeadStart
     }
 
@@ -306,12 +335,16 @@ final class World {
         return stillIn <= 1 && elapsed - at >= GameConfig.Lives.outLinger
     }
 
-    /// The local player went out long enough ago to have seen it. The match is
-    /// over for them then, and their place cannot change: everyone still in is
-    /// ahead of them and everyone already out is behind.
-    private var localOutLongEnough: Bool {
-        guard let team = localPlayer?.team, let at = knockedOutAt[team] else { return false }
-        return elapsed - at >= GameConfig.Lives.outLinger
+    /// The player went out long enough ago to have seen it - in a party match,
+    /// every player did. The match is over for them then, and their place cannot
+    /// change: everyone still in is ahead of them and everyone already out is
+    /// behind.
+    private var peopleOutLongEnough: Bool {
+        guard !people.isEmpty else { return false }
+        return people.allSatisfy { id in
+            guard let team = actors[id]?.team, let at = knockedOutAt[team] else { return false }
+            return elapsed - at >= GameConfig.Lives.outLinger
+        }
     }
 
     /// Takes somebody out of the match there and then, quietly: no kill, no
@@ -765,6 +798,7 @@ final class World {
 
         self.actors = spawned
         self.localPlayerID = local
+        self.people = [local]
         self.rng = rng
 
         // Names: the player's own until the screen sets it, and a different
@@ -784,9 +818,11 @@ final class World {
     /// Marks the player as one the difficulty's help is for - before the first
     /// step. How much help is Difficulty's call; see AssistSystem.
     func setLocalAssist(_ on: Bool) {
-        actors[localPlayerID]?.assisted = on
-        // The chores are not part of the setting - every player gets them.
-        actors[localPlayerID]?.autoChores = true
+        for id in people {
+            actors[id]?.assisted = on
+            // The chores are not part of the setting - every player gets them.
+            actors[id]?.autoChores = true
+        }
     }
 
     /// Swaps out any bot name seen in the last few matches, so the same few do
@@ -798,7 +834,7 @@ final class World {
     func avoidNames(_ recent: Set<String>) {
         guard !recent.isEmpty else { return }
         var spare = unusedNames.filter { !recent.contains($0) }
-        for id in actors.keys.sorted(by: { $0.raw < $1.raw }) where id != localPlayerID {
+        for id in actors.keys.sorted(by: { $0.raw < $1.raw }) where !people.contains(id) {
             guard let name = actors[id]?.name, recent.contains(name), !spare.isEmpty else { continue }
             actors[id]?.name = spare.removeFirst()
         }
@@ -808,7 +844,7 @@ final class World {
     /// The bots' names this match, in id order, for the screen to remember.
     var botNames: [String] {
         actors.keys.sorted(by: { $0.raw < $1.raw })
-            .filter { $0 != localPlayerID }
+            .filter { !people.contains($0) }
             .compactMap { actors[$0]?.name }
     }
 
@@ -2059,8 +2095,8 @@ final class World {
             // own wall would print points.
             guard sealPending.contains(team) else { return }
             sealPending.remove(team)
-            if team == localPlayer?.team {
-                playerRaidRestUntil = elapsed + GameConfig.AI.playerRaidRest
+            if isPersonsBase(team) {
+                playerRaidRestUntil[team] = elapsed + GameConfig.AI.playerRaidRest
             }
             award(GameConfig.Base.resealed, to: team)
 
@@ -2772,5 +2808,289 @@ final class World {
             }
             actors[id] = actor
         }
+    }
+}
+
+// MARK: - Sharing the match (party mode, Dec 2026)
+//
+// The host's phone runs this world; a friend's holds a copy that is told what
+// the host's looks like. What moves goes in a Frame many times a second, and
+// everything else in Parts, each only when it has changed. In this file because
+// most of it is written nowhere else.
+
+extension World {
+
+    /// Everybody, and everything in the air.
+    struct Frame: Codable {
+        var tick: Int
+        var elapsed: Double
+        var actors: [Actor]
+        var projectiles: [Projectile]
+        var bombs: [Bomb]
+    }
+
+    /// The rest of the match, in pieces that change at different times.
+    enum Part: UInt8, CaseIterable {
+        case standings, walls, cracks, shelves, crates, chests, turrets, arcades, spikes, ground, gas
+    }
+
+    private struct Standings: Codable {
+        var flags: [TeamID: FlagState]
+        var knockedOut: [TeamID]
+        var knockedOutAt: [TeamID: Double]
+        var scores: [TeamID: Int]
+        var stats: [ActorID: MatchStats]
+        var baseUpgrades: [TeamID: [BaseUpgrade: Int]]
+        var sealed: Set<TeamID>
+        var repairAllowedAt: [TeamID: Double]
+        var supplyDropsSent: Int
+        var holdTimer: Double
+        var people: Set<ActorID>
+        var bombGraceWaived: Bool
+    }
+
+    private struct Walls: Codable {
+        /// Where, and whose: the tile's place in the map times eight, plus the team.
+        var blocks: [Int]
+        var reinforced: [Int]
+    }
+
+    private struct Cracks: Codable {
+        var shots: [GridPoint: WallDamage]
+        var bombs: [GridPoint: WallDamage]
+    }
+
+    private struct Shelves: Codable {
+        var minute: Int
+        var kiosks: [Int]
+        var shelves: [[GameConfig.Shop.Item]]
+    }
+
+    func frame() -> Frame {
+        Frame(tick: tick, elapsed: elapsed,
+              actors: actors.values.sorted { $0.id.raw < $1.id.raw },
+              projectiles: projectiles, bombs: bombs)
+    }
+
+    /// One part, packed. `mark` is the same with its running clocks left out:
+    /// it only changes when there is something to send.
+    func pack(_ part: Part) -> (mark: [UInt8], full: [UInt8]) {
+        func same<T: Encodable>(_ value: T) -> (mark: [UInt8], full: [UInt8]) {
+            let bytes = Wire.pack(value)
+            return (bytes, bytes)
+        }
+        func things<T: Encodable>(_ values: [T], still: (inout T) -> Void) -> (mark: [UInt8], full: [UInt8]) {
+            let marked = values.map { value -> T in
+                var value = value
+                still(&value)
+                return value
+            }
+            return (Wire.pack(marked), Wire.pack(values))
+        }
+
+        switch part {
+        case .standings:
+            let all = Standings(flags: flags, knockedOut: knockedOut, knockedOutAt: knockedOutAt,
+                                scores: scores, stats: stats, baseUpgrades: baseUpgrades,
+                                sealed: haveSealed, repairAllowedAt: repairAllowedAt,
+                                supplyDropsSent: supplyDropsSent, holdTimer: holdTimer, people: people,
+                                bombGraceWaived: bombGraceWaived)
+            // Dictionaries come out in any order, so what counts as a change is
+            // read off in a fixed one.
+            var mark: [Double] = [Double(supplyDropsSent), Double(people.count), Double(knockedOut.count)]
+            for team in TeamID.all {
+                let flag = flags[team]
+                mark.append(flag?.placed == true ? 1 : 0)
+                mark.append(flag?.standing == true ? 1 : 0)
+                mark.append(flag?.progress ?? 0)
+                mark.append(Double(flag?.capturer?.raw ?? -1))
+                mark.append(Double(score(for: team)))
+                mark.append(haveSealed.contains(team) ? 1 : 0)
+                mark.append(repairAllowedAt[team] ?? 0)
+                for upgrade in BaseUpgrade.allCases { mark.append(Double(upgradeLevel(upgrade, of: team))) }
+            }
+            for id in actors.keys.sorted(by: { $0.raw < $1.raw }) {
+                let done = stats[id] ?? MatchStats()
+                for number in [done.kills, done.deaths, done.shotsFired, done.shotsHit,
+                               done.damageDealt, done.chestsRaided, done.tokensEarned] { mark.append(Double(number)) }
+            }
+            return (Wire.pack(mark), Wire.pack(all))
+
+        case .walls:
+            return same(Walls(blocks: map.blocks.map { $0.index * 8 + $0.owner.raw },
+                              reinforced: reinforced.map { $0.row * map.width + $0.col }.sorted()))
+        case .cracks:
+            var mark: [Int] = []
+            for list in [wallDamage, wallCracks] {
+                for (tile, damage) in list.sorted(by: { ($0.key.row, $0.key.col) < ($1.key.row, $1.key.col) }) {
+                    mark += [tile.row * map.width + tile.col, damage.taken]
+                }
+                mark.append(-1)
+            }
+            return (Wire.pack(mark), Wire.pack(Cracks(shots: wallDamage, bombs: wallCracks)))
+        case .shelves:
+            let kiosks = shopShelves.keys.sorted()
+            return (Wire.pack([shopShelfMinute] + kiosks),
+                    Wire.pack(Shelves(minute: shopShelfMinute, kiosks: kiosks,
+                                      shelves: kiosks.map { shopShelves[$0] ?? [] })))
+        case .crates:
+            // The clock on a supply drop is on show, so that one keeps its seconds.
+            return things(lootboxes.values.sorted { $0.id.raw < $1.id.raw }) { $0.lockTimer = $0.lockTimer.rounded(.up) }
+        case .chests:
+            return things(chests.values.sorted { $0.id.raw < $1.id.raw }) {
+                $0.secondsSinceHit = 0; $0.mendTimer = 0; $0.restockTimer = 0
+            }
+        case .turrets:
+            return things(turrets.values.sorted { $0.id.raw < $1.id.raw }) {
+                $0.secondsSinceHit = 0; $0.mendTimer = 0; $0.cooldown = 0
+                $0.heading = ($0.heading * 12).rounded()
+            }
+        case .arcades:
+            return things(arcades.values.sorted { $0.id.raw < $1.id.raw }) {
+                $0.secondsSinceHit = 0; $0.mendTimer = 0; $0.emitTimer = 0; $0.jackpotCheck = 0
+                $0.jackpotRemaining = $0.isJackpot ? 1 : 0
+            }
+        case .spikes:
+            return things(spikes.values.sorted { ($0.tile.row, $0.tile.col) < ($1.tile.row, $1.tile.col) }) {
+                $0.revealed = $0.revealed > 0 ? 1 : 0; $0.rearm = $0.rearm > 0 ? 1 : 0
+            }
+        case .ground:
+            return things(groundItems.values.sorted { $0.id.raw < $1.id.raw }) { $0.timeRemaining = 0 }
+        case .gas:
+            return things(gasClouds.values.sorted { $0.id.raw < $1.id.raw }) { $0.timeRemaining = 0; $0.doseTimer = 0 }
+        }
+    }
+
+    /// Takes one part of the host's world as this one's.
+    func take(_ part: Part, _ bytes: [UInt8]) throws {
+        switch part {
+        case .standings:
+            let all = try Wire.unpack(Standings.self, from: bytes)
+            flags = all.flags
+            knockedOut = all.knockedOut
+            knockedOutAt = all.knockedOutAt
+            scores = all.scores
+            stats = all.stats
+            baseUpgrades = all.baseUpgrades
+            haveSealed = all.sealed
+            repairAllowedAt = all.repairAllowedAt
+            supplyDropsSent = all.supplyDropsSent
+            holdTimer = all.holdTimer
+            people = all.people
+            bombGraceWaived = all.bombGraceWaived
+        case .walls:
+            let walls = try Wire.unpack(Walls.self, from: bytes)
+            func tile(_ index: Int) -> GridPoint { GridPoint(col: index % map.width, row: index / map.width) }
+            let wanted = Dictionary(walls.blocks.map { ($0 / 8, TeamID($0 % 8)) }, uniquingKeysWith: { a, _ in a })
+            for block in map.blocks where wanted[block.index] != block.owner {
+                map[tile(block.index)] = .floor
+                mapRevision += 1
+            }
+            for (index, owner) in wanted where map[tile(index)] != .block(owner: owner) {
+                map[tile(index)] = .block(owner: owner)
+                mapRevision += 1
+            }
+            let strong = Set(walls.reinforced.map(tile))
+            if strong != reinforced {
+                reinforced = strong
+                mapRevision += 1
+            }
+        case .cracks:
+            let cracks = try Wire.unpack(Cracks.self, from: bytes)
+            wallDamage = cracks.shots
+            wallCracks = cracks.bombs
+        case .shelves:
+            let all = try Wire.unpack(Shelves.self, from: bytes)
+            shopShelfMinute = all.minute
+            shopShelves = Dictionary(zip(all.kiosks, all.shelves), uniquingKeysWith: { a, _ in a })
+        case .crates:
+            let list = try Wire.unpack([Lootbox].self, from: bytes)
+            lootboxes = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            structuresChanged()
+        case .chests:
+            let list = try Wire.unpack([Chest].self, from: bytes)
+            chests = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            structuresChanged()
+        case .turrets:
+            let list = try Wire.unpack([Turret].self, from: bytes)
+            let moved = Set(list.map(\.origin)) != Set(turrets.values.map(\.origin))
+            turrets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            if moved { structuresChanged() }
+        case .arcades:
+            let list = try Wire.unpack([Arcade].self, from: bytes)
+            let moved = Set(list.map(\.origin)) != Set(arcades.values.map(\.origin))
+            arcades = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            if moved { structuresChanged() }
+        case .spikes:
+            let list = try Wire.unpack([SpikeTrap].self, from: bytes)
+            spikes = Dictionary(list.map { ($0.tile, $0) }, uniquingKeysWith: { a, _ in a })
+            structuresChanged()
+        case .ground:
+            let list = try Wire.unpack([GroundItem].self, from: bytes)
+            groundItems = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        case .gas:
+            let list = try Wire.unpack([GasCloud].self, from: bytes)
+            gasClouds = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        }
+    }
+
+    /// Takes the host's clock. Nudged rather than set while they are close, so
+    /// nothing that reads it hops back and forth.
+    func take(tick: Int, elapsed: Double) {
+        self.tick = tick
+        let off = elapsed - self.elapsed
+        self.elapsed = abs(off) > 0.5 ? elapsed : self.elapsed + off * 0.1
+    }
+
+    /// A copy's own step: everybody walks on the way they were going and what
+    /// is in the air flies on, until the host says better. Nobody is hurt and
+    /// nothing is picked up here - that is all the host's.
+    func coast(dt: Double) {
+        MovementSystem.update(self, dt: dt)
+
+        projectiles = projectiles.compactMap { shot in
+            var shot = shot
+            let step = shot.velocity * dt
+            shot.position = shot.position + step
+            shot.distanceRemaining -= step.length
+            let tile = GridPoint(containing: shot.position)
+            return shot.distanceRemaining > 0 && !map.stopsShots(tile) ? shot : nil
+        }
+        bombs = bombs.map { bomb in
+            var bomb = bomb
+            let step = bomb.velocity * dt
+            guard bomb.distanceRemaining > step.length else { return bomb }
+            bomb.position = bomb.position + step
+            bomb.distanceRemaining -= step.length
+            return bomb
+        }
+        for id in Array(gasClouds.keys) { gasClouds[id]?.timeRemaining -= dt }
+        for id in Array(actors.keys) {
+            guard let left = actors[id]?.respawnTimer else { continue }
+            actors[id]?.respawnTimer = max(0, left - dt)
+        }
+        tick += 1
+        elapsed += dt
+    }
+
+    /// Hands a team to a friend, or to the computer when they have gone.
+    func seat(_ id: ActorID, name: String?) {
+        guard var actor = actors[id] else { return }
+        if let name {
+            actor.name = PlayerNames.clean(name)
+            actor.ai = nil
+            actor.assisted = true
+            actor.autoChores = true
+            people.insert(id)
+        } else {
+            let heading = actor.aim
+            actor.ai = AIState(heading: heading, desiredHeading: heading, decisionTimer: 0.5, turnPreference: 1)
+            actor.moveInput = .zero
+            actor.assisted = false
+            actor.autoChores = false
+            people.remove(id)
+            screens[id] = nil
+        }
+        actors[id] = actor
     }
 }

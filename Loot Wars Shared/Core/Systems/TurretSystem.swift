@@ -272,8 +272,8 @@ enum TurretSystem {
         // now, and a landscape phone shows far less than that above and below you,
         // so without this a turret you have never seen could open up on you. The
         // same rule the bots fire under - see AIBrain.canOpenFire.
-        if id == world.localPlayerID {
-            let half = world.visibleHalfExtent
+        if world.isPerson(id) {
+            let half = world.screen(of: id)
             guard abs(towards.x) <= half.x * GameConfig.AI.visibleMargin,
                   abs(towards.y) <= half.y * GameConfig.AI.visibleMargin else { return false }
         }

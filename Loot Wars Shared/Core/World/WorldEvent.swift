@@ -27,7 +27,7 @@
 //  itself. Adding them would be paying for a message that is already in the post.
 //
 
-enum WorldEvent {
+enum WorldEvent: Codable {
     /// A bomb went off here.
     case blast(at: Vec2)
 

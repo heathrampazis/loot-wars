@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXFileReference section */
+		7235EDD330DBF3A600C8DDD8 /* Loot Wars.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Loot Wars.entitlements"; sourceTree = "<group>"; };
 		7277C91030415F7D00590F11 /* Loot Wars.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Loot Wars.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -50,6 +51,7 @@
 		7277C90230415F7B00590F11 = {
 			isa = PBXGroup;
 			children = (
+				7235EDD330DBF3A600C8DDD8 /* Loot Wars.entitlements */,
 				7277C90730415F7B00590F11 /* Loot Wars Shared */,
 				7277C91230415F7D00590F11 /* Loot Wars iOS */,
 				7277C91130415F7D00590F11 /* Products */,
@@ -150,6 +152,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Loot Wars.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = JYYF7659TK;
@@ -187,6 +190,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Loot Wars.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = JYYF7659TK;

@@ -7,7 +7,7 @@
 //  "mine" versus "theirs". There is no privileged team.
 //
 
-struct TeamID: Hashable {
+struct TeamID: Hashable, Codable {
     let raw: Int
 
     nonisolated init(_ raw: Int) {

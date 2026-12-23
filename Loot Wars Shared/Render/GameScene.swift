@@ -645,8 +645,8 @@ final class GameScene: SKScene {
     private func liftIntroCover() {
         guard let cover = introCover else { return }
         introFrames += 1
-        warmReplayLook()
-        guard introFrames >= 3 else { return }
+        if introFrames <= 3 { warmReplayLook() }
+        guard introFrames >= 3, partyIsReady(under: cover) else { return }
         introCover = nil
         replayDream.alpha = 0
         replayHaze.alpha = 0
@@ -701,6 +701,217 @@ final class GameScene: SKScene {
         }
     }
 
+    // MARK: - With friends (Dec 2026)
+    //
+    // The host's scene runs the World as always, with what friends send folded
+    // into each step (PartyHost). A friend's scene draws a copy that is kept up
+    // to date (PartyGuest). Nothing pauses or slows either way: it is
+    // everybody's clock. Out of the match, you watch the rest of it, and the
+    // results come up for everybody together.
+
+    enum PartySeat {
+        case host
+        case friend(PartyStart)
+    }
+
+    private var partySeat: PartySeat?
+    private var partyHost: PartyHost?
+    private var partyGuest: PartyGuest?
+    private var isParty: Bool { partySeat != nil }
+
+    /// GO has come from the host.
+    private var partyGo = false
+    /// When the host stops waiting for a slow phone.
+    private var partyWaitFrom: TimeInterval?
+    private static let partyPatience: TimeInterval = 15
+    /// The host has told everybody how it ended.
+    private var partyTold = false
+    /// Who you are watching once you are out, and since when you have been.
+    private var watching: ActorID?
+    private var outSince: TimeInterval?
+    /// "WATCHING SAM", or that the host has gone quiet.
+    private let partyNote = SKLabelNode()
+    private var partyNoteShown = ""
+
+    /// The host's friends' figures: each as far from the ones before as can be,
+    /// so nobody starts next door to anybody.
+    private static func seats(on map: GeneratedMap, for places: [Int]) -> [Int: ActorID] {
+        func home(_ team: TeamID) -> Vec2 { map.claims[team]?.centreTile.center ?? .zero }
+        var taken = [map.localTeam], seats = [0: ActorID(map.localTeam.raw)]
+        for place in places where place != 0 {
+            let free = map.claims.keys.filter { !taken.contains($0) }.sorted { $0.raw < $1.raw }
+            func room(_ team: TeamID) -> Double { taken.map { (home($0) - home(team)).length }.min() ?? 0 }
+            guard let team = free.max(by: { room($0) < room($1) }) else { break }
+            taken.append(team)
+            seats[place] = ActorID(team.raw)
+        }
+        return seats
+    }
+
+    /// Called once the World is set up: hands out the bases and listens.
+    private func openParty(on generated: GeneratedMap) {
+        let party = Party.shared
+        party.onEnd = { [weak self] _ in self?.partyEnded() }
+        party.onStart = { [weak self] start in
+            // The host has gone again while you were still on the results.
+            guard let self, self.view != nil else { return }
+            Party.shared.enterMatch()
+            self.goTo(.friend(start))
+        }
+
+        switch partySeat {
+        case .host?:
+            let friends = party.members.filter { $0.place != 0 }
+            let seats = GameScene.seats(on: generated, for: friends.map(\.place))
+            let places = seats.keys.sorted()
+            let start = PartyStart(generated: generated, places: places, figures: places.compactMap { seats[$0] },
+                                   unlocks: world.unlocks, difficulty: world.difficulty, duration: world.duration,
+                                   wallsCostItems: world.wallsCostItems, light: Stage3D.timeOfDay.rawValue)
+            let host = PartyHost(world: world, start: start,
+                                 names: Dictionary(friends.map { ($0.place, $0.name) }, uniquingKeysWith: { a, _ in a }))
+            host.send = { place, bytes in Party.shared.send(bytes, to: place) }
+            party.onPacket = { [weak host] bytes, place in host?.receive(bytes, from: place) }
+            party.onChange = { [weak host] in host?.keep(Party.shared.friends) }
+            partyHost = host
+            world.setLocalName(Party.shown(Prefs.playerName))
+            world.setLocalAssist(true)
+            host.sendStart()
+        case .friend?:
+            let guest = partyGuest
+            guest?.send = { bytes in Party.shared.send(bytes, to: nil) }
+            guest?.onGo = { [weak self] in self?.partyGo = true }
+            party.onPacket = { [weak self] bytes, _ in
+                // Settled: the dance, the replay and the results are of the match
+                // as it stood.
+                guard let self, self.victoryAt == nil, self.results.isHidden else { return }
+                self.partyGuest?.receive(bytes)
+            }
+            party.onChange = nil
+        case nil:
+            break
+        }
+
+        partyNote.verticalAlignmentMode = .center
+        partyNote.zPosition = 1040
+        hud.addChild(partyNote)
+    }
+
+    /// Whether everybody has the map built, so that all the countdowns run
+    /// together. Says it is waiting, on the black, meanwhile.
+    private func partyIsReady(under cover: SKSpriteNode) -> Bool {
+        guard isParty else { return true }
+        let now = CACurrentMediaTime()
+        if partyWaitFrom == nil {
+            partyWaitFrom = now
+            partyGuest?.ready(screen: world.visibleHalfExtent)
+        }
+        if let host = partyHost, !partyGo,
+           host.everyoneReady || now - (partyWaitFrom ?? now) > GameScene.partyPatience {
+            host.go()
+            partyGo = true
+        }
+        guard !partyGo else {
+            cover.removeAllChildren()
+            return true
+        }
+        if cover.children.isEmpty, now - (partyWaitFrom ?? now) > 0.4 {
+            let words = SKLabelNode()
+            words.attributedText = MenuButtonNode.text("WAITING FOR EVERYONE...", size: 18, weight: .heavy, colour: .white)
+            words.verticalAlignmentMode = .center
+            words.zPosition = 1
+            cover.addChild(words)
+        }
+        return false
+    }
+
+    /// One step of the match: the World's, or on a friend's phone the copy's.
+    private func stepWorld(_ dt: Double) {
+        let mine = gatherCommands()
+        if let guest = partyGuest {
+            guest.step(mine[world.localPlayerID] ?? [], dt: dt)
+            return
+        }
+        guard let host = partyHost else { return world.step(commands: mine, dt: dt) }
+        world.step(commands: mine.merging(host.commands()) { yours, _ in yours }, dt: dt)
+        host.stepped()
+    }
+
+    /// The host left, or the line went for good. A match that is already over
+    /// here is left alone: the results are still yours to look at.
+    private func partyEnded() {
+        guard isParty, results.isHidden, victoryAt == nil else { return }
+        openMenu()
+    }
+
+    /// Out for good in a party match: the ones still in, whoever got you first,
+    /// then friends, then anybody.
+    private func watched(in world: World) -> Actor? {
+        guard isParty, let me = world.localPlayer, me.isOut else {
+            watching = nil
+            return nil
+        }
+        if let id = watching, let actor = world.actors[id], !actor.isOut { return actor }
+        let left = world.actors.values.filter { !$0.isOut && $0.id != me.id }.sorted { a, b in
+            func rank(_ actor: Actor) -> Int { actor.id == killedBy ? 0 : world.isPerson(actor.id) ? 1 : 2 }
+            return rank(a) != rank(b) ? rank(a) < rank(b) : a.id.raw < b.id.raw
+        }
+        watching = left.first?.id
+        return left.first
+    }
+
+    private func updateParty() {
+        guard isParty else { return }
+        if outSince == nil, world.localPlayer?.isOut == true, matchLive { outSince = lastUpdateTime }
+        // The words over you being out have had their moment.
+        if let since = outSince, lastUpdateTime - since > 2.6, !matchDone {
+            eliminated.dismiss(animated: true)
+            respawnBanner.dismiss()
+            if downEdge.action(forKey: "watching") == nil, downEdge.alpha > 0 {
+                downEdge.run(.fadeOut(withDuration: 0.4), withKey: "watching")
+            }
+        }
+
+        var words = ""
+        if !matchDone {
+            if (partyGuest?.quietFor ?? 0) > 90 {
+                words = "WAITING FOR THE HOST..."
+            } else if let since = outSince, lastUpdateTime - since > 2.6, let actor = watched(in: world) {
+                words = "WATCHING \(actor.name.uppercased())"
+            }
+        }
+        if words != partyNoteShown {
+            partyNoteShown = words
+            partyNote.isHidden = words.isEmpty
+            if !words.isEmpty { Lettering.write(words, on: partyNote, size: 20, maxWidth: 380) }
+        }
+        partyNote.position = CGPoint(x: 0, y: -uiSize.height / 2 + 46)
+
+        // Nothing for a quarter of a minute: they are not coming back.
+        if (partyGuest?.quietFor ?? 0) > 900, !matchDone { Party.shared.loseHost() }
+
+        // The menu does not stay up over the ending.
+        if matchDone, matchPaused { resumeMatch() }
+
+        // The last word on how it ended.
+        if matchDone, !partyTold {
+            partyTold = true
+            partyHost?.finish()
+        }
+    }
+
+    /// Into the next match, by way of the dark.
+    private func goTo(_ seat: PartySeat) {
+        let cover = SKSpriteNode(color: .black, size: CGSize(width: 6000, height: 6000))
+        cover.zPosition = 10_000
+        cover.alpha = 0
+        cameraController.node.addChild(cover)
+        cover.run(.sequence([
+            Motion.eased(.fadeIn(withDuration: 0.22), Motion.cubicIn),
+            .wait(forDuration: 0.03),
+            .run { [weak self] in self?.view?.presentScene(GameScene.newGameScene(party: seat)) }
+        ]))
+    }
+
     // MARK: - Fixed timestep
 
     private var lastUpdateTime: TimeInterval = 0
@@ -708,7 +919,7 @@ final class GameScene: SKScene {
 
     // MARK: - Setup
 
-    class func newGameScene() -> GameScene {
+    class func newGameScene(party: PartySeat? = nil) -> GameScene {
         // Counted here rather than at the whistle: what it gates is the tutorial,
         // and somebody who quit halfway through their first match has still seen
         // it.
@@ -720,6 +931,7 @@ final class GameScene: SKScene {
 
         let scene = GameScene(size: CGSize(width: 1024, height: 768))
         scene.scaleMode = .resizeFill
+        scene.partySeat = party
         return scene
     }
 
@@ -735,14 +947,46 @@ final class GameScene: SKScene {
         let seed = GameConfig.Map.fixedSeed ?? UInt64.random(in: UInt64.min...UInt64.max)
         print("Skirmish map seed: \(seed)")
 
-        let generated = MapFactory.generate(seed: seed)
+        // A friend's match is the host's: the same map, already in it.
+        if case .friend(let start)? = partySeat {
+            partyGuest = PartyGuest(start: start, place: Party.shared.place)
+        }
+        let generated: GeneratedMap
+        if case .friend(let start)? = partySeat, partyGuest != nil {
+            generated = start.generated
+        } else {
+            generated = MapFactory.generate(seed: seed)
+        }
+        // The light first: friends are told it with the map.
+        if Stage3D.wanted {
+            // This match's light, rolled fresh (Dec 2026) - always day for
+            // the tutorial, so nothing is hard to see while learning.
+            if case .friend(let start)? = partySeat {
+                Stage3D.timeOfDay = Stage3D.TimeOfDay(rawValue: start.light) ?? .day
+            } else {
+                Stage3D.timeOfDay = !isParty && TutorialDirector.wanted ? .day : Stage3D.rollTimeOfDay()
+            }
+        }
         print("Skirmish map: river \(generated.river != nil ? "yes" : "no"), places \(generated.pois.count), rare sites \(generated.rareSites.count)")
-        world = World(generated: generated)
+        world = partyGuest?.world ?? World(generated: generated)
+        if partyGuest == nil { setUpMatch() }
+        if isParty { openParty(on: generated) }
 
+        // Before anything draws an item, so a turret on the floor is in your
+        // colour from the first frame - see ItemArt.viewer.
+        ItemArt.viewer = world.localPlayer?.team
+        drawMatch(generated)
+    }
+
+    /// Everything about a match that is decided before its first step. Not a
+    /// friend's: the host has decided it.
+    private func setUpMatch() {
         // What this match has in it: your level's unlocks, or everything in dev
         // mode - see Progress. Before the first step, so nothing is ever rolled
         // or handed out from a fuller set.
-        world.unlocks = Progress.matchUnlocks
+        // With friends, the highest level among you: nobody holds the others back.
+        world.unlocks = isParty ? Roadmap.unlocks(atLevel: Party.shared.members.map(\.level).max() ?? Progress.level)
+                                : Progress.matchUnlocks
         // And in 3D, without what has no 3D model yet - see Stage3D.withheld.
         if Stage3D.wanted { world.unlocks.withheld = Stage3D.withheld }
         world.duration = Progress.matchLength
@@ -750,7 +994,8 @@ final class GameScene: SKScene {
         // not in the tutorial, which teaches building before either matters.
         // No build phase (Dec 2026: "remove the no build phase") - graceLength
         // stays nought; set it to Match.buildGrace to bring it back.
-        if !TutorialDirector.wanted {
+        let teaching = TutorialDirector.wanted && !isParty
+        if !teaching {
             world.wallsCostItems = true
             for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
                 let count = world.actors[id]?.ai != nil ? GameConfig.Build.botStartingWalls
@@ -761,7 +1006,7 @@ final class GameScene: SKScene {
         // Your rank's difficulty (Dec 2026) - see Rank. From here the match
         // counts for your rank: walk out and it is last place.
         world.difficulty = Prefs.difficulty
-        if TutorialDirector.wanted {
+        if teaching {
             // Super easy, and the lessons run it until the end - see
             // TutorialDirector.
             world.difficulty = .easy
@@ -771,7 +1016,7 @@ final class GameScene: SKScene {
             director.slow = { [weak self] seconds in self?.slowMotion(for: seconds * 0.6, floor: 0.65) }
             tutorial = director
         }
-        Progress.openRankedMatch()
+        if !isParty { Progress.openRankedMatch() }
         world.setLocalName(Prefs.playerName)
         // You are a player the help is for; how MUCH help is the difficulty's
         // call - see Difficulty.assistAimCone.
@@ -781,11 +1026,10 @@ final class GameScene: SKScene {
         // names remembered for the next.
         world.avoidNames(Set(Prefs.recentBotNames))
         Prefs.recentBotNames = world.botNames + Prefs.recentBotNames
+    }
 
-        // Before anything draws an item, so a turret on the floor is in your
-        // colour from the first frame - see ItemArt.viewer.
-        ItemArt.viewer = world.localPlayer?.team
-
+    /// Everything that shows it.
+    private func drawMatch(_ generated: GeneratedMap) {
         // Bots' bases are no longer built for them on the first frame (Nov
         // 2026): they walk the wall and lay it like you do, and it is the first
         // thing they do - see the opening build in AIBrain.chooseGoal.
@@ -902,9 +1146,6 @@ final class GameScene: SKScene {
         // the 2D map layer is hidden and the scene is see-through. Everything
         // else - the World, the touches, the HUD - is still this scene's.
         if Stage3D.wanted {
-            // This match's light, rolled fresh (Dec 2026) - always day for
-            // the tutorial, so nothing is hard to see while learning.
-            Stage3D.timeOfDay = tutorial == nil ? Stage3D.rollTimeOfDay() : .day
             Stage3D.shared.begin(map: generated.map, biomes: generated.biomes, claims: generated.claims,
                                  trees: generated.trees, pois: generated.pois, river: generated.river, by: self)
             worldLayer.isHidden = true
@@ -1003,6 +1244,8 @@ final class GameScene: SKScene {
 
     #if os(iOS)
     @objc private func appWillResignActive() {
+        // A party match does not wait - see pauseMatch.
+        guard !isParty else { return }
         pauseMatch()
     }
     #endif
@@ -1039,13 +1282,16 @@ final class GameScene: SKScene {
         releaseControls(matching: Set(held))
         #endif
 
-        worldLayer.isPaused = true
-        countdown.isPaused = true
+        // With friends it only covers your screen: the match carries on.
+        if !isParty {
+            worldLayer.isPaused = true
+            countdown.isPaused = true
+        }
         let place = world.localPlayer.flatMap { player in
             world.standings.firstIndex { $0.team == player.team }
         }
         _ = place
-        pauseMenu.show(flagStanding: world.localPlayer.map { !world.flagLost($0.team) } ?? true)
+        pauseMenu.show(flagStanding: world.localPlayer.map { !world.flagLost($0.team) } ?? true, party: isParty)
     }
 
     private func resumeMatch() {
@@ -1054,6 +1300,7 @@ final class GameScene: SKScene {
         worldLayer.isPaused = false
         countdown.isPaused = false
         pauseMenu.hide()
+        guard !isParty else { return }
         // The clock starts again from now, not from when it stopped.
         lastUpdateTime = 0
         accumulator = 0
@@ -1436,7 +1683,7 @@ final class GameScene: SKScene {
 
         // Paused: nothing moves, and the clock is held so that resuming does not
         // try to catch up on the time spent in the menu.
-        if matchPaused {
+        if matchPaused, !isParty {
             lastUpdateTime = currentTime
             accumulator = 0
             return
@@ -1515,13 +1762,13 @@ final class GameScene: SKScene {
                 accumulator = 0
                 let dt = min(GameConfig.fixedTimeStep, frameDelta * scale)
                 if dt > 0, !world.isOver {
-                    world.step(commands: gatherCommands(), dt: dt)
+                    stepWorld(dt)
                     replayRecorder.record(world)
                     probeSteps += 1
                 }
             }
             while accumulator >= GameConfig.fixedTimeStep, !world.isOver {
-                world.step(commands: gatherCommands(), dt: GameConfig.fixedTimeStep)
+                stepWorld(GameConfig.fixedTimeStep)
                 probeSteps += 1
                 // Kept for the win replay - see ReplayRecorder.
                 replayRecorder.record(world)
@@ -1681,7 +1928,9 @@ final class GameScene: SKScene {
         // Not over the final replay or the game over screen (Dec 2026).
         loadout.isHidden = !kioskShop || matchDone || replayClip != nil
         // Not once the match is over: it eases away under the results.
-        if !matchDone { respawnBanner.update(with: world) }
+        if !matchDone, watched(in: world) == nil || lastUpdateTime - (outSince ?? lastUpdateTime) < 2.6 {
+            respawnBanner.update(with: world)
+        }
 
         // The panel closes itself if the chest stops existing, or if you are moved
         // out of reach of it. Nothing else has to remember to do that.
@@ -1725,6 +1974,8 @@ final class GameScene: SKScene {
         effectsRenderer.sync(with: world)
         let events = world.takeEvents()
         replayRecorder.attach(events)
+        partyHost?.share(events)
+        updateParty()
         knockedOutNow.removeAll()
         Stage3D.shared.play(events)
         dispatch(events, in: world)
@@ -2200,6 +2451,11 @@ final class GameScene: SKScene {
         guard let player = world.localPlayer else { return }
 
         if player.isAlive { killedBy = nil }
+
+        if let actor = watched(in: world) {
+            cameraController.follow(actor.position, subject: actor.id, dt: frameDelta)
+            return
+        }
 
         if !player.isAlive,
            let id = killedBy,
@@ -3230,6 +3486,8 @@ final class GameScene: SKScene {
 
     /// How fast the world's clock runs this frame, nought to one.
     private func timeScale(at now: TimeInterval) -> Double {
+        // Everybody's clock - see isParty.
+        if isParty { return 1 }
         if now < hitStopUntil { return GameScene.hitStopScale }
         guard let slow = slowMo else { return 1 }
         let into = now - slow.start
@@ -3485,7 +3743,7 @@ final class GameScene: SKScene {
         // game over screen". Out of lives, the world sinks to a crawl and
         // stays there, and the results rise over it finalOutHold later - a
         // real-time wait, since the world's own clock is barely moving.
-        if world.isKnockedOut(me.team) {
+        if world.isKnockedOut(me.team), !isParty {
             finalOutAt = lastUpdateTime
             slowMotion(for: GameScene.finalOutHold + 2, floor: GameScene.finalOutFloor, lean: 0.84)
         }
@@ -3598,7 +3856,7 @@ final class GameScene: SKScene {
         // the moment you are knocked out. Not shown here: the shield on the
         // menu's level badge is the rank's only display (Heath's pick).
         if let team = world.localPlayer?.team,
-           let place = world.standings.firstIndex(where: { $0.team == team }) {
+           !isParty, let place = world.standings.firstIndex(where: { $0.team == team }) {
             Progress.settleRank(place: place, of: world.standings.count)
         }
 
@@ -5234,6 +5492,8 @@ extension GameScene {
     /// which is the path that gets exercised every single time.
     private func restart() {
         guard view != nil else { return }
+        // With friends, back to the lobby together - see MenuScene.listenToParty.
+        guard !isParty else { return openMenu(leaving: false) }
         // Dips to black first and builds the next match under it, the same as
         // Play on the title screen (Nov 2026) - the build is a stall, and it
         // used to freeze the results card on screen. The new scene fades in
@@ -5256,8 +5516,13 @@ extension GameScene {
     /// The other half of having a menu at all: a way in is only a way in if there
     /// is also a way back, and PLAY AGAIN on its own made the results screen a
     /// door that only opened one way.
-    private func openMenu() {
+    private func openMenu(leaving: Bool = true) {
         guard let view else { return }
+        if isParty {
+            if leaving { Party.shared.leave() }
+            Party.shared.onPacket = nil
+            Party.shared.onEnd = nil
+        }
         view.presentScene(MenuScene.newMenuScene(),
                           transition: .fade(withDuration: 0.35))
     }
