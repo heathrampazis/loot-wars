@@ -48,13 +48,16 @@ final class BombRenderer {
     /// blast kind: a stink bomb has no fuse to fizz.
     var onFuseLit: ((Vec2) -> Void)?
 
+    /// A 3D match: only the fuse is wanted from here - see EffectsRenderer.isOff.
+    var isOff = false
+
     func sync(with world: World) {
         for bomb in world.bombs {
             let sprite = nodesByBomb[bomb.id] ?? makeNode(for: bomb)
             sprite.position = GridGeometry.point(for: bomb.position)
             if bomb.kind == .firework {
                 fly(sprite, firework: bomb)
-            } else {
+            } else if !isOff {
                 trail(bomb)
             }
         }
@@ -357,6 +360,7 @@ final class BombRenderer {
     /// being announced - now that kills and sales come the same way, one drain in
     /// one place beats three that all have to remember to run every frame.
     func flash(at position: Vec2) {
+        guard !isOff else { return }
         let origin = GridGeometry.point(for: position)
         let radius = GridGeometry.length(ofTiles: GameConfig.Bomb.blastRadius)
 

@@ -26,6 +26,11 @@ final class EffectsRenderer {
 
     let node = SKNode()
 
+    /// In a 3D match the map layer is hidden, so nothing here is drawn (Dec
+    /// 2026, performance): every footprint, spark and firework was still being
+    /// made, run and thrown away for nobody. Stage3D has its own.
+    var isOff = false
+
     // Which biome is underfoot, so footstep tufts match the ground; set when a match starts.
     var biomes: BiomeMap?
 
@@ -85,6 +90,7 @@ final class EffectsRenderer {
     // MARK: - Noticing
 
     func sync(with world: World) {
+        guard !isOff else { return }
         for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
             guard let actor = world.actors[id] else { continue }
 
@@ -180,6 +186,7 @@ final class EffectsRenderer {
     /// choose the moment for, and the first version - one thin ring - spent that
     /// moment as quietly as a bandage.
     func charge(at position: Vec2, perk: Perk) {
+        guard !isOff else { return }
         let origin = GridGeometry.point(for: position)
         let tile = GridGeometry.length(ofTiles: 1)
 
@@ -511,6 +518,7 @@ final class EffectsRenderer {
     /// than fanned round the whole circle. Sparks off metal, which is a thing
     /// everybody has seen and nobody has to be taught.
     func machineStruck(at position: Vec2) {
+        guard !isOff else { return }
         let origin = GridGeometry.point(for: position)
 
         for _ in 0..<3 {
@@ -572,6 +580,7 @@ final class EffectsRenderer {
     /// loot is there. That is the payoff for the whole errand, and until now the
     /// payoff was a number changing in the corner of the screen.
     func seal(_ tiles: [GridPoint], chests: Int) {
+        guard !isOff else { return }
         guard !tiles.isEmpty else { return }
 
         // A fixed budget rather than a fixed delay per tile: the plan is between
@@ -818,6 +827,7 @@ final class EffectsRenderer {
     /// A confetti popper going off (Nov 2026): a burst of little coloured
     /// papers flung out, tumbling and falling as they fade.
     func confetti(at position: Vec2) {
+        guard !isOff else { return }
         let origin = GridGeometry.point(for: position)
         let reach = GridGeometry.length(ofTiles: GameConfig.Popper.peopleRadius)
 
@@ -853,6 +863,7 @@ final class EffectsRenderer {
     /// confetti raining down over the whole screen around them, for the couple
     /// of seconds before the results card comes up. See GameScene.beginVictory.
     func victory(at position: Vec2) {
+        guard !isOff else { return }
         let origin = GridGeometry.point(for: position)
         let tile = GridGeometry.length(ofTiles: 1)
 
@@ -903,6 +914,7 @@ final class EffectsRenderer {
     /// smoke is candy coloured, coloured stars tumble out and the crackle
     /// twinkles in every colour.
     func fireworks(at position: Vec2) {
+        guard !isOff else { return }
         let ground = GridGeometry.point(for: position)
         let tile = GridGeometry.length(ofTiles: 1)
         let reach = GridGeometry.length(ofTiles: GameConfig.Fireworks.peopleRadius)
@@ -1147,6 +1159,7 @@ final class EffectsRenderer {
     }
 
     func jackpot(at position: Vec2) {
+        guard !isOff else { return }
         let origin = GridGeometry.point(for: position)
 
         for index in 0..<14 {
@@ -1195,6 +1208,7 @@ final class EffectsRenderer {
     /// the difference matters because one of those is a thing you should be
     /// backing away from.
     func burst(at position: Vec2) {
+        guard !isOff else { return }
         let origin = GridGeometry.point(for: position)
 
         for index in 0..<10 {
@@ -1236,6 +1250,7 @@ final class EffectsRenderer {
     /// about. It used to carry the points the kill paid too; those went in Oct
     /// 2026 - floating score numbers were noise.
     func mark(killAt position: Vec2, mine: Bool) {
+        guard !isOff else { return }
         let origin = GridGeometry.point(for: position)
 
         let ring = SKShapeNode(circleOfRadius: GridGeometry.length(ofTiles: 0.5))
@@ -1262,6 +1277,7 @@ final class EffectsRenderer {
     /// Bigger hits come up a little bigger. Numbers step sideways in turn so a
     /// burst of shots fans out rather than stacking into one unreadable blob.
     func damage(at position: Vec2, amount: Int) {
+        guard !isOff else { return }
         guard amount > 0 else { return }
 
         let art: (texture: SKTexture, size: CGSize)

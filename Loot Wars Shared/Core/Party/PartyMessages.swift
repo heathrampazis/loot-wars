@@ -24,7 +24,7 @@ enum PartyRules {
     /// Raise this whenever anything sent between phones changes shape - a new
     /// field on Actor is enough. Phones on different numbers never find each
     /// other - see Party.group.
-    static let version = 1
+    static let version = 3   // 2: sprinting, 3: in bursts
 
     static let mostPlayers = 4
 

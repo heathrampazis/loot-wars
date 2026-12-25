@@ -115,21 +115,28 @@ extension World {
                GridPoint(col: centre.col, row: centre.row + 1)]
         guard !tiles.contains(where: { pad.contains($0) }) else { return false }
 
-        let bounds = footprint(of: claim, grownBy: World.openCheckMargin)
-        let blocked = Set(tiles)
-        let anchors = spawnAnchors(of: centre)
-
-        let before = reachableBerths(from: anchors, for: team, within: bounds, besides: [])
-        let after = reachableBerths(from: anchors, for: team, within: bounds, besides: blocked)
-
-        // Every berth that was reachable and is not simply underneath the new
-        // thing must still be reachable. `after` can only ever be a subset of
-        // those, so equal counts means nothing was cut off.
-        let survivors = before.filter { slot in
-            !blocked.contains(slot)
-                && (oneTileBodies || !blocked.contains(GridPoint(col: slot.col, row: slot.row + 1)))
+        // Kept until a wall or a piece of furniture changes (Dec 2026,
+        // performance). Every bot with something to put down asks this about
+        // spot after spot, every tick, and working it out afresh each time was
+        // over half of everything the simulation did.
+        if openChecks.map != mapRevision || openChecks.structures != structureRevision {
+            openChecks = OpenChecks()
+            openChecks.map = mapRevision
+            openChecks.structures = structureRevision
         }
-        return after.count == survivors.count
+        if let known = openChecks.answers[team]?[tiles] { return known }
+
+        let ground = openChecks.ground[team] ?? OpenGround(claim: claim, margin: World.openCheckMargin,
+                                                           tall: !oneTileBodies) {
+            isPassable($0, for: team)
+        }
+        openChecks.ground[team] = ground
+
+        // Everything that was reachable and is not simply underneath the new
+        // thing must still be reachable.
+        let open = ground.staysOpen(under: tiles)
+        openChecks.answers[team, default: [:]][tiles] = open
+        return open
     }
 
     // MARK: - Berths
@@ -183,17 +190,6 @@ extension World {
     /// still a small search (fifteen by fifteen).
     private static let openCheckMargin = 3
 
-    private func footprint(of claim: BaseClaim, grownBy margin: Int) -> Set<GridPoint> {
-        var tiles: Set<GridPoint> = []
-        for col in -margin..<(claim.size + margin) {
-            for row in -margin..<(claim.size + margin) {
-                let tile = GridPoint(col: claim.origin.col + col, row: claim.origin.row + row)
-                if map.contains(tile) { tiles.insert(tile) }
-            }
-        }
-        return tiles
-    }
-
     /// Every berth reachable from these by stepping between neighbours.
     ///
     /// - Parameters:
@@ -239,6 +235,91 @@ extension World {
             }
         }
 
+        return seen
+    }
+}
+
+/// What keepsBaseOpen has worked out since anything last changed.
+struct OpenChecks {
+    var map = -1
+    var structures = -1
+    var ground: [TeamID: OpenGround] = [:]
+    var answers: [TeamID: [[GridPoint]: Bool]] = [:]
+}
+
+/// The ground round one base as a flat grid: which tiles can be stood in, and
+/// which can be walked to from the middle. Arrays rather than sets of tiles,
+/// because it is searched again for every spot anything might go.
+struct OpenGround {
+    private let left: Int, bottom: Int, side: Int
+    private let starts: [Int]
+    /// The 2D figure needs the tile above as well - see World.oneTileBodies.
+    private let tall: Bool
+    private let passable: [Bool]
+    private let reachable: [Bool]
+
+    init(claim: BaseClaim, margin: Int, tall: Bool, passable isOpen: (GridPoint) -> Bool) {
+        left = claim.origin.col - margin
+        bottom = claim.origin.row - margin
+        side = claim.size + margin * 2
+        self.tall = tall
+
+        var tiles: [Bool] = []
+        tiles.reserveCapacity(side * side)
+        for row in 0..<side {
+            for col in 0..<side { tiles.append(isOpen(GridPoint(col: left + col, row: bottom + row))) }
+        }
+        passable = tiles
+
+        let centre = claim.centreTile
+        let middle = (centre.row - bottom) * side + centre.col - left
+        starts = tall ? [middle - side, middle] : [middle]
+        reachable = OpenGround.flood(tiles, side: side, from: starts, tall: tall)
+    }
+
+    /// Whether everywhere that can be walked to now still could be with these
+    /// tiles filled in, apart from the tiles themselves.
+    func staysOpen(under tiles: [GridPoint]) -> Bool {
+        var filled = passable
+        var left = reachable
+        for tile in tiles {
+            let col = tile.col - self.left, row = tile.row - bottom
+            guard col >= 0, row >= 0, col < side, row < side else { continue }
+            let index = row * side + col
+            filled[index] = false
+            left[index] = false
+            if tall, row > 0 { left[index - side] = false }
+        }
+        return OpenGround.flood(filled, side: side, from: starts, tall: tall) == left
+    }
+
+    private static func flood(_ open: [Bool], side: Int, from starts: [Int], tall: Bool) -> [Bool] {
+        func fits(_ index: Int) -> Bool {
+            open[index] && (!tall || (index + side < open.count && open[index + side]))
+        }
+        var seen = [Bool](repeating: false, count: open.count)
+        var queue: [Int] = []
+        queue.reserveCapacity(open.count)
+        for start in starts where !seen[start] && fits(start) {
+            seen[start] = true
+            queue.append(start)
+        }
+        var head = 0
+        while head < queue.count {
+            let index = queue[head]
+            head += 1
+            let col = index % side
+            if col + 1 < side, !seen[index + 1], fits(index + 1) { seen[index + 1] = true; queue.append(index + 1) }
+            if col > 0, !seen[index - 1], fits(index - 1) { seen[index - 1] = true; queue.append(index - 1) }
+            if index + side < open.count, !seen[index + side], fits(index + side) {
+                seen[index + side] = true
+                queue.append(index + side)
+            }
+            if index >= side, !seen[index - side], fits(index - side) {
+                seen[index - side] = true
+                queue.append(index - side)
+            }
+        }
         return seen
     }
 }

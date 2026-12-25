@@ -76,6 +76,7 @@ enum WeaponSystem {
 
         let aim = direction.normalized()
         guard aim.length > 0 else { return nil }
+        actor.holdSprint(GameConfig.Player.sprintAfterShot)
 
         // Aiming happens whether or not a shot goes off. An actor waiting on its
         // cooldown still has the blaster pointed at what it means to hit, and an

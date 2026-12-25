@@ -364,7 +364,8 @@ enum LootTable {
             // (Nov 2026) - see Loot.playerGearShare and AI.crateGearBoost.
             if case .item(let type) = row.pickup, type.isGear {
                 return (pickup: row.pickup,
-                        weight: max(1, Int((Double(row.weight) * gearBoost * GameConfig.Loot.gearWeight).rounded())))
+                        // None at all when it is asked for none.
+                        weight: gearBoost > 0 ? max(1, Int((Double(row.weight) * gearBoost * GameConfig.Loot.gearWeight).rounded())) : 0)
             }
             guard row.pickup == .item(.bomb) else { return row }
 

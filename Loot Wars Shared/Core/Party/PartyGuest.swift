@@ -41,6 +41,7 @@ final class PartyGuest {
         world.duration = start.duration
         world.wallsCostItems = start.wallsCostItems
         world.isParty = true
+        world.sprinting = true
         world.isMirror = true
         self.me = me
         self.place = place
@@ -78,7 +79,10 @@ final class PartyGuest {
             actor.moveInput = walked
             if walked.length > 0.01 { actor.aim = walked.normalized() }
             if abs(walked.x) > 0.01 { actor.facesLeft = walked.x < 0 }
-            if let shot = input.aim, shot.length > 0.01 { actor.aim = shot.normalized() }
+            if let shot = input.aim, shot.length > 0.01 {
+                actor.aim = shot.normalized()
+                actor.holdSprint(GameConfig.Player.sprintAfterShot)
+            }
             world.actors[me] = actor
         }
         // Nobody walks on for ever on the strength of old news.
@@ -130,6 +134,12 @@ final class PartyGuest {
                     actor.moveInput = here.moveInput
                     actor.aim = here.aim
                     actor.facesLeft = here.facesLeft
+                    // Your own run too, except where the host knows of something
+                    // that stops it: a hit, or a wall going up.
+                    // Their word is a moment old, so only a good bit more counts.
+                    actor.sprint = here.sprint
+                    actor.sprintFor = here.sprintFor
+                    if actor.sprintWait < here.sprintWait + 0.35 { actor.sprintWait = here.sprintWait }
                 } else {
                     let off = actor.position - here.position
                     // A long way out is a respawn or a bad line: go straight there.

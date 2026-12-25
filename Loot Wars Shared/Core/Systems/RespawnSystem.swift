@@ -75,6 +75,8 @@ enum RespawnSystem {
 
     private static func respawn(_ actor: inout Actor, in world: World) {
         actor.respawnTimer = nil
+        actor.sprint = 0
+        actor.sprintFor = 0
         actor.health = actor.maxHealth
         actor.ammo = GameConfig.Blaster.magazineSize
         actor.invulnerability = GameConfig.Player.spawnProtection

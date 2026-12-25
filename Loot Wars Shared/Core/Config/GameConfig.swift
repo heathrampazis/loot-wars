@@ -1098,6 +1098,36 @@ enum GameConfig {
         /// together is what turns a firefight from a guessing game into aiming.
         static let moveSpeed: Double = 3.8
 
+        /// Sprinting (Dec 2026): Heath, "i want to add sprinting to the game, it
+        /// should feel seemless and not be as quick as the speed power up".
+        ///
+        /// No button. Keep the stick right over for a while with nothing else
+        /// going on and you break into a run; shoot, get hit or lay a wall and
+        /// you are back to a walk. So it is for getting about, not for dodging or
+        /// for running out of a fight somebody is winning. Bots run by the same
+        /// rule.
+        ///
+        /// Now and then, not most of the time ("it should be more uncommon"): a
+        /// short burst on a long walk, and then a good rest before the next.
+        static let sprintBoost: Double = 1.2      // the Speed power-up is 1.32
+        /// Running on top of a speed power-up adds only a little, and running
+        /// without one never catches somebody who has it.
+        static let sprintOnTop: Double = 1.06
+        /// How far over the stick has to be.
+        static let sprintStick: Double = 0.9
+        /// Seconds from a walk to flat out, and back.
+        static let sprintUp: Double = 0.55
+        static let sprintDown: Double = 0.18
+        /// Seconds of steady walking before a run, how long one lasts, and how
+        /// long until the next, however this one ended.
+        static let sprintLeadIn: Double = 1.5
+        static let sprintLength: Double = 2.5
+        static let sprintRest: Double = 12
+        /// Seconds of walking after a shot, a hit, and a wall going up.
+        static let sprintAfterShot: Double = 0.35
+        static let sprintAfterHit: Double = 1.4
+        static let sprintAfterWall: Double = 0.4
+
         /// Health with no helmet on. Every tier scales up from here - see
         /// HelmetTier.maxHealth - so an actor's real maximum is actor.maxHealth,
         /// never this.
@@ -3827,11 +3857,19 @@ enum GameConfig {
         /// Not needed right now (carrying enough, or all done).
         static let wallsTrickle: Double = 0.025
         static let reinforceTrickle: Double = 0.02
+        /// Walls, and reinforcements, in the crates a person opens once their
+        /// flag is gone, one in a hundred each (Dec 2026: "once the players
+        /// flag gets lost, really reduce the spawns of walls by a lot from
+        /// lootboxes, they are junk"). A base with no flag has little left to
+        /// defend, and its holes were asking for Walls in nearly half of them.
+        static let flaglessWallShare: Double = 0.01
         /// How often helmets and blasters come out of crates YOU open, as a share
         /// of the table's weight (Nov 2026). Heath: the player upgrades much
         /// faster than the bots. 0.8 is a fifth less gear. Not on Easy. See
         /// AI.crateGearBoost for the bots' side.
-        static let playerGearShare: Double = 1.0   // 0.8 -> 1.0 (Dec 2026, keep pace with the bots)
+        /// 1.0 -> 0.5 (Dec 2026: "reduce the number of helmets and blasters
+        /// that spawn"): fewer, and each is still one you can wear.
+        static let playerGearShare: Double = 0.5   // 0.8 -> 1.0 -> 0.5
 
         /// Late-game catch-up for YOUR crates (Nov 2026). Heath: "gear is a bit
         /// better late game, like easier to get some better loot towards the
@@ -3845,7 +3883,7 @@ enum GameConfig {
         /// average) adds behindRungUpBonus on top. On every difficulty.
         static let lateGearFrom: Double = 0.5
         static let lateGearFull: Double = 0.85
-        static let lateGearShare: Double = 1.1
+        static let lateGearShare: Double = 0.6   // 1.1 -> 0.6 (Dec 2026)
         static let lateRungUpChance: Double = 0.15
         static let behindBy: Double = 1.5
         static let behindRungUpBonus: Double = 0.1

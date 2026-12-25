@@ -136,8 +136,25 @@ struct Actor: Codable {
     /// question, and they stopped being the same question the moment there were
     /// four again.
     var speedMultiplier: Double {
-        perk?.speedBoost ?? 1
+        let boost = perk?.speedBoost ?? 1
+        let run = boost > 1 ? GameConfig.Player.sprintOnTop : GameConfig.Player.sprintBoost
+        // Eased at both ends, so it is a change of pace and never a jolt.
+        let eased = sprint * sprint * (3 - 2 * sprint)
+        return boost * (1 + (run - 1) * eased)
     }
+
+    /// How far into a run they are, nought to one - see Player.sprintBoost and
+    /// MovementSystem, which is the only thing that changes it.
+    var sprint: Double = 0
+
+    /// Seconds before they may break into one again.
+    var sprintWait: Double = 0
+
+    /// How long this run has gone on.
+    var sprintFor: Double = 0
+
+    /// Back to a walk for at least this long.
+    mutating func holdSprint(_ seconds: Double) { sprintWait = max(sprintWait, seconds) }
 
     /// How hard this actor's shots hit, as a share of the blaster's own damage.
     var damageMultiplier: Double {

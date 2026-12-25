@@ -164,7 +164,7 @@ enum ToonIsland {
     // MARK: - The beach spot
 
     /// Everything at the cove that stands still, placed on the map: the parasol
-    /// and a ball, palms and shells. (A towel and a sandcastle went: Heath.) Whatever has any
+    /// and a ball, and palms. (A towel, a sandcastle and the shells went: Heath.) Whatever has any
     /// height to it is just past the edge you can walk to, so nobody walks through
     /// it. `shade` makes a soft dark patch, a tile across.
     static func spot(_ shore: Shore, shade: () -> SCNNode) -> SCNNode {
@@ -187,9 +187,6 @@ enum ToonIsland {
             as [(Double, Double, Float, Float)] {
             put(ToonModels.scenery(.palm), shore.spot(out: out, along: along), size: size, turn: turn, shadow: size * 0.9)
         }
-        for (out, along) in [(-1.6, -2.4), (-2.4, 1.9), (0.5, 0.4), (-0.9, 3.9), (1.9, 0.6)] {
-            put(shell(), shore.spot(out: out, along: along), turn: Float(along))
-        }
         return whole
     }
 
@@ -201,7 +198,7 @@ enum ToonIsland {
             // Eight panels, each bulging a touch between its ribs.
             let profile: [F2] = [F2(0, 0.78), F2(0.75, 0.6), F2(1.35, 0.24), F2(1.62, -0.06)]
             for k in 0..<8 {
-                let panel = Toon.grid(3, 9) { u, v in
+                let panel = Toon.grid(6, 9) { u, v in
                     let s: Float = v * 3
                     let i = min(2, Int(s))
                     let t: Float = s - Float(i)
@@ -213,8 +210,26 @@ enum ToonIsland {
                     let at = F3(out.x * p.x, p.y + dip, out.z * p.x)
                     return (at, Toon.norm(F3(out.x * lean, 1, out.z * lean)))
                 }
-                g.add(panel, Toon.X(F3(0, 2.05, 0)), k % 2 == 0 ? coral : cream, 1)
+                g.add(panel, Toon.X(F3(0, 2.05, 0)), k % 2 == 0 ? coral : cream, 0)
             }
+            // The black line round it (Dec 2026, Heath). The panels are a thin
+            // sheet, and a sheet's own shell only shows from underneath, so the
+            // line comes from a closed shape: over the top, round the rim and
+            // back underneath. How far out, how high, how much of the dip, and
+            // which way it faces.
+            let edge: [(out: Float, up: Float, dip: Float, faces: F2)] = [
+                (0, 0.78, 0, F2(0, 1)), (0.75, 0.6, 0.33, F2(0.5, 1)), (1.35, 0.24, 0.67, F2(0.75, 1)),
+                (1.62, -0.06, 1, F2(1, 0.6)), (1.6, -0.14, 1, F2(0.6, -1)), (0, 0.5, 0, F2(0, -1))
+            ]
+            let closed = Toon.grid(48, edge.count - 1) { u, v in
+                let at = edge[Int((v * Float(edge.count - 1)).rounded())]
+                let a: Float = u * 2 * Float.pi
+                let across: Float = (u * 8).truncatingRemainder(dividingBy: 1)
+                let dip: Float = 0.06 * at.dip * sin(across * Float.pi)
+                let p = F3(cos(a) * at.out, at.up + dip, sin(a) * at.out)
+                return (p, Toon.norm(F3(cos(a) * at.faces.x, at.faces.y, sin(a) * at.faces.x)))
+            }
+            g.add(closed, Toon.X(F3(0, 2.05, 0)), coral, 5)
             g.add(Toon.sphere(0.12, 16), Toon.X(F3(0, 2.88, 0)), Toon.h("#FFD34D"), 1)
         }
     }
@@ -231,12 +246,6 @@ enum ToonIsland {
                 }
                 g.add(slice, Toon.X(F3(0, 0.37, 0), F3(24, 0, -18)), colours[k], 1)
             }
-        }
-    }
-
-    private static func shell() -> SCNNode {
-        ToonModels.cached("shell", scale: 1, shadow: false) { g in
-            g.add(Toon.sphere(0.13, 14), Toon.X(F3(0, 0.05, 0), F3(0, 0, 0), F3(1, 0.6, 1.1)), Toon.h("#FFC2D8"), 1)
         }
     }
 

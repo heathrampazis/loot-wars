@@ -396,6 +396,24 @@ enum ChestSystem {
         return better
     }
 
+    /// What a raided chest really hands over (Dec 2026, less junk): a second
+    /// helmet no better than the first, or one past the top of your ladder,
+    /// comes out as what it would have sold for. So does gear in a bot's haul
+    /// that nobody could use.
+    private static func prizes(_ spill: [ItemStack], for actor: Actor, in world: World) -> [Pickup] {
+        var dressed = actor
+        return spill.map { stack in
+            let prize = Pickup.item(forOpener(stack.type, actor: actor, in: world))
+            guard case .item(let type) = prize, type.isGear else { return prize }
+            guard LootSystem.isUpgrade(prize, for: dressed)
+                    || (actor.ai != nil && LootSystem.wantedByPeople(prize, in: world)) else {
+                return .token(ShopSystem.sellPrice(of: type))
+            }
+            _ = dressed.acquire(type)
+            return prize
+        }
+    }
+
     static func openRaided(_ chestID: ChestID, by id: ActorID, in world: World) {
         guard let actor = world.actors[id], actor.isAlive,
               var chest = world.chests[chestID],
@@ -405,8 +423,8 @@ enum ChestSystem {
         let spill = best(of: chest, at: world.matchProgress)
         // Onto ground the opener can walk onto - see reachableSpillSpot -
         // flying out of the open chest.
-        for stack in spill {
-            world.spawnGroundItem(.item(forOpener(stack.type, actor: actor, in: world)),
+        for prize in prizes(spill, for: actor, in: world) {
+            world.spawnGroundItem(prize,
                                   at: world.reachableSpillSpot(from: chest.position, toward: actor.position),
                                   from: chest.position)
         }
@@ -476,10 +494,8 @@ enum ChestSystem {
         let spill = ranked.prefix(GameConfig.Chest.raidSpill(at: world.matchProgress))
             .map { $0.stack }
 
-        let opener = world.actors[id]
-        for stack in spill {
-            let type = opener.map { forOpener(stack.type, actor: $0, in: world) } ?? stack.type
-            world.spawnGroundItem(.item(type), at: world.scatteredSpot(near: chest.position))
+        for prize in prizes(spill, for: actor, in: world) {
+            world.spawnGroundItem(prize, at: world.scatteredSpot(near: chest.position))
         }
 
         world.removeChest(chestID)

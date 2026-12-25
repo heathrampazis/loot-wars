@@ -129,6 +129,7 @@ enum CombatSystem {
         // included. Hurt, yes; never down (Dec 2026).
         if world.sparesLocal, id == world.localPlayerID { actor.health = max(1, actor.health) }
         actor.secondsSinceHit = 0
+        actor.holdSprint(GameConfig.Player.sprintAfterHit)
         // A hit shows an invisible player's outline for a moment.
         if actor.perk == .invisibility { actor.revealTimer = GameConfig.Perks.revealTime }
         world.record(.hurt(id, amount: taken, by: attacker, at: actor.position))
@@ -277,8 +278,7 @@ enum CombatSystem {
         actor.helmet = .none
 
         if hadHelmet > .none {
-            drop(.item(.helmet(hadHelmet)), chance: hadHelmet.dropChance,
-                 at: actor.position, in: world)
+            shed(.helmet(hadHelmet), chance: hadHelmet.dropChance, at: actor.position, by: attacker, in: world)
         }
 
         // A starter blaster never drops - everybody already has one, so scattering
@@ -287,8 +287,7 @@ enum CombatSystem {
         actor.blaster = .starting
 
         if hadBlaster > .starting {
-            drop(.item(.blaster(hadBlaster)), chance: hadBlaster.dropChance,
-                 at: actor.position, in: world)
+            shed(.blaster(hadBlaster), chance: hadBlaster.dropChance, at: actor.position, by: attacker, in: world)
         }
 
         // And the whole purse hits the grass.
@@ -401,6 +400,21 @@ enum CombatSystem {
         actor.inventory = Inventory()
         actor.wallCredit = 0
         actor.reinforcedCredit = 0
+    }
+
+    /// What the dead were wearing (Dec 2026, less junk): it only reaches the
+    /// ground if some person could wear it. If none could, a bot that did it
+    /// and is worse off takes it straight, so bots still arm themselves off
+    /// each other; otherwise it goes with its owner.
+    private static func shed(_ type: ItemType, chance: Double, at position: Vec2,
+                             by attacker: ActorID?, in world: World) {
+        guard !LootSystem.wantedByPeople(.item(type), in: world) else {
+            return drop(.item(type), chance: chance, at: position, in: world)
+        }
+        guard Double.random(in: 0..<1, using: &world.rng) < chance, let attacker,
+              var killer = world.actors[attacker], killer.ai != nil, killer.isAlive,
+              LootSystem.isUpgrade(.item(type), for: killer), killer.acquire(type) else { return }
+        world.actors[attacker] = killer
     }
 
     private static func drop(_ pickup: Pickup, chance: Double, at position: Vec2, in world: World) {

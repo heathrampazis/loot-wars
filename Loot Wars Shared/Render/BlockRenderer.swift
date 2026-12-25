@@ -52,6 +52,12 @@ final class BlockRenderer {
     /// Told about every wall that goes up after the first draw, anybody's, so
     /// the match can play the sound of it. Left unset in How to Play.
     var onWallBuilt: ((GridPoint) -> Void)?
+
+    /// A 3D match (Dec 2026, performance): the walls are Stage3D's, and all
+    /// that is wanted from here is onWallBuilt - so no sprites, just whose
+    /// block stood where.
+    var soundsOnly = false
+    private var standing: [Int: TeamID] = [:]
     private var textureCache: [TextureKey: SKTexture] = [:]
 
     private enum Side {
@@ -82,6 +88,18 @@ final class BlockRenderer {
     /// from the world, because a full scan cannot drift out of step with the map
     /// and a change list can.
     func build(from map: TileMap) {
+        if soundsOnly {
+            var now: [Int: TeamID] = [:]
+            for (index, owner) in map.blocks {
+                now[index] = owner
+                if drawnOnce, standing[index] != owner {
+                    onWallBuilt?(GridPoint(col: index % map.width, row: index / map.width))
+                }
+            }
+            standing = now
+            drawnOnce = true
+            return
+        }
         let size = CGSize(width: GridGeometry.tileSize, height: GridGeometry.tileSize)
         var seen: Set<GridPoint> = []
         seen.reserveCapacity(walls.count)
@@ -287,6 +305,7 @@ final class BlockRenderer {
     /// Fades a wall out while the team that owns it is standing in it, so you can
     /// see yourself passing through instead of vanishing behind your own base.
     func sync(with world: World) {
+        guard !soundsOnly else { return }
         // Which tiles have somebody standing on them, worked out once.
         //
         // The question is asked of every wall on the map every frame, and it used

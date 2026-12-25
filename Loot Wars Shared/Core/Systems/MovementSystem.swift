@@ -12,6 +12,7 @@ enum MovementSystem {
         // live key view would copy the storage on every single write.
         for id in Array(world.actors.keys) {
             guard var actor = world.actors[id], actor.isAlive else { continue }
+            if world.sprinting { pace(&actor, dt: dt) }
 
             // The perk multiplies the standard speed rather than replacing it, so
             // there is still exactly one number that says how fast anybody walks.
@@ -58,6 +59,23 @@ enum MovementSystem {
 
             world.actors[id] = actor
         }
+    }
+
+    /// Breaks into a run, or drops out of one - see Player.sprintBoost.
+    private static func pace(_ actor: inout Actor, dt: Double) {
+        actor.sprintWait = max(0, actor.sprintWait - dt)
+        let steady = actor.stuck <= 0 && actor.moveInput.length >= GameConfig.Player.sprintStick
+        if !steady { actor.holdSprint(GameConfig.Player.sprintLeadIn) }
+        let running = actor.sprintWait <= 0 && actor.sprintFor < GameConfig.Player.sprintLength
+        if running {
+            actor.sprintFor += dt
+        } else if actor.sprintFor > 0 {
+            // Run out, or cut short: a rest either way.
+            actor.sprintFor = 0
+            actor.holdSprint(GameConfig.Player.sprintRest)
+        }
+        let change = running ? dt / GameConfig.Player.sprintUp : -dt / GameConfig.Player.sprintDown
+        actor.sprint = min(1, max(0, actor.sprint + change))
     }
 
     /// Pushes the actor out of every clump it overlaps. False if one of them

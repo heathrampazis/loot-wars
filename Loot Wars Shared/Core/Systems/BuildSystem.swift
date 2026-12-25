@@ -158,6 +158,8 @@ enum BuildSystem {
             world.spawnGroundItem(.item(trap.sticky ? .sticky : .spikes), at: actor.position, from: trap.centre)
         }
         world.setTile(.block(owner: actor.team), at: point)
+        // A walk while building, so nobody outruns their own wall.
+        world.actors[actor.id]?.holdSprint(GameConfig.Player.sprintAfterWall)
         // Laid from a reinforcement: it goes up reinforced (Dec 2026).
         if reinforced { world.reinforced.insert(point) }
         world.award(GameConfig.Score.wallPlaced, to: actor.team)

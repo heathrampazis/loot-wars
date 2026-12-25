@@ -1014,6 +1014,12 @@ final class Stage3D {
         return dx * dx + dz * dz < r * r
     }
 
+    /// Shown or hidden, written only when it changes: every write is a SceneKit
+    /// transaction, even one that says what was already so.
+    private static func show(_ node: SCNNode, _ shown: Bool) {
+        if node.isHidden == shown { node.isHidden = !shown }
+    }
+
     private static func spot(_ v: Vec2, _ y: Float = 0) -> SCNVector3 {
         SCNVector3(Float(v.x), y, -Float(v.y))
     }
@@ -1392,6 +1398,8 @@ final class Stage3D {
         /// resistance bubble), and the clocks its effects keep.
         var perkFX: SCNNode?
         var perkTick: Double = 0
+        /// When a runner last kicked up some dust.
+        var runTick: Double = 0
         /// Speed's streak: the band itself, and where the figure has been
         /// over the last moment - see speedTrail.
         var trail: SCNNode?
@@ -1665,6 +1673,15 @@ final class Stage3D {
             let circle = 0.012 + deck(at: actor.feet, round: 0.6, ramp: 0.3) - planks
             if rig.floor.position.y != circle { rig.floor.position.y = circle }
 
+            // Off the screen, or down: kept in its place and nothing more (Dec
+            // 2026, performance). Most of the six are out of sight at any
+            // moment, and each was posed in full, two dozen writes a frame.
+            guard actor.isAlive, inView(actor.feet, pad: 1) else {
+                rig.lastPosition = actor.position
+                rig.lastHealth = actor.isAlive ? actor.health : nil
+                continue
+            }
+
             let moved = rig.lastPosition.map { (actor.position - $0).length } ?? 0
             rig.lastPosition = actor.position
             if moved < 1.05 { rig.walkPhase += moved * .pi / 1.05 }
@@ -1725,9 +1742,11 @@ final class Stage3D {
             // touch of squash as each step lands and the faintest rock - kept small (Dec 2026: the bigger
             // waddle "looks really goofy"). Standing still it hovers and
             // breathes. Always a hair off the ground so the outline is never cut.
+            // Running, the same walk with a little more spring in it.
+            let run = actor.sprint * walking
             let step = abs(sin(rig.walkPhase))
             let clearance = 0.04
-            let hop = 0.035 * step * walking
+            let hop = (0.035 + 0.025 * run) * step * walking
             let hover = (0.05 + 0.05 * sin(t * 2)) * s
             rig.lift.position = SCNVector3(0, Float(clearance + hop + hover), 0)
             let squash = 1 + (0.015 * step - 0.03 * (1 - step)) * walking
@@ -1737,7 +1756,8 @@ final class Stage3D {
             rig.waddle.scale = SCNVector3(Float(wide), Float(tall), Float(wide))
             // Upright: no lean into the walk (Dec 2026: Heath, "should either
             // not lean or if anything lean backwards").
-            rig.waddle.eulerAngles = SCNVector3(0, 0, Float(0.025 * sin(rig.walkPhase) * walking))
+            rig.waddle.eulerAngles = SCNVector3(0, 0, Float((0.025 + 0.015 * run) * sin(rig.walkPhase) * walking))
+            if run > 0.6, actor.perk != .speed, mine || !actor.isHidden { kickDust(rig, at: actor.feet) }
 
             // Disco (Dec 2026: "dancing"): while a disco ball runs the figure
             // dances to a beat - a bounce and a squash on every beat, a sway and
@@ -2579,9 +2599,9 @@ final class Stage3D {
                     landed(rig.holder, at: item.position)
                 }
             }
-            rig.holder.position = Stage3D.spot(item.position, deck(at: item.position, round: 0.3))
-            rig.holder.isHidden = !inView(item.position)
+            Stage3D.show(rig.holder, inView(item.position))
             if rig.holder.isHidden { continue }
+            rig.holder.position = Stage3D.spot(item.position, deck(at: item.position, round: 0.3))
             let t = time + rig.phase
             let bob = 0.06 + 0.07 * sin(2.2 * t)
             rig.sway.position = SCNVector3(0, Float((rig.ticket ? 0.36 : 0.22) + bob), 0)
@@ -2614,7 +2634,7 @@ final class Stage3D {
         }
         for (id, box) in world.lootboxes {
             if let node = boxes[id] {
-                node.isHidden = !inView(box.position, pad: 1)
+                Stage3D.show(node, inView(box.position, pad: 1))
                 if !node.isHidden, box.rare || box.supply { treasure(node, id: id, supply: box.supply) }
                 continue
             }
@@ -2837,7 +2857,7 @@ final class Stage3D {
         defer { markChest(world) }
         for (id, chest) in world.chests {
             if let node = chests[id] {
-                node.isHidden = !inView(chest.position, pad: 1)
+                Stage3D.show(node, inView(chest.position, pad: 1))
                 continue
             }
             // The box, and the lid on a hinge along its back top edge.
@@ -3041,7 +3061,7 @@ final class Stage3D {
         }
         for (id, machine) in world.arcades {
             if let node = arcades[id] {
-                node.isHidden = !inView(machine.centre, pad: 3)
+                Stage3D.show(node, inView(machine.centre, pad: 3))
                 continue
             }
             // In 3D the map's machines are token kiosks (Dec 2026: "Arcades
@@ -3675,7 +3695,7 @@ final class Stage3D {
                 }
             }
             rig.holder.position = Stage3D.spot(at)
-            rig.holder.isHidden = !inView(at, pad: 1)
+            Stage3D.show(rig.holder, inView(at, pad: 1))
 
             // Being taken: the ring fills in the base's own colour (Dec 2026:
             // "the flag ring colour should match the enemy's base").
@@ -4871,7 +4891,7 @@ final class Stage3D {
 
         let pulse = 0.5 + 0.5 * sin(time * 5)
         for (index, rig) in kiosks.enumerated() {
-            rig.holder.isHidden = !inView(rig.centre, pad: 3)
+            Stage3D.show(rig.holder, inView(rig.centre, pad: 3))
             guard !rig.holder.isHidden else { continue }
             let t = time + rig.phase
             let top = 2.62 * Double(ToonModels.kioskScale)
@@ -6209,6 +6229,21 @@ final class Stage3D {
             let e = Stage3D.cubicOut(t)
             node.scale = SCNVector3(0.8, Float(max(0.001, 2.4 * e)), 0.8)
             node.opacity = CGFloat(t < 0.25 ? t / 0.25 * 0.8 : 0.8 * (1 - (t - 0.25) / 0.75))
+        }
+    }
+
+    /// Small soft puffs behind a runner's feet, left where they were kicked up.
+    private func kickDust(_ rig: ActorRig, at feet: Vec2) {
+        guard time - rig.runTick >= 0.2, inView(feet, pad: 1) else { return }
+        rig.runTick = time
+        let puff = ToonModels.puff(Col(0.9, 0.88, 0.84))
+        puff.position = SCNVector3(Float(feet.x) + Float.random(in: -0.1...0.1), 0.05 + Float(deck(at: feet)),
+                                   -Float(feet.y) + Float.random(in: -0.08...0.08))
+        effects.addChildNode(puff)
+        animate(puff, life: 0.38) { node, t in
+            let k = Float(0.3 + 0.55 * Stage3D.cubicOut(t))
+            node.scale = SCNVector3(k, k * 0.6, k)
+            node.opacity = CGFloat(0.32 * (1 - t))
         }
     }
 

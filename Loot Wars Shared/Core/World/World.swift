@@ -55,6 +55,10 @@ final class World {
     /// see ItemType.wall. Real matches only, like the build phase.
     var wallsCostItems = false
 
+    /// Whether people break into a run - see Player.sprintBoost. Matches only:
+    /// How to Play's little scenes are timed to a walk.
+    var sprinting = false
+
     /// Bombs allowed from now, whatever the clock says - the tutorial match
     /// hands you one to learn with (Dec 2026).
     var bombGraceWaived = false
@@ -1836,6 +1840,10 @@ final class World {
 
     /// One enclosure per team, good until the map changes under it.
     private var enclosures: [TeamID: (map: Int, structures: Int, value: BaseEnclosure)] = [:]
+
+    /// keepsBaseOpen's working, kept until a wall or a piece of furniture
+    /// changes (Dec 2026, performance) - see World+Footing.
+    var openChecks = OpenChecks()
 
     /// Called when a team's wall goes from having a hole in it to not having one.
     ///

@@ -625,6 +625,7 @@ final class GameScene: SKScene {
     private var probeSim: Double = 0
     private var probeSteps = 0
     private var probeLastReport: CFTimeInterval = 0
+    private var probeOwn: Double = 0
 
     /// The finger carrying a defence - see carry.
     private var carryTouch: UITouch?
@@ -990,6 +991,7 @@ final class GameScene: SKScene {
         // And in 3D, without what has no 3D model yet - see Stage3D.withheld.
         if Stage3D.wanted { world.unlocks.withheld = Stage3D.withheld }
         world.duration = Progress.matchLength
+        world.sprinting = true
         // The build phase, and walls made of blocks you find (Dec 2026) -
         // not in the tutorial, which teaches building before either matters.
         // No build phase (Dec 2026: "remove the no build phase") - graceLength
@@ -1149,6 +1151,9 @@ final class GameScene: SKScene {
             Stage3D.shared.begin(map: generated.map, biomes: generated.biomes, claims: generated.claims,
                                  trees: generated.trees, pois: generated.pois, river: generated.river, by: self)
             worldLayer.isHidden = true
+            effectsRenderer.isOff = true
+            bombRenderer.isOff = true
+            blockRenderer.soundsOnly = true
             backgroundColor = .clear
             cameraController.node.addChild(Stage3D.shared.overlay)
         }
@@ -1675,6 +1680,21 @@ final class GameScene: SKScene {
 
     // MARK: - Loop
 
+    /// The time since the last frame, rounded to the screen's beat when it is
+    /// within a hair of it (Dec 2026: lag spikes that pausing cleared).
+    ///
+    /// The clock wobbles by a few hundredths of a millisecond a frame, and the
+    /// world moves in whole sixtieths. With nothing left over, the wobble
+    /// alone decided whether a frame moved the world not at all or twice: at
+    /// sixty frames a second it still juddered, for seconds at a time, until
+    /// something nudged the clock - pausing, say. In steps of 1/120 so a
+    /// faster screen is even too.
+    private static func evened(_ passed: TimeInterval) -> TimeInterval {
+        let beat = 1.0 / 120
+        let whole = (passed / beat).rounded() * beat
+        return whole > 0 && abs(passed - whole) < 0.002 ? whole : passed
+    }
+
     override func update(_ currentTime: TimeInterval) {
         let frameStarted = CACurrentMediaTime()
         defer { reportSlowFrame(since: frameStarted) }
@@ -1690,12 +1710,14 @@ final class GameScene: SKScene {
         }
 
         if lastUpdateTime == 0 { lastUpdateTime = currentTime }
-        frameDelta = min(0.25, currentTime - lastUpdateTime)
+        let passed = GameScene.evened(currentTime - lastUpdateTime)
+        frameDelta = min(0.25, passed)
+        reportLateFrame()
         // Slow motion and hit-stop (Nov 2026): the world's clock runs slower
         // for a moment - see timeScale.
         // The tutorial's own pace too, whichever is slower (Dec 2026).
         let scale = min(timeScale(at: currentTime), tutorial?.pace ?? 1)
-        accumulator += (currentTime - lastUpdateTime) * scale
+        accumulator += passed * scale
         lastUpdateTime = currentTime
 
         // After a stall (breakpoint, app backgrounded) do not try to catch up on
@@ -1767,12 +1789,12 @@ final class GameScene: SKScene {
                     probeSteps += 1
                 }
             }
-            while accumulator >= GameConfig.fixedTimeStep, !world.isOver {
+            while accumulator >= GameConfig.fixedTimeStep - 1e-6, !world.isOver {
                 stepWorld(GameConfig.fixedTimeStep)
                 probeSteps += 1
                 // Kept for the win replay - see ReplayRecorder.
                 replayRecorder.record(world)
-                accumulator -= GameConfig.fixedTimeStep
+                accumulator = max(0, accumulator - GameConfig.fixedTimeStep)
             }
 
             if world.isOver {
@@ -1878,7 +1900,8 @@ final class GameScene: SKScene {
         blockRenderer.sync(with: world)
         // In 3D the 2D map is hidden; the renderers that only draw (no sounds
         // hang off them) are not kept up to date for nothing (Dec 2026).
-        let drawing2D = !Stage3D.shared.isActive
+        // Asked of the layer itself, so leaving a 3D match does not wake them all.
+        let drawing2D = !worldLayer.isHidden
         if drawing2D { wallDamageRenderer.sync(with: world) }
         blueprint.sync(with: world, dt: frameDelta)
         lootboxRenderer.sync(with: world)
@@ -1893,9 +1916,11 @@ final class GameScene: SKScene {
         }
         arcadeRenderer.sync(with: world)
         turretRenderer.sync(with: world)
-        groundItemRenderer.sync(with: world)
         bombRenderer.sync(with: world)
-        projectileRenderer.sync(with: world, heardFrom: ears)
+        if drawing2D {
+            groundItemRenderer.sync(with: world)
+            projectileRenderer.sync(with: world, heardFrom: ears)
+        }
         actorRenderer.sync(with: world, dt: frameDelta, heardFrom: ears)
         feelHits(in: world)
         matchPanel.update(with: world)
@@ -1970,7 +1995,7 @@ final class GameScene: SKScene {
             return perk
         })
         updateHint(with: world)
-        gasRenderer.sync(with: world, dt: frameDelta)
+        if drawing2D { gasRenderer.sync(with: world, dt: frameDelta) }
         effectsRenderer.sync(with: world)
         let events = world.takeEvents()
         replayRecorder.attach(events)
@@ -2937,7 +2962,7 @@ final class GameScene: SKScene {
                 // A heavy hit, yours or on you, stops the world for an instant
                 // (Nov 2026) - see hitStop.
                 // Never on the hit that eliminates - no stutter on eliminations.
-                if attacker == world.localPlayerID || victim == world.localPlayerID,
+                if GameScene.hitStops, attacker == world.localPlayerID || victim == world.localPlayerID,
                    let target = world.actors[victim], target.isAlive,
                    Double(amount) >= Double(target.maxHealth) * GameScene.heavyHit {
                     hitStop(0.035)
@@ -3477,6 +3502,9 @@ final class GameScene: SKScene {
     private var slowMo: (start: TimeInterval, length: TimeInterval, floor: Double)?
 
     private static let hitStopScale = 0.04
+    /// Off (Dec 2026, lag spikes): two frozen frames on every heavy hit, up to
+    /// four times a second in a fight, looked exactly like the game stuttering.
+    private static let hitStops = false
     /// A hit taking at least this share of its target's health is heavy.
     private static let heavyHit = 0.3
     /// How slow the flag moment runs, and how it eases in and out.
@@ -5237,13 +5265,13 @@ extension GameScene {
     // that takes more than 22 ms of the game's own time is written to Xcode's
     // console with where it went - the simulation (and how many steps), and
     // the three slowest parts of the 3D sync - at most twice a second. Time
-    // SceneKit spends drawing is not in it: a hitch with no line here was the
-    // drawing.
+    // SceneKit spends drawing is not in it - see reportLateFrame.
 
     private func reportSlowFrame(since started: CFTimeInterval) {
         #if DEBUG
         let now = CACurrentMediaTime()
         let total = (now - started) * 1000
+        probeOwn = total
         defer {
             probeSim = 0
             probeSteps = 0
@@ -5255,7 +5283,19 @@ extension GameScene {
                 .map { "\($0.0) \(String(format: "%.1f", $0.1))" }.joined(separator: ", ")
             : "-"
         print("[perf] slow frame \(String(format: "%.1f", total)) ms: sim \(String(format: "%.1f", probeSim)) ms "
-              + "(\(probeSteps) steps), 3D \(parts)")
+                 + "(\(probeSteps) steps), 3D \(parts)")
+        #endif
+    }
+
+    /// A frame that came late although the game's own code was quick: the time
+    /// went on drawing, or the phone was busy (Dec 2026).
+    private func reportLateFrame() {
+        #if DEBUG
+        let now = CACurrentMediaTime()
+        guard frameDelta > 0.028, probeOwn < 14, matchLive, !matchDone, now - probeLastReport > 0.5 else { return }
+        probeLastReport = now
+        print("[perf] late frame \(String(format: "%.0f", frameDelta * 1000)) ms: "
+                 + "game code only \(String(format: "%.1f", probeOwn)) ms, the rest was drawing")
         #endif
     }
 

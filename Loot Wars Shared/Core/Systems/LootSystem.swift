@@ -43,9 +43,12 @@ enum LootSystem {
                 if box.supply {
                     world.award(GameConfig.SupplyDrop.score, to: actor.team)
                     world.awardTokens(GameConfig.SupplyDrop.tokens, to: id)
-                    world.spawnGroundItem(SupplyDropSystem.roll(unlocks: world.unlocks,
-                                                                using: &world.rng),
-                                          at: box.position)
+                    var prize = SupplyDropSystem.roll(unlocks: world.unlocks, using: &world.rng)
+                    // Never gear you have already passed.
+                    for _ in 0..<8 where actor.ai == nil && !LootSystem.isUpgrade(prize, for: actor) {
+                        prize = SupplyDropSystem.roll(unlocks: world.unlocks, using: &world.rng)
+                    }
+                    world.spawnGroundItem(prize, at: box.position)
                     world.record(.supplyDropOpened(at: box.position))
                     break
                 }
@@ -77,6 +80,9 @@ enum LootSystem {
                 let gearBoost = byBot ? (balanced ? GameConfig.AI.crateGearBoost : 1) : playerShare
                 let behind = !byBot && late > 0 && world.kitBehindBots(id)
                 let shares = LootSystem.buildShares(for: id, in: world)
+                // A purple crate has no shares, only the table's own Walls.
+                let flagless = world.actors[id].map { $0.ai == nil && world.flagLost($0.team) } ?? false
+                let wallBoost: Double = flagless ? 0 : 1
                 let defence = world.actors[id].map { LootSystem.defenceNeeds(of: $0, in: world) } ?? DefenceNeeds()
                 // What you need right now leans the roll (Dec 2026) - see
                 // LootSystem.needs. Bots roll as they always have.
@@ -94,6 +100,7 @@ enum LootSystem {
                                             // easier settings; bots unchanged.
                                             healBoost: byBot ? 1 : world.difficulty.crateHealBoost * need.heal,
                                             gearBoost: gearBoost * need.gear,
+                                            wallBoost: wallBoost, reinforceBoost: wallBoost,
                                             buildShares: shares,
                                             defence: defence,
                                             bombBoost: byBot ? 1 : GameConfig.Loot.playerBombBoost * need.bomb,
@@ -125,10 +132,17 @@ enum LootSystem {
                                             perkBoost: need.perk,
                                             healBoost: world.difficulty.crateHealBoost * need.heal,
                                             gearBoost: 0,
+                                            wallBoost: wallBoost, reinforceBoost: wallBoost,
                                             buildShares: shares,
                                             defence: defence,
                                             bombBoost: GameConfig.Loot.playerBombBoost * need.bomb,
                                             using: &world.rng)
+                }
+                // A bot's crate with gear in it that neither the bot nor any person
+                // could use pays its price in tokens instead.
+                if byBot, case .item(let type) = pickup, type.isGear, let opener = world.actors[id],
+                   !LootSystem.isUpgrade(pickup, for: opener), !LootSystem.wantedByPeople(pickup, in: world) {
+                    pickup = .token(ShopSystem.sellPrice(of: type))
                 }
                 world.spawnGroundItem(pickup, at: box.position)
 
@@ -290,11 +304,16 @@ enum LootSystem {
     ///      the more is missing, less what you already carry.
     ///   2. Whole, plain blocks left - reinforcements the same way.
     ///   3. Nothing to do, or carrying enough - a trickle of each.
+    /// A person whose flag is gone gets next to none - Loot.flaglessWallShare.
     /// Nil where Walls aren't items (the old free-build modes).
     static func buildShares(for id: ActorID, in world: World) -> BuildShares? {
         guard world.wallsCostItems, let actor = world.actors[id] else { return nil }
         let tuning = GameConfig.Loot.self
         let team = actor.team
+        // Bots keep theirs, so they are no better armed for losing a flag.
+        if actor.ai == nil, world.flagLost(team) {
+            return BuildShares(walls: tuning.flaglessWallShare, reinforce: tuning.flaglessWallShare)
+        }
         let carriedWalls = actor.inventory.count(of: .wall) * GameConfig.Build.blocksPerItem + actor.wallCredit
         let carriedReinforce = actor.inventory.count(of: .reinforce) * GameConfig.Reinforce.blocksPerUse
 
@@ -551,6 +570,15 @@ enum LootSystem {
 }
 
 extension LootSystem {
+    /// Whether any person in the match would be glad of this (Dec 2026: "there
+    /// is still a bit too much junk spawning that the player doesnt want").
+    /// Gear nobody playing could wear never reaches the ground. With every
+    /// person out it is only the bots' business, so the answer is yes.
+    static func wantedByPeople(_ pickup: Pickup, in world: World) -> Bool {
+        let people = world.actors.values.filter { $0.ai == nil && !$0.isOut }
+        return people.isEmpty || people.contains { isUpgrade(pickup, for: $0) }
+    }
+
     /// Gear this actor would be glad of: better than what they wear and than
     /// anything like it already in their bag. Anything that is not gear is.
     static func isUpgrade(_ pickup: Pickup, for actor: Actor) -> Bool {
