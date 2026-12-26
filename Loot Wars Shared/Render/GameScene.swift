@@ -944,6 +944,7 @@ final class GameScene: SKScene {
         // or worth debugging - can be pinned in GameConfig.Map.fixedSeed.
         // Collision shapes for this match: the 3D models' in 3D - see Bodies.
         Bodies.solid = Stage3D.wanted
+        GameScene.current = self
 
         let seed = GameConfig.Map.fixedSeed ?? UInt64.random(in: UInt64.min...UInt64.max)
         print("Skirmish map seed: \(seed)")
@@ -992,18 +993,18 @@ final class GameScene: SKScene {
         if Stage3D.wanted { world.unlocks.withheld = Stage3D.withheld }
         world.duration = Progress.matchLength
         world.sprinting = true
-        // The build phase, and walls made of blocks you find (Dec 2026) -
-        // not in the tutorial, which teaches building before either matters.
+        // 3D only: the flat figure always has a blaster drawn in its hand.
+        world.emptyHanded = Stage3D.wanted && GameConfig.Blaster.startsEmptyHanded
+        // Walls made of blocks you find (Dec 2026) - the tutorial's too, which
+        // starts by finding some.
         // No build phase (Dec 2026: "remove the no build phase") - graceLength
         // stays nought; set it to Match.buildGrace to bring it back.
         let teaching = TutorialDirector.wanted && !isParty
-        if !teaching {
-            world.wallsCostItems = true
-            for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
-                let count = world.actors[id]?.ai != nil ? GameConfig.Build.botStartingWalls
-                                                         : GameConfig.Build.startingWalls
-                for _ in 0..<count { _ = world.actors[id]?.inventory.add(.wall) }
-            }
+        world.wallsCostItems = true
+        for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+            let count = world.actors[id]?.ai != nil ? GameConfig.Build.botStartingWalls
+                                                     : GameConfig.Build.startingWalls
+            for _ in 0..<count { _ = world.actors[id]?.inventory.add(.wall) }
         }
         // Your rank's difficulty (Dec 2026) - see Rank. From here the match
         // counts for your rank: walk out and it is last place.
@@ -1012,11 +1013,7 @@ final class GameScene: SKScene {
             // Super easy, and the lessons run it until the end - see
             // TutorialDirector.
             world.difficulty = .easy
-            let director = TutorialDirector()
-            // Short and shallow (Dec 2026: "sometimes its slowing down for way
-            // too long").
-            director.slow = { [weak self] seconds in self?.slowMotion(for: seconds * 0.6, floor: 0.65) }
-            tutorial = director
+            tutorial = TutorialDirector()
         }
         if !isParty { Progress.openRankedMatch() }
         world.setLocalName(Prefs.playerName)
@@ -1244,8 +1241,13 @@ final class GameScene: SKScene {
     override func willMove(from view: SKView) {
         NotificationCenter.default.removeObserver(self)
         Stage3D.shared.end(by: self)
-        Bodies.solid = false
+        // Not when the next match is already up: the shapes are its by now.
+        if GameScene.current == nil || GameScene.current === self { Bodies.solid = false }
     }
+
+    /// The match on the screen. One going away must not put back what the one
+    /// taking over from it has just set.
+    private static weak var current: GameScene?
 
     #if os(iOS)
     @objc private func appWillResignActive() {
@@ -1715,8 +1717,7 @@ final class GameScene: SKScene {
         reportLateFrame()
         // Slow motion and hit-stop (Nov 2026): the world's clock runs slower
         // for a moment - see timeScale.
-        // The tutorial's own pace too, whichever is slower (Dec 2026).
-        let scale = min(timeScale(at: currentTime), tutorial?.pace ?? 1)
+        let scale = timeScale(at: currentTime)
         accumulator += passed * scale
         lastUpdateTime = currentTime
 
@@ -2005,7 +2006,7 @@ final class GameScene: SKScene {
         Stage3D.shared.play(events)
         dispatch(events, in: world)
         tutorial?.update(world: world, events: events, dt: frameDelta, live: matchLive && !matchDone,
-                         bombReady: !throwButton.isHidden)
+                         raidReady: raidWall != nil)
         placeTutorialFocus(world: world)
         aimCamera(in: world)
         if Stage3D.shared.isActive {
@@ -3076,6 +3077,11 @@ final class GameScene: SKScene {
         // updateQuickButton, which stands aside for it. Crates need no button:
         // they open as you reach them (see AssistSystem).
         aimStick.isHidden = false
+        // Faint while there is nothing to shoot with.
+        if matchLive, victoryAt == nil, player.isAlive {
+            let wanted: CGFloat = world.isArmed(player) ? 1 : 0.35
+            aimStick.alpha += (wanted - aimStick.alpha) * min(1, CGFloat(frameDelta) * 8)
+        }
 
         #if os(iOS) || os(tvOS)
         // Not swapped under a thumb that is pressing it.
@@ -3121,7 +3127,15 @@ final class GameScene: SKScene {
     /// won and are dancing.
     /// Or the results are already up - out of lives, they come up on the real
     /// clock before the slowed world's own linger is over (Nov 2026).
-    private var matchDone: Bool { world.isOver || victoryAt != nil || !results.isHidden }
+    ///
+    /// False before there is a world. A scene lays itself out while it is still
+    /// being made, and after PLAY AGAIN Bodies.solid is still the last match's,
+    /// so layOutUI got as far as asking this and crashed (Dec 2026). From the
+    /// menu it never did.
+    private var matchDone: Bool {
+        guard world != nil else { return false }
+        return world.isOver || victoryAt != nil || !results.isHidden
+    }
 
     /// Everybody else is out and you are not. The same test World.lastOneStanding
     /// makes, without its linger - the linger is replaced by the dance.
@@ -3498,6 +3512,9 @@ final class GameScene: SKScene {
     // whole ticks held for several frames did in the replay.
 
     private var hitStopUntil: TimeInterval = 0
+    /// See sayNoBlaster.
+    private var noBlasterSaid = 0
+    private var noBlasterNext: TimeInterval = 0
     private var lastHitStop: TimeInterval = -10
     private var slowMo: (start: TimeInterval, length: TimeInterval, floor: Double)?
 
@@ -3544,10 +3561,8 @@ final class GameScene: SKScene {
     /// - Parameters:
     ///   - floor: how slow it gets at its slowest.
     ///   - lean: how far the camera leans in, as a share of its usual zoom.
-    /// Rings the control the tutorial's lesson is about (Dec 2026) - see
-    /// TutorialDirector.focus. The bomb lesson rings the aim stick until the
-    /// bomb button comes up, then the button; the heal lesson rings the heal
-    /// button, or the bandage on the bar while that is hidden.
+    /// Rings the stick the tutorial's lesson is about (Dec 2026) - see
+    /// TutorialLessons.focus.
     private func placeTutorialFocus(world: World) {
         guard let tutorial else { return }
         let ring = tutorial.focusRing
@@ -3562,16 +3577,6 @@ final class GameScene: SKScene {
         switch tutorial.focus {
         case .moveStick?: at(moveStick, stick)
         case .aimStick?: at(aimStick, stick)
-        case .bomb?:
-            if throwButton.isHidden { at(aimStick, stick) } else { at(throwButton, HealButtonNode.radius + 10) }
-        case .heal?:
-            if !healButton.isHidden {
-                at(healButton, HealButtonNode.radius + 10)
-            } else if let player = world.localPlayer, let slot = ConsumableSystem.bestHeal(for: player),
-                      !hotbar.isHidden {
-                spot = hud.convert(hotbar.slotCentre(slot), from: hotbar)
-                size = 34 * hotbar.xScale
-            }
         case nil:
             break
         }
@@ -4564,7 +4569,7 @@ final class GameScene: SKScene {
                 let tile = GridPoint(col: here.col + dc, row: here.row + dr)
                 guard world.map.contains(tile),
                       let owner = world.map[tile].blockOwner, owner != player.team,
-                      world.raidable(owner), !world.baseIsBreached(owner) else { continue }
+                      world.sparesLocal || world.raidable(owner), !world.baseIsBreached(owner) else { continue }
                 let distance = (tile.center - player.position).length
                 guard distance <= reach, distance < shortest,
                       firstSolid(from: player.position, to: tile, isWallOf: owner, in: world) else { continue }
@@ -4693,6 +4698,16 @@ final class GameScene: SKScene {
     // could not explain it. A tap that heals needs no arming, and there is nothing
     // left for the game to guess - the button above shows the one thing it throws.
 
+    /// Trying to shoot with empty hands: what to do about it, a few times and
+    /// then never again this match (Dec 2026).
+    private func sayNoBlaster() {
+        guard let me = world.localPlayer, me.isAlive, !world.isArmed(me), tutorial == nil,
+              noBlasterSaid < 3, lastUpdateTime >= noBlasterNext else { return }
+        noBlasterSaid += 1
+        noBlasterNext = lastUpdateTime + 6
+        hint.show("OPEN A CRATE TO FIND A BLASTER", seconds: 2)
+    }
+
     /// Input becomes a Command. Later, AI brains and network packets produce their
     /// Commands exactly the same way, and the world cannot tell them apart.
     private func gatherCommands() -> [ActorID: [Command]] {
@@ -4705,6 +4720,7 @@ final class GameScene: SKScene {
         // than the blaster allows.
         if aimStick.direction.length > 0.01 {
             commands.append(.shoot(stage.groundDirection(aimStick.direction)))
+            sayNoBlaster()
         }
         commands.append(contentsOf: queuedCommands)
         queuedCommands.removeAll()

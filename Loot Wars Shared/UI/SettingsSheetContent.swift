@@ -69,8 +69,7 @@ final class SettingsSheetContent: MenuSheetContent {
     private enum Row: Int, CaseIterable {
         // No time of day: each match rolls its own (Dec 2026) - see Stage3D.
         // Difficulty under vibration, and no dev mode (Dec 2026).
-        // Ocean or fog round the map under difficulty (Dec 2026).
-        case sound, vibration, difficulty, surround, leftHanded, tips, about
+        case sound, vibration, difficulty, leftHanded, tips, about
     }
 
     private static let rowHeight: CGFloat = 56
@@ -93,17 +92,13 @@ final class SettingsSheetContent: MenuSheetContent {
     private var difficultyLabel: SKLabelNode?
     private var difficultyDetailLabel: SKLabelNode?
 
-    // What is round the map - see Prefs.ocean.
-    private var surroundButton: SKShapeNode?
-    private var surroundLabel: SKLabelNode?
-
     /// What the chosen difficulty means, in a few words.
     private var difficultyDetail: String {
         switch Prefs.difficulty {
-        case .easy:     return "Aim help, auto heals, soft bots"
-        case .medium:   return "Some aim help, tougher bots"
+        case .easy:     return "Lots of help, gentle bots"
+        case .medium:   return "Some help, fair bots"
         case .hard:     return "No aim help, sharp bots"
-        case .hardcore: return "No help at all"
+        case .hardcore: return "No help, ruthless bots"
         }
     }
 
@@ -154,10 +149,6 @@ final class SettingsSheetContent: MenuSheetContent {
                 difficultyDetailLabel = addLabels("Difficulty", detail: difficultyDetail, y: centreY)
                 addDifficultyButton(y: centreY)
 
-            case .surround:
-                addLabels("Around the map", detail: "From your next match", y: centreY)
-                addSurroundButton(y: centreY)
-
             case .tips:
                 addLabels("Tips", detail: "Hints while you play", y: centreY)
                 let toggle = MenuToggleNode(isOn: Prefs.tipsOn)
@@ -206,13 +197,6 @@ final class SettingsSheetContent: MenuSheetContent {
             paintDifficultyButton()
             difficultyButton?.run(.sequence([.scale(to: 0.9, duration: 0.05),
                                              .scale(to: 1, duration: 0.12)]))
-
-        case .surround:
-            Prefs.ocean.toggle()
-            SoundPlayer.shared.play(.select)
-            paintSurroundButton()
-            surroundButton?.run(.sequence([.scale(to: 0.9, duration: 0.05),
-                                           .scale(to: 1, duration: 0.12)]))
 
         case .tips:
             Prefs.tipsOn.toggle()
@@ -292,22 +276,6 @@ final class SettingsSheetContent: MenuSheetContent {
         difficultyButton = made.button
         difficultyLabel = made.label
         paintDifficultyButton()
-    }
-
-    /// Ocean or Fog, on the same pill.
-    private func addSurroundButton(y: CGFloat) {
-        let made = pill(y: y)
-        surroundButton = made.button
-        surroundLabel = made.label
-        paintSurroundButton()
-    }
-
-    private func paintSurroundButton() {
-        let tone = Prefs.ocean ? RenderPalette.menuInfo : RenderPalette.menuSettings
-        surroundButton?.fillColor = tone.face
-        surroundButton?.strokeColor = tone.edge
-        surroundLabel?.attributedText = Sheet.text(Prefs.ocean ? "Ocean" : "Fog", size: 13, weight: .bold,
-                                                   colour: .white)
     }
 
     private func pill(y: CGFloat) -> (button: SKShapeNode, label: SKLabelNode) {

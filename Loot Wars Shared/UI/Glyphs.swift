@@ -76,7 +76,10 @@ enum Glyphs {
         return SKTexture(image: image)
     }
 
-    /// Two of the figures side by side, for the menu's Party button (Dec 2026).
+    /// Two people, one behind the other - the multiplayer symbol everybody
+    /// already knows - for the menu's Party button (Dec 2026: "make the
+    /// multiplayer button a regular multiplayer icon"; it was two of the
+    /// game's own figures).
     static let friends: SKTexture = makeFriends()
 
     private static func makeFriends() -> SKTexture {
@@ -88,36 +91,44 @@ enum Glyphs {
             size: CGSize(width: side, height: side),
             format: format
         ).image { context in
-            func figure(left: CGFloat, top: CGFloat, width: CGFloat) -> UIBezierPath {
-                let radius = width / 2
+            // A head over shoulders, the shoulders a dome with soft corners.
+            // In shares of the tile; images run top-down.
+            func person(head: CGPoint, radius: CGFloat, left: CGFloat, right: CGFloat,
+                        top: CGFloat, base: CGFloat, corner: CGFloat) -> [UIBezierPath] {
+                func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * side, y: y * side) }
+                let skull = UIBezierPath(ovalIn: CGRect(x: (head.x - radius) * side, y: (head.y - radius) * side,
+                                                        width: radius * 2 * side, height: radius * 2 * side))
+                let shoulder = top + (base - top) * 0.28
+                let lean = (right - left) / 2 * 0.42
                 let body = UIBezierPath()
-                body.move(to: CGPoint(x: left, y: side * 0.9))
-                body.addLine(to: CGPoint(x: left, y: top + radius))
-                body.addArc(withCenter: CGPoint(x: left + radius, y: top + radius), radius: radius,
-                            startAngle: .pi, endAngle: 0, clockwise: true)
-                body.addLine(to: CGPoint(x: left + width, y: side * 0.9))
+                body.move(to: at(left, base - corner))
+                body.addCurve(to: at(head.x, top), controlPoint1: at(left, shoulder), controlPoint2: at(left + lean, top))
+                body.addCurve(to: at(right, base - corner), controlPoint1: at(right - lean, top),
+                              controlPoint2: at(right, shoulder))
+                body.addQuadCurve(to: at(right - corner, base), controlPoint: at(right, base))
+                body.addLine(to: at(left + corner, base))
+                body.addQuadCurve(to: at(left, base - corner), controlPoint: at(left, base))
                 body.close()
-                return body
+                return [skull, body]
             }
-            func eyes(middle: CGFloat, y: CGFloat, size: CGFloat) {
-                for x in [middle - size * 0.95, middle + size * 0.95] {
-                    UIBezierPath(ovalIn: CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size)).fill()
-                }
-            }
-            let ground = context.cgContext
+
             SKColor.white.setFill()
-            figure(left: side * 0.53, top: side * 0.12, width: side * 0.41).fill()
-            // A gap round the one in front, then the one in front.
-            ground.setBlendMode(.clear)
-            eyes(middle: side * 0.79, y: side * 0.35, size: side * 0.09)
-            let front = figure(left: side * 0.08, top: side * 0.22, width: side * 0.47)
-            front.lineWidth = side * 0.12
-            front.stroke()
-            front.fill()
-            ground.setBlendMode(.normal)
-            front.fill()
-            ground.setBlendMode(.clear)
-            eyes(middle: side * 0.335, y: side * 0.48, size: side * 0.11)
+            SKColor.white.setStroke()
+            for part in person(head: CGPoint(x: 0.715, y: 0.34), radius: 0.13, left: 0.47, right: 0.97,
+                               top: 0.525, base: 0.82, corner: 0.05) { part.fill() }
+
+            // A gap cut round the one in front, then the one in front.
+            let front = person(head: CGPoint(x: 0.36, y: 0.30), radius: 0.165, left: 0.05, right: 0.67,
+                               top: 0.52, base: 0.86, corner: 0.06)
+            context.cgContext.setBlendMode(.clear)
+            for part in front {
+                part.lineWidth = side * 0.1
+                part.lineJoinStyle = .round
+                part.stroke()
+                part.fill()
+            }
+            context.cgContext.setBlendMode(.normal)
+            for part in front { part.fill() }
         }
         return SKTexture(image: image)
     }

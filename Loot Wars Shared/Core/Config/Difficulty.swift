@@ -76,8 +76,8 @@ enum Difficulty: Int, CaseIterable, Codable {
     /// or nil for no aim help.
     var assistAimCone: Double? {
         switch self {
-        case .easy:     return 0.44   // about 25 degrees either side
-        case .medium:   return 0.26   // about 15
+        case .easy:     return 0.6    // about 34 degrees either side (25 until Dec 2026)
+        case .medium:   return 0.35   // about 20 (15 until Dec 2026)
         case .hard, .hardcore: return nil
         }
     }
@@ -86,8 +86,8 @@ enum Difficulty: Int, CaseIterable, Codable {
     /// nil for never. On Hard it is a last-ditch save, not a habit.
     var assistHealBelow: Double? {
         switch self {
-        case .easy:     return 0.5
-        case .medium:   return 0.35
+        case .easy:     return 0.6
+        case .medium:   return 0.45
         case .hard:     return 0.25
         case .hardcore: return nil
         }
@@ -116,10 +116,10 @@ enum Difficulty: Int, CaseIterable, Codable {
     /// (Oct 2026). More heals all round, most on Easy; Hardcore unchanged.
     var crateHealBoost: Double {
         switch self {
-        case .easy:     return 1.8
-        case .medium:   return 1.5
+        case .easy:     return 2.4   // 1.8 until Dec 2026
+        case .medium:   return 1.8   // 1.5 until Dec 2026
         case .hard:     return 1.3
-        case .hardcore: return 1.0
+        case .hardcore: return 0.8   // 1.0 until Dec 2026
         }
     }
 
@@ -142,10 +142,10 @@ enum Difficulty: Int, CaseIterable, Codable {
 
     var aimSpreadScale: Double {
         switch self {
-        case .easy:     return 1.85
-        case .medium:   return 1.4
+        case .easy:     return 2.6   // 1.85 until Dec 2026
+        case .medium:   return 1.75   // 1.4 until Dec 2026
         case .hard:     return 1
-        case .hardcore: return 0.85
+        case .hardcore: return 0.68   // 0.85 until Dec 2026
         }
     }
 
@@ -153,10 +153,10 @@ enum Difficulty: Int, CaseIterable, Codable {
     /// seen.
     var reactionScale: Double {
         switch self {
-        case .easy:     return 2.2
-        case .medium:   return 1.5
+        case .easy:     return 3   // 2.2 until Dec 2026
+        case .medium:   return 1.9   // 1.5 until Dec 2026
         case .hard:     return 1
-        case .hardcore: return 0.75
+        case .hardcore: return 0.5   // 0.75 until Dec 2026
         }
     }
 
@@ -169,7 +169,7 @@ enum Difficulty: Int, CaseIterable, Codable {
         case .easy:     return 3.5
         case .medium:   return 1.6
         case .hard:     return 1
-        case .hardcore: return 0.75
+        case .hardcore: return 0.55   // 0.75 until Dec 2026
         }
     }
 
@@ -179,7 +179,7 @@ enum Difficulty: Int, CaseIterable, Codable {
         case .easy:     return 5
         case .medium:   return 1.8
         case .hard:     return 1
-        case .hardcore: return 0.7
+        case .hardcore: return 0.5   // 0.7 until Dec 2026
         }
     }
 
@@ -191,7 +191,7 @@ enum Difficulty: Int, CaseIterable, Codable {
         // AI.cratePerkBoost.
         case .medium:   return 1.4
         case .hard:     return GameConfig.AI.cratePerkBoost
-        case .hardcore: return 2.5
+        case .hardcore: return 3.2   // 2.5 until Dec 2026
         }
     }
 
@@ -202,7 +202,7 @@ enum Difficulty: Int, CaseIterable, Codable {
         case .easy:     return 0.75
         case .medium:   return 0.5
         case .hard:     return GameConfig.AI.buysAnythingAfter
-        case .hardcore: return 0.45
+        case .hardcore: return 0.3   // 0.45 until Dec 2026
         }
     }
 
@@ -233,4 +233,100 @@ enum Difficulty: Int, CaseIterable, Codable {
         case .hard, .hardcore: return GameConfig.Upgrades.maxLevel
         }
     }
+
+    // MARK: - Easy on you (Dec 2026)
+    //
+    // Heath: "easy mode needs to be significantly more easy". The raids on you,
+    // the bots that come looking for you and their free power-ups were all
+    // added without asking the difficulty, so Easy had crept up with the rest.
+    // These are about people only: bots treat each other the same everywhere.
+    // Medium takes a share of it, and Hardcore goes the other way: "soften
+    // medium too, and make hardcore even harder". Hardcore's bots are sharper,
+    // keener and better armed; they still do the same damage as anybody.
+
+    /// How much of a bot's damage gets through to a person.
+    var damageToPeople: Double {
+        switch self {
+        case .easy:     return 0.45
+        case .medium:   return 0.75
+        case .hard:     return 1
+        case .hardcore: return 1
+        }
+    }
+
+    /// The most bots raiding a person's base at once.
+    var raidersOnPeople: Int {
+        switch self {
+        case .easy:     return 1
+        case .medium:   return 1
+        case .hard:     return GameConfig.AI.playerRaidersCap
+        case .hardcore: return GameConfig.AI.playerRaidersCap + 1
+        }
+    }
+
+    /// When a person's base is first fair game: so long after they first hold a
+    /// bomb, or by this many seconds in whatever happens.
+    var raidHeadStart: Double {
+        switch self {
+        case .easy:     return 45
+        case .medium:   return 25
+        case .hard:     return GameConfig.AI.playerRaidHeadStart
+        case .hardcore: return 5
+        }
+    }
+    var raidPeopleBy: Double {
+        switch self {
+        case .easy:     return 150
+        case .medium:   return 95
+        case .hard:     return GameConfig.AI.playerRaidBy
+        case .hardcore: return 40
+        }
+    }
+
+    /// The breather after a person shuts their base again.
+    var raidRest: Double {
+        switch self {
+        case .easy:     return 60
+        case .medium:   return 40
+        case .hard:     return GameConfig.AI.playerRaidRest
+        case .hardcore: return 10
+        }
+    }
+
+    /// How many bots may set out across the map to find a person.
+    var huntersOnPeople: Int {
+        switch self {
+        case .easy:     return 0
+        case .medium:   return 1
+        case .hard:     return GameConfig.AI.playerHuntersCap
+        case .hardcore: return GameConfig.AI.playerHuntersCap + 1
+        }
+    }
+
+    /// Seconds a bot takes over a person's flag.
+    var peoplesFlagTime: Double {
+        switch self {
+        case .easy:     return 5
+        case .medium:   return 3
+        case .hard:     return GameConfig.Flag.playerCaptureTime
+        case .hardcore: return 1.5
+        }
+    }
+
+    /// Helmets and blasters in the crates bots open, against the usual.
+    var botGearShare: Double {
+        switch self {
+        case .easy:     return 0.55
+        case .medium:   return 0.8
+        case .hard:     return GameConfig.AI.crateGearBoost
+        case .hardcore: return 1.4
+        }
+    }
+
+    /// Whether bots are handed a power-up now and then.
+    var botsGetPerks: Bool { self != .easy }
+
+    /// With Blaster.startsEmptyHanded: the first crate a person opens always
+    /// has a blaster in it, and they come back from a death holding one.
+    var softHands: Bool { self == .easy }
 }

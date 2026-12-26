@@ -11,8 +11,8 @@
 //
 //  The sea itself is the river's water shader with the shoreline joined on to the
 //  river's banks - see ToonModels.water - so a river runs out into it with no seam. All of it
-//  is looks: you are kept on the same circle whichever is chosen, a step or two
-//  short of the water. Prefs.ocean says which.
+//  is looks: you are kept on a circle a step or two short of the water. The fog
+//  that was the other choice went (Dec 2026: "always ocean").
 //
 
 import SceneKit

@@ -26,6 +26,7 @@ enum WeaponSystem {
         for (id, list) in commands {
             for command in list {
                 guard case .shoot(let direction) = command else { continue }
+                guard let actor = world.actors[id], world.isArmed(actor) else { break }
                 aimAndFire(id, towards: direction, in: world)
                 break   // one trigger pull per tick, however many times it was asked
             }

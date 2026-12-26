@@ -117,6 +117,11 @@ enum RespawnSystem {
             }
         }
 
+        // On Easy a person never comes back with empty hands.
+        if actor.ai == nil, world.emptyHanded, world.difficulty.softHands, actor.blaster < .two {
+            actor.blaster = .two
+        }
+
         // A few wall blocks to patch with (Dec 2026) - see Build.respawnWalls.
         if world.wallsCostItems {
             for _ in 0..<GameConfig.Build.respawnWalls { _ = actor.inventory.add(.wall) }

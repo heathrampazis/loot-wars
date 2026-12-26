@@ -44,7 +44,7 @@ enum FlagSystem {
         for team in world.flags.keys.sorted(by: { $0.raw < $1.raw }) {
             // Slower to take the player's own flag (Dec 2026) - see
             // Flag.playerCaptureTime.
-            let full = world.isPersonsBase(team) ? GameConfig.Flag.playerCaptureTime
+            let full = world.isPersonsBase(team) ? world.difficulty.peoplesFlagTime
                                                         : GameConfig.Flag.captureTime
             guard var flag = world.flags[team], flag.placed, flag.standing,
                   let spot = world.flagPosition(of: team) else { continue }

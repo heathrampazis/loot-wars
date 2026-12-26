@@ -105,7 +105,7 @@ enum AISystem {
             let held = actor.inventory.slots.contains { $0?.type.perk != nil }
             let choices: [Perk] = [.strength, .speed, .regeneration, .resistance, .invisibility]
                 .filter { world.unlocks.allows(.perk($0)) }
-            if !held, actor.perk == nil, !choices.isEmpty {
+            if world.difficulty.botsGetPerks, !held, actor.perk == nil, !choices.isEmpty {
                 let pick = choices[Int.random(in: 0..<choices.count, using: &world.rng)]
                 _ = actor.inventory.add(.perk(pick))
             }

@@ -2173,7 +2173,7 @@ enum GameConfig {
         /// be as intense but still challenging").
         static let playerRaidersCap = 2
         static func raiders(on team: TeamID, in world: World) -> Int {
-            world.isPersonsBase(team) ? min(raidersPerBase, playerRaidersCap) : raidersPerBase
+            world.isPersonsBase(team) ? min(raidersPerBase, world.difficulty.raidersOnPeople) : raidersPerBase
         }
         /// And a breather once you have shut it again after a raid: no new
         /// raid on it for this long. Raids already under way carry on.
@@ -5101,6 +5101,24 @@ enum GameConfig {
         /// those still demands real leading, so the gameplay difference across that
         /// range is small and the visual difference is not.
         static let projectileSpeed: Double = 15
+
+        /// Nobody starts with a blaster (Dec 2026, a test: Heath, "not having a
+        /// weapon at the start of the game and having to get the blaster
+        /// unlock. basically removing blaster 1"). The first rung is then
+        /// empty hands: at the start and after every death, until a blaster is
+        /// found, bought or waiting in your chest. False brings Blaster 1 back.
+        static let startsEmptyHanded = true
+        /// The chance that a crate opened with empty hands has a blaster in it,
+        /// and how many can come up without one before the next is certain.
+        static let firstBlasterChance: Double = 0.4
+        static let dryCratesAtMost = 2
+        /// How far a bot with empty hands leaves its half-built base for a
+        /// crate, and for a blaster on the ground, in tiles.
+        static let unarmedCrateReach: Double = 10
+        /// Seconds into the match before one does: you should be able to get
+        /// yours first.
+        static let unarmedCrateFrom: Double = 14
+        static let unarmedGrabReach: Double = 14
         /// Shots per second while the stick is held over.
         static let fireRate: Double = 4.5
         /// Tiles a shot travels before fizzling out.

@@ -59,12 +59,21 @@ final class World {
     /// How to Play's little scenes are timed to a walk.
     var sprinting = false
 
+    /// Whether the first blaster rung is empty hands - see
+    /// Blaster.startsEmptyHanded. Matches only, like sprinting.
+    var emptyHanded = false
+
+    /// Whether this actor has anything to shoot with.
+    func isArmed(_ actor: Actor) -> Bool { !emptyHanded || actor.blaster > .starting }
+
     /// Bombs allowed from now, whatever the clock says - the tutorial match
     /// hands you one to learn with (Dec 2026).
     var bombGraceWaived = false
 
-    /// The bots leave you alone - no shooting at you, no raiding you - while
-    /// the tutorial match teaches (Dec 2026). They play on among themselves.
+    /// A truce while the tutorial match teaches (Dec 2026): nobody hurts or
+    /// raids anybody but you, and nothing hurts you - so nothing a lesson is
+    /// about is ever shot, robbed or knocked out before you get to it. The bots
+    /// build and loot as ever.
     var sparesLocal = false
 
     /// Whether loot here is left for you: while the tutorial teaches, the bots
@@ -240,13 +249,13 @@ final class World {
     /// Whether bots may raid this base yet. Every base but a player's is
     /// fair game from the start; a player's waits - see AI.playerRaidBy.
     func raidable(_ team: TeamID) -> Bool {
-        guard isPersonsBase(team) else { return true }
         if sparesLocal { return false }
+        guard isPersonsBase(team) else { return true }
         // A breather after you shut it again (Dec 2026) - see AI.playerRaidRest.
         if elapsed < (playerRaidRestUntil[team] ?? 0) { return false }
-        if elapsed >= GameConfig.AI.playerRaidBy { return true }
+        if elapsed >= difficulty.raidPeopleBy { return true }
         guard let at = playerFirstBombAt[team] else { return false }
-        return elapsed >= at + GameConfig.AI.playerRaidHeadStart
+        return elapsed >= at + difficulty.raidHeadStart
     }
 
     /// Whether this team has a flag up that can be taken.
@@ -2104,7 +2113,7 @@ final class World {
             guard sealPending.contains(team) else { return }
             sealPending.remove(team)
             if isPersonsBase(team) {
-                playerRaidRestUntil[team] = elapsed + GameConfig.AI.playerRaidRest
+                playerRaidRestUntil[team] = elapsed + difficulty.raidRest
             }
             award(GameConfig.Base.resealed, to: team)
 

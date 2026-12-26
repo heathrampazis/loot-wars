@@ -57,7 +57,7 @@ final class FlagRenderer {
             // is instant (captureTime 0).
             // The player's own flag takes longer to take (Dec 2026) - see
             // Flag.playerCaptureTime.
-            let full = team == world.localPlayer?.team ? GameConfig.Flag.playerCaptureTime
+            let full = team == world.localPlayer?.team ? world.difficulty.peoplesFlagTime
                                                         : GameConfig.Flag.captureTime
             guard full > 0 else { continue }
             let share = min(1, flag.progress / full)

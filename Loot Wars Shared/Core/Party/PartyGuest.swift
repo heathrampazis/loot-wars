@@ -42,6 +42,7 @@ final class PartyGuest {
         world.wallsCostItems = start.wallsCostItems
         world.isParty = true
         world.sprinting = true
+        world.emptyHanded = GameConfig.Blaster.startsEmptyHanded
         world.isMirror = true
         self.me = me
         self.place = place
@@ -79,7 +80,7 @@ final class PartyGuest {
             actor.moveInput = walked
             if walked.length > 0.01 { actor.aim = walked.normalized() }
             if abs(walked.x) > 0.01 { actor.facesLeft = walked.x < 0 }
-            if let shot = input.aim, shot.length > 0.01 {
+            if let shot = input.aim, shot.length > 0.01, world.isArmed(actor) {
                 actor.aim = shot.normalized()
                 actor.holdSprint(GameConfig.Player.sprintAfterShot)
             }

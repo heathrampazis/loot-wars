@@ -77,7 +77,7 @@ enum LootSystem {
                     ? GameConfig.Loot.playerGearShare
                         + (GameConfig.Loot.lateGearShare - GameConfig.Loot.playerGearShare) * late
                     : max(1, GameConfig.Loot.lateGearShare * late)
-                let gearBoost = byBot ? (balanced ? GameConfig.AI.crateGearBoost : 1) : playerShare
+                let gearBoost = byBot ? world.difficulty.botGearShare : playerShare
                 let behind = !byBot && late > 0 && world.kitBehindBots(id)
                 let shares = LootSystem.buildShares(for: id, in: world)
                 // A purple crate has no shares, only the table's own Walls.
@@ -137,6 +137,19 @@ enum LootSystem {
                                             defence: defence,
                                             bombBoost: GameConfig.Loot.playerBombBoost * need.bomb,
                                             using: &world.rng)
+                }
+                // Empty hands: a crate is where the first blaster comes from -
+                // see Blaster.startsEmptyHanded.
+                if let opener = world.actors[id], !world.isArmed(opener) {
+                    var armed = false
+                    if case .item(.blaster) = pickup { armed = true }
+                    if !armed, (!byBot && world.difficulty.softHands)
+                        || opener.dryCrates >= GameConfig.Blaster.dryCratesAtMost
+                        || Double.random(in: 0..<1, using: &world.rng) < GameConfig.Blaster.firstBlasterChance {
+                        pickup = .item(.blaster(rare ? .three : .two))
+                        armed = true
+                    }
+                    world.actors[id]?.dryCrates = armed ? 0 : opener.dryCrates + 1
                 }
                 // A bot's crate with gear in it that neither the bot nor any person
                 // could use pays its price in tokens instead.

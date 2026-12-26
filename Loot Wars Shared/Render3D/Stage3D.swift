@@ -364,7 +364,7 @@ final class Stage3D {
     /// The windmill's sails, turning (Dec 2026).
     private var mills: [SCNNode] = []
 
-    /// The water, mist and mountain of a round map (Dec 2026) - see
+    /// The water, beach and mountain of a round map (Dec 2026) - see
     /// WorldDressing.
     private let dressing = WorldDressing()
 
@@ -560,7 +560,7 @@ final class Stage3D {
         frost(menu)
         reset()
         var shore: ToonIsland.Shore?
-        if Prefs.ocean, let rim = map.rim, let cove = rim.cove { shore = ToonIsland.Shore(rim: rim, cove: cove) }
+        if let rim = map.rim, let cove = rim.cove { shore = ToonIsland.Shore(rim: rim, cove: cove) }
         content.addChildNode(ground(map: map, biomes: biomes, claims: claims, shore: shore))
         plant(trees, biomes: biomes, shore: shore)
         buildPOIs(pois, mapSize: (map.width, map.height))
@@ -576,6 +576,8 @@ final class Stage3D {
     }
 
     private static var readied = false
+    /// The match's World.emptyHanded, for the figure on the results stage.
+    private var emptyHanded = false
 
     /// Everything handed to the GPU now, under the black intro cover (Dec 2026,
     /// lag spikes). SceneKit otherwise leaves a model's upload, and building
@@ -636,8 +638,13 @@ final class Stage3D {
         openChest = nil
         propBars.removeAll()
         darkProps.removeAll()
+        darkCopies.removeAll()
         arcadeTops.removeAll()
         ticketSpurt.removeAll()
+        // Times on the last match's clock, which starts again from nought.
+        emitTimers.removeAll()
+        paidOutAt.removeAll()
+        lastDispense.removeAll()
         spikes.removeAll()
         scenery.removeAll()
         dressing.clear()
@@ -1562,6 +1569,9 @@ final class Stage3D {
             }
             if rig.dress(actor.helmet) { equipped(rig, item: .helmet(actor.helmet)) }
             if rig.arm(actor.blaster) { equipped(rig, item: .blaster(actor.blaster)) }
+            // Empty hands until a blaster is found - see Blaster.startsEmptyHanded.
+            emptyHanded = world.emptyHanded
+            Stage3D.show(rig.gunPivot, world.isArmed(actor))
             syncPerk(rig, actor: actor, mine: id == world.localPlayerID)
 
             let mine = id == world.localPlayerID
@@ -2158,6 +2168,7 @@ final class Stage3D {
         let rig = ActorRig(team: team, phase: 0)
         rig.dress(helmet)
         rig.arm(blaster)
+        rig.gunPivot.isHidden = emptyHanded && blaster == .starting
         rig.facing = actors[id]?.facing ?? 0
         rig.beaming = won   // only a win celebrates - see syncStage
         rig.holder.position = SCNVector3(stageFeet.x, 0, stageFeet.z)
@@ -3699,7 +3710,7 @@ final class Stage3D {
 
             // Being taken: the ring fills in the base's own colour (Dec 2026:
             // "the flag ring colour should match the enemy's base").
-            let full = team == world.localPlayer?.team ? GameConfig.Flag.playerCaptureTime
+            let full = team == world.localPlayer?.team ? world.difficulty.peoplesFlagTime
                                                         : GameConfig.Flag.captureTime
             let share = full > 0 ? min(1, max(0, (state?.progress ?? 0) / full)) : 0
             rig.capturer = state?.capturer ?? rig.capturer
@@ -4110,7 +4121,7 @@ final class Stage3D {
 
     // MARK: The river's bridges (Dec 2026)
 
-    /// The water itself, with the mist and the mountain, is WorldDressing's.
+    /// The water itself, with the beach and the mountain, is WorldDressing's.
     private func buildBridges(_ river: River?) {
         decks = (river?.bridges ?? []).map { (deck: $0, wide: ToonModels.bridgeWidth) }
         if let jetty = river?.jetty { decks.append((deck: jetty, wide: ToonModels.jettyWidth)) }
@@ -4477,18 +4488,9 @@ final class Stage3D {
         }
         sun.light?.color = scaled(sunBase)
         ambient.light?.color = scaled(ambientBase)
-        // Nothing but mist past the edge of a round map (Dec 2026). It keeps
-        // paler than the ground at sunset, or it goes to mud, and greyer at
-        // night, or it glows.
-        let mist: F3
-        switch when {
-        case .day: mist = t
-        case .sunset: mist = F3(1.04, 0.87, 0.85)
-        case .night: mist = F3(0.47, 0.54, 0.74)
-        }
-        dressing.setLight(t, mist: mist)
+        dressing.setLight(t)
         if dressing.isOn {
-            view?.backgroundColor = dressing.backdrop(t, mist: mist)
+            view?.backgroundColor = dressing.backdrop(t)
         } else {
             view?.backgroundColor = scaled(RenderPalette.background)
         }

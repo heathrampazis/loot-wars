@@ -77,6 +77,8 @@ enum CombatSystem {
               actor.invulnerability <= 0 else { return }
         // The build phase (Dec 2026): nobody hurts anybody - see World.inGrace.
         guard !world.inGrace else { return }
+        // The tutorial's truce: only you hurt anybody - see World.sparesLocal.
+        if world.sparesLocal, attacker != world.localPlayerID || id == world.localPlayerID { return }
 
         // Bot on bot hits softer: least in the opening seconds, and a little
         // under full all match, so bots fight but the field stays full. See
@@ -84,6 +86,8 @@ enum CombatSystem {
         var share = actor.damageTakenShare
         if let attacker, let shooter = world.actors[attacker] {
             share *= world.botDamageShare(shooter, actor)
+            // Softer on people on Easy - see Difficulty.damageToPeople.
+            if shooter.ai != nil, actor.ai == nil { share *= world.difficulty.damageToPeople }
         }
 
         // Every source of damage in the game comes through here, which is what
@@ -125,9 +129,6 @@ enum CombatSystem {
         }
 
         actor.health -= taken
-        // Nobody goes out during the tutorial's lessons - your own bomb
-        // included. Hurt, yes; never down (Dec 2026).
-        if world.sparesLocal, id == world.localPlayerID { actor.health = max(1, actor.health) }
         actor.secondsSinceHit = 0
         actor.holdSprint(GameConfig.Player.sprintAfterHit)
         // A hit shows an invisible player's outline for a moment.

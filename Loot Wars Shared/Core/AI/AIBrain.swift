@@ -643,7 +643,49 @@ enum AIBrain {
     }
 
     /// Priority order: staying alive, then fighting, then loot, then roaming.
+    /// What a bot with empty hands does (Dec 2026) - see
+    /// Blaster.startsEmptyHanded: gets away from whoever is shooting it, and
+    /// otherwise goes for a blaster - on the ground, in its own chest, or in
+    /// the nearest crate. Nil leaves it to the usual list, which is building
+    /// its base while no crate is close by.
+    private static func unarmedGoal(for actor: Actor, state: AIState, in world: World) -> AIGoal? {
+        if actor.secondsSinceHit < GameConfig.AI.combatRecency {
+            var nearest: Actor?
+            var shortest = GameConfig.AI.engageRange
+            for id in world.actors.keys.sorted(by: { $0.raw < $1.raw }) {
+                guard let other = world.actors[id], other.team != actor.team, other.isAlive,
+                      !other.isHidden, world.isArmed(other) else { continue }
+                let distance = (other.position - actor.position).length
+                guard distance < shortest else { continue }
+                shortest = distance
+                nearest = other
+            }
+            if let nearest { return .retreat(from: nearest.id) }
+        }
+
+        var gun: GroundItem?
+        var reach = GameConfig.Blaster.unarmedGrabReach
+        for id in world.groundItems.keys.sorted(by: { $0.raw < $1.raw }) {
+            guard let item = world.groundItems[id], case .item(.blaster) = item.pickup,
+                  !world.leftForLocal(item.position) else { continue }
+            let distance = (item.position - actor.position).length
+            guard distance < reach else { continue }
+            reach = distance
+            gun = item
+        }
+        if state.lootCooldown <= 0, let gun { return .collect(gun.id) }
+        if let chest = reArmWanted(for: actor, in: world) { return .rearm(chest.id) }
+
+        guard state.lootCooldown <= 0, let crate = nearestCrate(to: actor, in: world) else { return nil }
+        let building = !state.baseWasComplete && world.nextBuildTile(for: actor.team) != nil
+        if building, world.elapsed < GameConfig.Blaster.unarmedCrateFrom
+            || (crate.position - actor.position).length > GameConfig.Blaster.unarmedCrateReach { return nil }
+        return .loot(crate.id)
+    }
+
     private static func chooseGoal(for actor: Actor, state: AIState, in world: World) -> AIGoal {
+        if !world.isArmed(actor), let goal = unarmedGoal(for: actor, state: state, in: world) { return goal }
+
         // The base first, from the moment it spawns (Nov 2026). Bots' bases
         // used to stand finished from the first second; Heath: "enemies should
         // still have to walk around the perimeter of the base to build them,
@@ -1367,12 +1409,12 @@ enum AIBrain {
     private static func worthHunting(for actor: Actor, in world: World) -> Actor? {
         // Nobody goes looking for a fight in the opening - see Match.opening -
         // and nobody goes looking for one hurt or without heals.
-        guard !world.isOpening, fitToPickFight(actor) else { return nil }
+        guard !world.isOpening, !world.sparesLocal, fitToPickFight(actor) else { return nil }
 
         // You, when you are near enough and not already being chased by a
         // couple of others (Dec 2026) - see AI.playerHuntRange.
         // In a party match, whichever player is nearest.
-        let near = world.sparesLocal ? [] : world.people.compactMap { world.actors[$0] }
+        let near = world.people.compactMap { world.actors[$0] }
             .filter { $0.isAlive && !$0.isHidden && $0.team != actor.team
                 && ($0.position - actor.position).length <= GameConfig.AI.playerHuntRange }
             .sorted { a, b in
@@ -1385,7 +1427,7 @@ enum AIBrain {
                 if case .hunt(let id) = goal { return id == me.id }
                 return false
             }.count
-            if chasing < GameConfig.AI.playerHuntersCap { return me }
+            if chasing < world.difficulty.huntersOnPeople { return me }
         }
 
         guard world.difficulty.pressesTheLeader else {
@@ -4164,9 +4206,11 @@ enum AIBrain {
     /// spawn protected. (Bot on bot in the opening seconds is softened in
     /// CombatSystem.damage rather than refused here - see AI.botTruce.)
     private static func canTarget(_ enemy: Actor, by actor: Actor, in world: World) -> Bool {
-        if world.sparesLocal, enemy.id == world.localPlayerID { return false }
+        if world.sparesLocal { return false }
         // No fighting while the build phase lasts (Dec 2026).
         if world.inGrace { return false }
+        // Nor with empty hands - see Blaster.startsEmptyHanded.
+        guard world.isArmed(actor) else { return false }
         return enemy.invulnerability <= 0 && (!enemy.isHidden || nearEnoughToSpot(enemy, by: actor))
     }
 
